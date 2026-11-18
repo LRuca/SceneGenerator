@@ -31,8 +31,12 @@ def terminal_phase_comparison(source_mask,output_mask=None):
     output=terminal_root_hold_contract(output_mask)
     issues=['output_missing_terminal_root_hold' if issue=='source_missing_terminal_root_hold' else issue
             for issue in output['issues']]
-    return {'status':'passed' if output['passed'] else 'rejected_or_insufficient_evidence',
-            'passed':output['passed'],'source':source,'output':output,'issues':issues,
+    # Do not let an exaggerated generated trajectory enlarge the allowed hold.
+    if output.get('terminal_extent',float('inf'))>source['extent_limit'] and 'output_missing_terminal_root_hold' not in issues:
+        issues.append('output_missing_terminal_root_hold')
+    passed=not issues
+    return {'status':'passed' if passed else 'rejected_or_insufficient_evidence',
+            'passed':passed,'source':source,'output':output,'issues':issues,'bound_extent_limit':source['extent_limit'],
             'training_accepted':False,'scope':'Source-supported final 20% occupancy hold at normalized progress; not exact stop time, dense physical pose or complete motion acceptance'}
 
 
