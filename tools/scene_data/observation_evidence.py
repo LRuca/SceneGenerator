@@ -20,3 +20,23 @@ def unique_parent_manifest(path):
     if len(ids) != 1:
         raise ObservationEvidenceError('unresolved_parent_identity', path, ids)
     return meta
+
+
+def canonical_fallbacks(recipe):
+    """Semantic topology supplies a bounded vocabulary, never metric hints."""
+    result = {}
+    for entity in recipe['scene_plan']['entities']:
+        if entity['representation'] == 'hollow_revolute':
+            result[entity['observation']] = ['box']
+            result[entity['lid_observation']] = ['lid']
+    return result
+
+
+def query_sequence(primary, fallbacks):
+    return list(dict.fromkeys([primary, *fallbacks]))
+
+
+def may_try_fallback(candidate_ids):
+    # Existing ambiguous, sparse or co-visible detections cannot be erased by
+    # asking a broader noun. Fragment association remains a separate policy.
+    return len(candidate_ids) == 0

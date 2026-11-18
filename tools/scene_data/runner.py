@@ -64,7 +64,10 @@ def main():
  except subprocess.CalledProcessError:commit=None;delta=b''
  write(executions/(a.stage+'_'+uuid.uuid4().hex+'.json'),{'stage':a.stage,'code_commit':commit,'tracked_diff_sha256':hashlib.sha256(delta).hexdigest(),'dirty_tracked_code':bool(delta),'runner':ref(__file__),'recipe':ref(record)})
  run_dir=out/(recipe['id']+'_n50')
- cases={'cases':[{'id':recipe['id'],'film':recipe.get('source_family','synthetic benchmark'),'source_url':'','prompt':recipe['source_prompt'],'seed':recipe['seed'],'entities':recipe['observations']}]}
+ from observation_evidence import canonical_fallbacks
+ fallback=canonical_fallbacks(recipe)
+ observations=[{**e,'fallback_queries':fallback.get(e['id'],[])} for e in recipe['observations']]
+ cases={'cases':[{'id':recipe['id'],'film':recipe.get('source_family','synthetic benchmark'),'source_url':'','prompt':recipe['source_prompt'],'seed':recipe['seed'],'entities':observations}]}
  if not(out/'cases.json').exists():write(out/'cases.json',cases)
  if a.stage=='source':
   if a.reuse_source:

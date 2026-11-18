@@ -3,10 +3,17 @@ import contextlib,io,json,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from observation_evidence import ObservationEvidenceError,unique_parent_manifest
+from observation_evidence import ObservationEvidenceError,unique_parent_manifest,canonical_fallbacks,query_sequence,may_try_fallback
 import run_pipeline,runner
 
 class EvidenceFailures(unittest.TestCase):
+ def test_fallback_never_hides_ambiguity(self):
+  self.assertTrue(may_try_fallback([]))
+  self.assertFalse(may_try_fallback(['a']))
+  self.assertFalse(may_try_fallback(['a','b']))
+  self.assertEqual(query_sequence('box',['box','lid']),['box','lid'])
+  recipe={'scene_plan':{'entities':[{'representation':'hollow_revolute','observation':'arbitrary_object','lid_observation':'arbitrary_part'},{'representation':'two_hinge_human'}]}}
+  self.assertEqual(canonical_fallbacks(recipe),{'arbitrary_object':['box'],'arbitrary_part':['lid']})
  def test_parent_identity(self):
   with tempfile.TemporaryDirectory() as tmp:
    p=Path(tmp)/'manifest.json'

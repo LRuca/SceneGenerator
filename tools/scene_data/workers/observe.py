@@ -2,7 +2,7 @@
 import argparse,gc,json,time,traceback,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from observation_evidence import ObservationEvidenceError,unique_parent_manifest
+from observation_evidence import ObservationEvidenceError,unique_parent_manifest,query_sequence,may_try_fallback
 import numpy as np
 from PIL import Image,ImageDraw
 
@@ -51,7 +51,7 @@ def main():
                 entities=[]
                 for e in c['entities']:
                     query={'woman':'woman','man':'man','railing':'railing','ground':'floor'}.get(e['id'],e['query']) if a.generic_queries else e['query']
-                    entities.append(dict(id=e['id'],label=e['label'],motion='static' if e['motion']=='static' else 'rigid',target_motion=e['motion'],segmentation_prompt=query,confidence=.5,query_frame=e.get('query_frame',0),query_frame_policy=e.get('query_frame_policy','fixed'),query_parent=e.get('query_parent'),candidate_association=e.get('candidate_association'),parts=[dict(id=e['id']+'_proxy',kind=e['kind'],role=e['role'])]))
+                    entities.append(dict(id=e['id'],label=e['label'],motion='static' if e['motion']=='static' else 'rigid',target_motion=e['motion'],segmentation_prompt=query,fallback_queries=e.get('fallback_queries',[]),confidence=.5,query_frame=e.get('query_frame',0),query_frame_policy=e.get('query_frame_policy','fixed'),query_parent=e.get('query_parent'),candidate_association=e.get('candidate_association'),parts=[dict(id=e['id']+'_proxy',kind=e['kind'],role=e['role'])]))
                 hyp=dict(schema='scene_baseline.hypothesis.v1',actor='semantic recipe vocabulary; not proof of observed presence',geometry_manifest_sha256=reference(run/'geometry/manifest.json')['sha256'],entities=entities,relations=[],tool_requests=[])
                 write_json(p/'hypothesis.json',hyp)
                 predictor=build_sam3_video_predictor(checkpoint_path='/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/baseline/weights/facebook/sam3/sam3.pt',gpus_to_use=[0],compile=False)
@@ -67,16 +67,28 @@ def main():
                             with np.load(parent/'masks.npz') as raw:parent_mask=raw['masks'][0]
                             ent['query_frame'],frame_selection=parent_visibility_frame(parent_mask)
                         elif ent['query_frame_policy']!='fixed':raise ValueError('Unsupported query frame policy')
-                        session=predictor.handle_request(dict(type='start_session',resource_path=str(frames)))['session_id']
-                        predictor.handle_request(dict(type='add_prompt',session_id=session,frame_index=ent['query_frame'],text=ent['segmentation_prompt']))
-                        for resp in predictor.handle_stream_request(dict(type='propagate_in_video',session_id=session,propagation_direction='both',start_frame_index=ent['query_frame'])):
-                            t=resp['frame_index'];r=resp['outputs'];masks=r['out_binary_masks']
-                            if torch.is_tensor(masks):masks=masks.cpu().numpy()
-                            for j,oid in enumerate(r['out_obj_ids'].tolist()):instances.setdefault(int(oid),np.zeros(z['depth'].shape,bool))[t]=np.asarray(masks[j],bool).squeeze()
-                        keys=sorted(instances);ids=[ent['id']+':candidate_'+str(k) for k in keys]
-                        masks=np.stack([instances[k] for k in keys]) if keys else np.empty((0,*z['depth'].shape),bool)
+                        attempts=[];attempt_dir=dest/'attempts';attempt_dir.mkdir()
+                        for attempt_index,query in enumerate(query_sequence(ent['segmentation_prompt'],ent['fallback_queries'])):
+                            attempt=attempt_dir/f'{attempt_index:02d}';attempt.mkdir()
+                            session=predictor.handle_request(dict(type='start_session',resource_path=str(frames)))['session_id']
+                            try:
+                                instances={}
+                                predictor.handle_request(dict(type='add_prompt',session_id=session,frame_index=ent['query_frame'],text=query))
+                                for resp in predictor.handle_stream_request(dict(type='propagate_in_video',session_id=session,propagation_direction='both',start_frame_index=ent['query_frame'])):
+                                    t=resp['frame_index'];r=resp['outputs'];raw_masks=r['out_binary_masks']
+                                    if torch.is_tensor(raw_masks):raw_masks=raw_masks.cpu().numpy()
+                                    for j,oid in enumerate(r['out_obj_ids'].tolist()):instances.setdefault(int(oid),np.zeros(z['depth'].shape,bool))[t]=np.asarray(raw_masks[j],bool).squeeze()
+                            finally:
+                                predictor.handle_request(dict(type='close_session',session_id=session));session=None
+                            keys=sorted(instances);ids=[ent['id']+':candidate_'+str(k) for k in keys]
+                            masks=np.stack([instances[k] for k in keys]) if keys else np.empty((0,*z['depth'].shape),bool)
+                            np.savez_compressed(attempt/'masks.npz',masks=masks,ids=np.array(ids,dtype='U100'))
+                            evidence=dict(query=query,query_frame_selection=frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(attempt/'masks.npz'),policy='canonical fallback only after zero raw candidates; no identity proof')
+                            write_json(attempt/'manifest.json',evidence)
+                            attempts.append(reference(attempt/'manifest.json'))
+                            if not may_try_fallback(ids):break
                         np.savez_compressed(dest/'masks.npz',masks=masks,ids=np.array(ids,dtype='U100'))
-                        report=dict(entity=ent['id'],query=ent['segmentation_prompt'],query_frame_selection=frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(dest/'masks.npz'),status='pending_current_chat_visual_identity_review')
+                        report=dict(entity=ent['id'],query=query,primary_query=ent['segmentation_prompt'],query_attempts=attempts,selected_attempt=attempts[-1],query_frame_selection=frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(dest/'masks.npz'),status='pending_current_chat_visual_identity_review')
                         if ent['candidate_association']=='temporal_fragments_in_parent' and len(ids)>1:
                             from track_association import stitch_fragments
                             parent=p/ent['query_parent'];meta=unique_parent_manifest(parent/'manifest.json')
