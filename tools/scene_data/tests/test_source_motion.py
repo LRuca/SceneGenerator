@@ -10,6 +10,7 @@ class RootMotionTests(unittest.TestCase):
  def test_stationary_background_has_its_own_evidence(self):
   self.assertTrue(lateral_motion_contract(masks([30]*49),'stationary')['passed'])
   self.assertFalse(lateral_motion_contract(masks(np.linspace(10,65,49)),'stationary')['passed'])
+  self.assertTrue(lateral_motion_contract(masks([0]*49),'stationary')['passed'])
  def test_correct_direction(self):
   q=masks(np.linspace(10,65,49))
   self.assertTrue(lateral_motion_contract(q,'left_to_right')['passed'])

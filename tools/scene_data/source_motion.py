@@ -8,7 +8,7 @@ def lateral_motion_contract(mask,expected,min_displacement=.15,min_known_fractio
     if expected not in ('left_to_right','right_to_left','stationary'):raise ValueError('Unsupported root action')
     area=q.sum((1,2));n,h,w=q.shape
     border=q[:,0].any(1)|q[:,-1].any(1)|q[:,:,0].any(1)|q[:,:,-1].any(1)
-    known=(area>=20)&~border;issues=[]
+    known=(area>=20) if expected=='stationary' else (area>=20)&~border;issues=[]
     if known.mean()<min_known_fraction or not known[:max(2,n//8)].any() or not known[-max(2,n//8):].any():
         return {'passed':False,'issues':['insufficient_full_object_motion_evidence'],'expected':expected,'known_frames':int(known.sum()),'total_frames':n,'scope':'Visible-mask motion only; no extrapolation through crop or occlusion'}
     median=float(np.median(area[known]));ratio=area[known]/median

@@ -1,0 +1,80 @@
+{
+  "schema": "scene_data.recipe.v1",
+  "source_family": "Jaws1975 departure situation paraphrase; synthetic source, not film footage",
+  "screenplay_source_url": "https://imsdb.com/scripts/Jaws.html",
+  "adaptation_policy": "Boat departure event paraphrased; lateral framing and simplified identities are experimental additions",
+  "expected_action": "right_to_left",
+  "split": "independent_direction_and_bow_explicit_source",
+  "observations": [
+    {
+      "id": "boat",
+      "label": "fishing boat",
+      "query": "fishing boat",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "actor"
+    },
+    {
+      "id": "pier",
+      "label": "wooden pier",
+      "query": "wooden pier",
+      "query_frame": 0,
+      "motion": "static",
+      "kind": "box",
+      "role": "support"
+    }
+  ],
+  "root_motion_checks": [
+    {
+      "entity": "boat",
+      "observation": "boat"
+    },
+    {
+      "entity": "pier",
+      "observation": "pier",
+      "expected": "stationary"
+    }
+  ],
+  "scene_plan": {
+    "entities": [
+      {
+        "id": "boat",
+        "label": "fishing boat occupancy",
+        "representation": "box",
+        "motion": "rigid",
+        "observation": "boat",
+        "fit_constraints": {
+          "lock_shape": true,
+          "lock_yaw": true
+        }
+      },
+      {
+        "id": "pier",
+        "label": "wooden pier occupancy",
+        "representation": "box",
+        "motion": "static",
+        "observation": "pier"
+      }
+    ],
+    "relations": []
+  },
+  "appearance": [
+    {
+      "entity": "boat",
+      "role": "appearance_only",
+      "frame": 0,
+      "largest_component": true
+    },
+    {
+      "entity": "pier",
+      "role": "appearance_only",
+      "frame": 0,
+      "largest_component": true
+    }
+  ],
+  "source_prompt": "A white fishing boat is shown in a clear side profile on calm harbor water. The bow points to the left. A short wooden pier is at the right edge. The boat starts near the pier and slowly moves to the left, away from the pier, for the entire shot. Keep the whole boat visible with generous space around it. The boat occupies about one third of the image width. Fixed wide camera, stationary shore and pier, no camera tracking, one boat, no people, daylight, realistic video.",
+  "downstream_prompt": "Create one continuous four-second photorealistic shot. Video 1 specifies camera framing, the fishing boat bounding volume and trajectory, and the fixed wooden pier volume. Replace proxy surfaces with realistic boat and pier appearance from the independent normalized image cutouts. Images supply appearance only. One fishing boat moves to the left away from the stationary pier across calm water. Keep the complete boat visible and preserve its scale and trajectory. Generate natural water and wake from text. Fixed camera, no extra boats, no proxy blocks, no labels, no watermark, no audio.",
+  "id": "harbor_left_departure",
+  "seed": 52101
+}
