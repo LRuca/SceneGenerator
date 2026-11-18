@@ -2,6 +2,7 @@
 import argparse,gc,json,time,traceback,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from mask_coordinates import map_native_masks
 from sam_protocol import propagate,propagation_requests
 from observation_evidence import ObservationEvidenceError,unique_parent_manifest,query_attempt_schedule,needs_more_query_evidence,attempt_identity_agreement
 import numpy as np
@@ -48,7 +49,10 @@ def main():
                 from scene_baseline.storage import reference,write_json,new_run
                 from sam3.model_builder import build_sam3_video_predictor
                 _,z=load_bundle(run/'geometry/manifest.json');p=new_run(run/a.sam_subdir);frames=p/'frames';frames.mkdir()
-                for t,rgb in enumerate(z['rgb']):Image.fromarray((rgb*255).clip(0,255).astype('uint8')).save(frames/f'{t:05d}.jpg',quality=95)
+                native=np.load(run/'rgb.npy',mmap_mode='r')[z['frame_indices']]
+                if len(native)!=len(z['depth']):raise ValueError('Native frame selection mismatch')
+                for t,rgb in enumerate(native):Image.fromarray((rgb*255).clip(0,255).astype('uint8')).save(frames/f'{t:05d}.jpg',quality=95)
+                write_json(p/'coordinate_mapping.json',{'source':reference(run/'rgb.npy'),'native_shape':list(native.shape),'geometry_shape':list(z['depth'].shape),'source_frame_indices':z['frame_indices'].tolist(),'original_to_model':z['original_to_model'].tolist(),'policy':'segment native RGB; map masks by verified half-pixel pure resize; no crop/coordinate edits'})
                 entities=[]
                 for e in c['entities']:
                     query={'woman':'woman','man':'man','railing':'railing','ground':'floor'}.get(e['id'],e['query']) if a.generic_queries else e['query']
@@ -78,14 +82,16 @@ def main():
                                 for resp in propagate(predictor,session,query_frame,len(z['depth'])):
                                     t=resp['frame_index'];r=resp['outputs'];raw_masks=r['out_binary_masks']
                                     if torch.is_tensor(raw_masks):raw_masks=raw_masks.cpu().numpy()
-                                    for j,oid in enumerate(r['out_obj_ids'].tolist()):instances.setdefault(int(oid),np.zeros(z['depth'].shape,bool))[t]=np.asarray(raw_masks[j],bool).squeeze()
+                                    for j,oid in enumerate(r['out_obj_ids'].tolist()):instances.setdefault(int(oid),np.zeros(native.shape[:3],bool))[t]=np.asarray(raw_masks[j],bool).squeeze()
                             finally:
                                 predictor.handle_request(dict(type='close_session',session_id=session));session=None
                             keys=sorted(instances);ids=[ent['id']+':candidate_'+str(k) for k in keys]
-                            masks=np.stack([instances[k] for k in keys]) if keys else np.empty((0,*z['depth'].shape),bool)
+                            native_masks=np.stack([instances[k] for k in keys]) if keys else np.empty((0,*native.shape[:3]),bool)
+                            np.savez_compressed(attempt/'native_masks.npz',masks=native_masks,ids=np.array(ids,dtype='U100'))
+                            masks=map_native_masks(native_masks,z['depth'].shape[1:],z['original_to_model'])
                             np.savez_compressed(attempt/'masks.npz',masks=masks,ids=np.array(ids,dtype='U100'))
                             attempt_frame_selection={**frame_selection,'selected_frame':query_frame,'planned_frame':ent['query_frame'],'fallback_policy':'bounded canonical anchors after absent/unique sparse evidence'}
-                            evidence=dict(query=query,propagation_requests=[{k:v for k,v in req.items() if k!='session_id'} for req in propagation_requests('',query_frame,len(z['depth']))],query_frame_selection=attempt_frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(attempt/'masks.npz'),policy='canonical fallback after absent or unique sparse evidence; cross-query identity agreement required')
+                            evidence=dict(query=query,native_data=reference(attempt/'native_masks.npz'),coordinate_mapping=reference(p/'coordinate_mapping.json'),propagation_requests=[{k:v for k,v in req.items() if k!='session_id'} for req in propagation_requests('',query_frame,len(z['depth']))],query_frame_selection=attempt_frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(attempt/'masks.npz'),policy='canonical fallback after absent or unique sparse evidence; cross-query identity agreement required')
                             if len(ids)==1:
                                 current_agreements=[attempt_identity_agreement(old,masks[0]) for old in previous_tracks]
                                 agreements.extend(current_agreements)

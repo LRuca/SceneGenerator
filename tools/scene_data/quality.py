@@ -82,8 +82,18 @@ def observed_action_candidate(angles_deg):
     return {'status':'candidate_needs_visual_and_topology_review' if len(matches)==1 else 'unresolved','action':matches[0] if len(matches)==1 else None,'original_prompt_fidelity_overridden':False,'training_accepted':False}
 
 
-def geometry_contract(components,review_issues):
-    result=component_contract(components)
+def geometry_contract(components,review_issues,whole_entities=None,expected_components=None):
+    if expected_components is not None and not expected_components:
+        evidence=whole_entities or {}
+        issues=[{'entity':name,'reason':'insufficient_whole_entity_evidence'} for name,v in evidence.items() if v.get('coverage',0)<.65 or v.get('iou',0)<.45]
+        if not evidence:issues.append({'reason':'missing_whole_entity_evidence'})
+        result={'passed':not issues,'issues':issues,'scope':'Whole rigid entities under independent hard rendering; no declared articulated components'}
+    else:
+        result=component_contract(components)
+        if expected_components is not None:
+            missing=set(expected_components)-set(components)
+            if missing:
+                result['passed']=False;result['issues'].append({'reason':'missing_declared_component_evidence','components':sorted(missing)})
     # Good isolated part silhouettes do not excuse incorrect joint depth order.
     result['ownership_or_relation_issues']=review_issues
     result['passed']=result['passed'] and not review_issues

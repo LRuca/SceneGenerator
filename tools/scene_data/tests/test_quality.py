@@ -47,3 +47,13 @@ def test_hard_render_disagreement_blocks_packaging():
 
 if __name__=='__main__':
     test_joint_ownership_can_fail_despite_good_components();test_reopen_in_middle_cannot_pass_open_hold();test_hard_render_disagreement_blocks_packaging();test_arrival_at_end_is_not_terminal_hold();test_sparse_evidence_cannot_hide_drift_or_disappearance();test_real_reversal_is_allowed_but_different_prompt_is_rejected();test_spatial_failure_independent_of_action_success();print('PASS motion prompt contract, spatial drift, missing evidence')
+
+
+def test_rigid_scene_needs_independent_whole_entity_evidence():
+    entities={'boat':{'iou':.7,'coverage':.8},'pier':{'iou':.6,'coverage':.7}}
+    assert geometry_contract({},[],entities,[])['passed']
+    assert not geometry_contract({},[],{},[])['passed']
+    assert not geometry_contract({},[],entities,['person/head'])['passed']
+    assert not geometry_contract({},[{'issue':'occlusion_error'}],entities,[])['passed']
+    entities['boat']['coverage']=.3
+    assert not geometry_contract({},[],entities,[])['passed']

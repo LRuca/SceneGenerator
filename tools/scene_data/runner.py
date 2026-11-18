@@ -112,10 +112,13 @@ def main():
   for entity in s['entities']:
    if entity.get('deformation',{}).get('joint_names')==['lid_hinge']:
     report=entity['initialization']['hinge_sequence'];q=motion_contract(report['angles_deg'],recipe['expected_action']);q['observed_action_candidate']=observed_action_candidate(report['angles_deg']);q['entity']=entity['id'];q['hinge_score_margin']=report['score_margin'];checks.append(q)
+  if recipe['expected_action'] in ('left_to_right','right_to_left'):
+   from source_motion import observed_root_checks
+   checks=observed_root_checks(recipe,run_dir)
   write(out/'source_action_quality.json',checks)
   source_fidelity=bool(checks) and all(x['passed'] for x in checks)
   action_label=None
-  if not source_fidelity and recipe.get('action_label_policy')=='observed_dataset_candidate':
+  if not source_fidelity and recipe.get('action_label_policy')=='observed_dataset_candidate' and recipe['expected_action'] in ('open_hold','close_hold','open_close'):
    candidates=[x['observed_action_candidate']['action'] for x in checks]
    if len(candidates)==1 and candidates[0] is not None:
     from prompt_label import observed_control_prompt
@@ -129,20 +132,21 @@ def main():
    try:source=calibrate(source,out/'rigid_calibration')
    except CalibrationRejected as exc:
     write(out/'result.json',{'status':'rejected_calibration_quality','reason':str(exc),'seedance_submission_allowed':False,'source_prompt_fidelity':source_fidelity});print('REJECTED CALIBRATION',str(exc));return
-  selected=[e['id'] for e in s['entities'] if e['initialization']['representation']=='two_hinge_human']
+  selected=[e['id'] for e in s['entities'] if e['initialization']['representation']=='two_hinge_human' or (e['motion']!='static' and e['initialization']['representation']=='box')]
   fit(source,out/'fit',steps=1000,resolution=96,device='cuda',lr=.002,entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.})
   review(out/'initial/scene.json',out/'fit/scene.json',out/'review');component=evaluate(out/'fit/scene.json',out/'components.json')
   run(GF,'-m','scene_baseline.render_proxy','--scene',out/'fit/scene.json','--out',out/'render','--width',256)
   independent_review=json.loads((out/'review/review.json').read_text())
-  geometry_quality=geometry_contract(component['summary'],independent_review['issues'])
-  write(out/'result.json',{'status':'visual_review_required' if geometry_quality['passed'] else 'rejected_geometry_quality','geometry_quality':geometry_quality,'scene':ref(out/'fit/scene.json'),'recipe':ref(record),'source_action':checks,'source_prompt_fidelity':source_fidelity,'action_label':action_label,'components':component['summary'],'seedance_submission_allowed':False,'reason':'Execution and metric success do not imply training acceptance'})
+  expected_components=[e['id']+'/'+part for e in s['entities'] for part in e.get('component_observations',{})]
+  geometry_quality=geometry_contract(component['summary'],independent_review['issues'],independent_review['after']['per_entity'],expected_components)
+  write(out/'result.json',{'status':'visual_review_required' if geometry_quality['passed'] else 'rejected_geometry_quality','geometry_quality':geometry_quality,'expected_components':expected_components,'whole_entities':independent_review['after']['per_entity'],'scene':ref(out/'fit/scene.json'),'recipe':ref(record),'source_action':checks,'source_prompt_fidelity':source_fidelity,'action_label':action_label,'components':component['summary'],'seedance_submission_allowed':False,'reason':'Execution and metric success do not imply training acceptance'})
   print('READY FOR VISUAL REVIEW' if geometry_quality['passed'] else 'REJECTED GEOMETRY QUALITY',out);return
  if a.stage=='package':
   result=json.loads((out/'result.json').read_text())
   if result['status']!='visual_review_required':raise ValueError('Upstream quality gate not passed')
   if result['scene']!=ref(out/'fit/scene.json'):raise ValueError('Scene changed since quality evaluation')
   current_review=json.loads((out/'review/review.json').read_text())
-  if not geometry_contract(result['components'],current_review['issues'])['passed']:raise ValueError('Component or joint ownership quality not passed')
+  if not geometry_contract(result['components'],current_review['issues'],current_review['after']['per_entity'],result.get('expected_components'))['passed']:raise ValueError('Component or joint ownership quality not passed')
   if not result.get('source_prompt_fidelity',all(q['passed'] for q in result['source_action'])) and not result.get('action_label'):raise ValueError('Source action quality not passed')
   approval=json.loads((out/'acceptance.json').read_text())
   if approval.get('status')!='accepted_for_downstream_control_test':raise ValueError('Visual gate not passed')
