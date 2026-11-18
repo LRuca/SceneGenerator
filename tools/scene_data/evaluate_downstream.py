@@ -34,7 +34,7 @@ def main():
   if plan['geometry']!=scene['geometry_manifest']:raise ValueError('Cross-source downstream plan')
   ids={e['id'] for e in scene['entities']}
   for spec in plan['entities']:
-   if spec['id'] not in ids or spec['representation']!='box':raise ValueError('Whole-entity adapter requires matching full-occupancy box representations')
+   if spec['id'] not in ids or spec['representation'] not in ('box','horizontal_surface'):raise ValueError('Whole-entity adapter requires matching full-occupancy rigid representations')
    entities.append((spec['id']+'/occupancy','occupancy',spec['observation']))
   if not entities:raise ValueError('Missing spatial evaluation evidence')
  frames=out/'frames';frames.mkdir();reader=io.get_reader(a.video);count=reader.count_frames();indices=np.linspace(0,count-1,49).round().astype(int);rgb=[]

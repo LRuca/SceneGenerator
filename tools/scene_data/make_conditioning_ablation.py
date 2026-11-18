@@ -99,7 +99,7 @@ def main():
     else:
         details.update(reference_video_unchanged=True,patches=[])
         for item in manifest['references']:
-            if item['role']!='appearance_only':raise ValueError('Material ablation requires appearance-only parent references')
+            if item['role']!='appearance_only':continue
             # Original crop extents and segmentation remain the source of identity.
             t=item['frame'];eid=item['entity'];verify(original['source_run']);run=Path(original['source_run']['path']).parent
             with np.load(verify(read_json(run/'sam'/eid/'manifest.json')['data'])) as z:

@@ -71,7 +71,7 @@ def main():
  from observation_evidence import canonical_fallbacks
  fallback=canonical_fallbacks(recipe)
  observations=[{**e,'fallback_queries':fallback.get(e['id'],[])} for e in recipe['observations']]
- cases={'cases':[{'id':recipe['id'],'film':recipe.get('source_family','synthetic benchmark'),'source_url':'','prompt':recipe['source_prompt'],'seed':recipe['seed'],'entities':observations}]}
+ cases={'cases':[{'id':recipe['id'],'film':recipe.get('source_family','synthetic benchmark'),'source_url':recipe.get('screenplay_source_url',''),'prompt':recipe['source_prompt'],'seed':recipe['seed'],'entities':observations}]}
  if not(out/'cases.json').exists():write(out/'cases.json',cases)
  if a.stage=='source':
   if a.reuse_source:
