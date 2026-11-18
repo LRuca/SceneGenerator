@@ -14,7 +14,7 @@ def fixture():
  base={'id':'base','kind':'box','canonical_to_entity':matrix([0,0,0],[.4,.2,.4])}
  lid={'id':'lid','kind':'box','canonical_to_entity':matrix([0,.12,0],[.4,.02,.4])}
  childpose=pose.copy();childpose[:3,3]+=[.2,.6,0]
- child={'id':'object','parts':[base,lid],'entity_to_world':[childpose.tolist()]*3,'fit_constraints':{'lock_shape':True,'lock_joint':True,'lock_yaw':True},'deformation':{'part_to_entity':[[base['canonical_to_entity'],lid['canonical_to_entity']]]*3}}
+ child={'id':'object','parts':[base,lid],'entity_to_world':[childpose.tolist()]*3,'fit_constraints':{'lock_shape':True,'lock_joint':True,'lock_yaw':True},'deformation':{'part_to_entity':[copy.deepcopy([base['canonical_to_entity'],lid['canonical_to_entity']]) for _ in range(3)]}}
  parent={'id':'support','parts':[slab],'entity_to_world':[pose.tolist()],'initialization':{'representation':'horizontal_surface'}}
  return {'ground_normal':rot[:,1].tolist(),'entities':[child,parent],'relations':[{'subject':'object','object':'support','relation':'supported_by'}]}
 
