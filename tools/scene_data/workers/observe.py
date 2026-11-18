@@ -50,7 +50,7 @@ def main():
                 entities=[]
                 for e in c['entities']:
                     query={'woman':'woman','man':'man','railing':'railing','ground':'floor'}.get(e['id'],e['query']) if a.generic_queries else e['query']
-                    entities.append(dict(id=e['id'],label=e['label'],motion='static' if e['motion']=='static' else 'rigid',target_motion=e['motion'],segmentation_prompt=query,confidence=.5,query_frame=e.get('query_frame',0),query_frame_policy=e.get('query_frame_policy','fixed'),query_parent=e.get('query_parent'),parts=[dict(id=e['id']+'_proxy',kind=e['kind'],role=e['role'])]))
+                    entities.append(dict(id=e['id'],label=e['label'],motion='static' if e['motion']=='static' else 'rigid',target_motion=e['motion'],segmentation_prompt=query,confidence=.5,query_frame=e.get('query_frame',0),query_frame_policy=e.get('query_frame_policy','fixed'),query_parent=e.get('query_parent'),candidate_association=e.get('candidate_association'),parts=[dict(id=e['id']+'_proxy',kind=e['kind'],role=e['role'])]))
                 hyp=dict(schema='scene_baseline.hypothesis.v1',actor='current_chat_codex; predeclared film-derived vocabulary; not proof of observed presence',geometry_manifest_sha256=reference(run/'geometry/manifest.json')['sha256'],entities=entities,relations=[],tool_requests=[])
                 write_json(p/'hypothesis.json',hyp)
                 predictor=build_sam3_video_predictor(checkpoint_path='/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/baseline/weights/facebook/sam3/sam3.pt',gpus_to_use=[0],compile=False)
@@ -76,6 +76,18 @@ def main():
                         masks=np.stack([instances[k] for k in keys]) if keys else np.empty((0,*z['depth'].shape),bool)
                         np.savez_compressed(dest/'masks.npz',masks=masks,ids=np.array(ids,dtype='U100'))
                         report=dict(entity=ent['id'],query=ent['segmentation_prompt'],query_frame_selection=frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(dest/'masks.npz'),status='pending_current_chat_visual_identity_review')
+                        if ent['candidate_association']=='temporal_fragments_in_parent' and len(ids)>1:
+                            from track_association import stitch_fragments
+                            parent=p/ent['query_parent'];meta=json.loads((parent/'manifest.json').read_text())
+                            if len(meta['candidate_ids'])!=1:raise ValueError('Association parent ambiguous')
+                            with np.load(parent/'masks.npz') as raw:parent_mask=raw['masks'][0]
+                            merged,association=stitch_fragments(masks,parent_mask);report['association']=association
+                            if merged is not None:
+                                resolved_id=ent['id']+':associated_fragments'
+                                np.savez_compressed(dest/'associated_masks.npz',masks=merged[None],ids=np.array([resolved_id]))
+                                resolved={'data':reference(dest/'associated_masks.npz'),'candidate_ids':[resolved_id],'visible_frames':[int(merged.any((1,2)).sum())],'parent_manifest':reference(parent/'manifest.json'),'association':association,'raw_observation':{'data':report['data'],'candidate_ids':ids,'query':report['query']},'geometry_manifest':report['geometry_manifest']}
+                                write_json(dest/'associated_manifest.json',resolved)
+                                report['resolved_observation']={**resolved,'manifest':reference(dest/'associated_manifest.json')}
                         write_json(dest/'manifest.json',report);summary.append(report)
                         for k,eid in enumerate(ids):allrows.append((eid,masks[k]))
                         print(c['id'],ent['id'],report['candidate_ids'],report['visible_frames'],flush=True)

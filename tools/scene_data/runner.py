@@ -18,11 +18,13 @@ def write(path,value):
 def ref(path):
  p=Path(path).resolve();return {'path':str(p),'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
 def binding(run_dir,entity):
- folder=run_dir/'sam'/entity;d=json.loads((folder/'manifest.json').read_text())
+ folder=run_dir/'sam'/entity;d=json.loads((folder/'manifest.json').read_text());manifest=ref(folder/'manifest.json')
+ if d.get('association',{}).get('passed') and d.get('resolved_observation'):
+  manifest=d['resolved_observation']['manifest'];d={**d,**d['resolved_observation']}
  if len(d['candidate_ids'])!=1:raise ValueError(f'Ambiguous or absent candidate for {entity}; no automatic identity guessing')
  # A few isolated detections cannot support whole-clip motion fitting.
  if not d.get('visible_frames') or d['visible_frames'][0]<10:raise ValueError(f'Insufficient observed frames for {entity}; need at least 10 for this 49-frame protocol')
- return {'manifest':ref(folder/'manifest.json'),'data':d['data'],'candidate':d['candidate_ids'][0]}
+ return {'manifest':manifest,'data':d['data'],'candidate':d['candidate_ids'][0]}
 def derive(run_dir,parent,exclude,entity,operation="subtract"):
  import numpy as np
  from scene_baseline.storage import new_run,write_json,verify
