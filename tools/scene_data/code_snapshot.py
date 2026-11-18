@@ -37,3 +37,13 @@ def snapshot_environment(snapshot):
     env=os.environ.copy();env['SCENE_DATA_CODE_SNAPSHOT']=str(Path(snapshot)/'snapshot.json')
     env['PYTHONPATH']=str(snapshot)+os.pathsep+env.get('PYTHONPATH','')
     return env
+
+
+def active_snapshot(driver_root,declared=None):
+    """Direct package/audit entry points discover and verify their own snapshot."""
+    path=Path(declared).resolve() if declared else Path(driver_root).resolve().parents[1]/'snapshot.json'
+    if not declared and not path.exists():return None
+    if not path.is_file():raise ValueError('Declared snapshot does not exist')
+    frozen,_=freeze_code(path.parent.parent,driver_root)
+    if path!=frozen/'snapshot.json':raise ValueError('Snapshot must belong to this frozen execution layout')
+    return path

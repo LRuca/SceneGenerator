@@ -59,8 +59,10 @@ def main():
  else:write(record,recipe)
  executions=out/'executions';executions.mkdir(exist_ok=True)
  try:
-  snapshot_path=os.environ.get('SCENE_DATA_CODE_SNAPSHOT')
+  from code_snapshot import active_snapshot
+  snapshot_path=active_snapshot(ROOT,os.environ.get('SCENE_DATA_CODE_SNAPSHOT'))
   if snapshot_path:
+   os.environ['SCENE_DATA_CODE_SNAPSHOT']=str(snapshot_path)
    snapshot=json.loads(Path(snapshot_path).read_text());commit=snapshot['commit'];delta=b''
   else:
    commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
