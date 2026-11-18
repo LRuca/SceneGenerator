@@ -28,31 +28,13 @@ def main():
     for item in files:
         if item['Sha256']!=expected[item['Path']] or item['Size']!=index[item['Path']]['size']:raise ValueError('Mirror checksum differs')
     def download(item):
-        name=item['Path'];dest=root/name;partial=root/(name+'.mirror_partial')
+        name=item['Path'];dest=root/name
         if dest.exists():
             if digest(dest)!=expected[name]:raise ValueError('Existing shard hash mismatch')
         else:
             url='https://modelscope.cn/models/Wan-AI/Wan2.1-T2V-14B/resolve/'+item['Revision']+'/'+name
-            for attempt in range(5):
-                try:
-                    offset=partial.stat().st_size if partial.exists() else 0
-                    if offset!=item['Size']:
-                        req=urllib.request.Request(url,headers={'Range':'bytes='+str(offset)+'-'} if offset else {})
-                        with urllib.request.urlopen(req,timeout=90) as response:
-                            if offset and (response.status!=206 or not response.headers.get('Content-Range','').startswith('bytes '+str(offset)+'-')):offset=0
-                            with partial.open('ab' if offset else 'wb') as f:
-                                last=time.monotonic();count=offset
-                                while True:
-                                    chunk=response.read(8*1024*1024)
-                                    if not chunk:break
-                                    f.write(chunk);count+=len(chunk)
-                                    if time.monotonic()-last>=30:print('DOWNLOAD',name,count,item['Size'],flush=True);last=time.monotonic()
-                    if partial.stat().st_size!=item['Size']:raise ValueError('Incomplete download')
-                    if digest(partial)!=expected[name]:raise ValueError('Payload checksum mismatch')
-                    partial.rename(dest);break
-                except Exception as error:
-                    print('RETRY',name,attempt+1,type(error).__name__,flush=True)
-                    if attempt==4:raise RuntimeError('Download failed: '+name) from None
+            from range_download import download
+            download(url,dest,item['Size'],expected[name],workers=8)
         print('VERIFIED',name,flush=True)
         return dict(file=name,sha256=expected[name],size=item['Size'],mirror_revision=item['Revision'])
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:records=list(pool.map(download,files))
@@ -65,7 +47,7 @@ def main():
         records.append(dict(file=name,sha256=digest(root/name),size=(root/name).stat().st_size))
     record=dict(repo='Wan-AI/Wan2.1-T2V-14B',repo_commit=official['sha'],official_metadata_sha256=digest(root/'official_metadata.json'),
                 mirror_metadata_sha256=digest(root/'modelscope_metadata.json'),files=records,all_file_hashes_verified=True,
-                code_sha256=digest(__file__),scope='LFS payloads match official HF SHA256; small files and tokenizer were installed from pinned official HF revision by workstation and locally hash-recorded')
+                code_sha256=digest(__file__),range_download_sha256=digest(Path(__file__).with_name('range_download.py')),scope='LFS payloads match official HF SHA256; small files and tokenizer were installed from pinned official HF revision by workstation and locally hash-recorded')
     target=root/'install_manifest.json'
     with target.open('x') as f:json.dump(record,f,indent=2)
     print('MODEL INSTALL COMPLETE',record['repo'],record['repo_commit'],flush=True)
