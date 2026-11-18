@@ -161,7 +161,7 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
     def loss_value():
         total_surface=torch.zeros((),device=device);total_sil=torch.zeros_like(total_surface)
         total_landmark=torch.zeros_like(total_surface);coverage_loss=torch.zeros_like(total_surface);component_loss=torch.zeros_like(total_surface)
-        soft_alphas=[];soft_depths=[];component_targets=[];partial_targets=[]
+        soft_alphas=[];soft_depths=[];component_targets=[];partial_targets=[];full_targets=[]
         predicted=[];free=torch.zeros_like(total_surface);owned_diagnostic=torch.zeros_like(total_surface)
         per_entity={};ownership_logits=[];entity_masks=[]
         for node in nodes:
@@ -240,6 +240,10 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
                     total_sil=total_sil+((distance/max(rh,rw))*visible).sum()/visible.sum().clamp_min(1)
             if joint_visibility and node['entity'].get('observation_contract',{}).get('silhouette_mode')=='partial':
                 partial_targets.append((list(range(node_part_start,len(soft_alphas))),node['mask']))
+            elif joint_visibility:
+                # Whole rigid entities and their support participate in the same
+                # visible-mask objective as observed articulated components.
+                full_targets.append((list(range(node_part_start,len(soft_alphas))),node['mask']))
             ed=torch.stack(part_depth).min(0).values;predicted.append(ed)
             if node["state"].mode!="two_hinge_human" and node["entity"].get("observation_contract",{}).get("silhouette_mode","full")!="partial":
                 # Target-to-projection term gives uncovered target pixels a gradient.
@@ -277,6 +281,16 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
             from .joint_visibility_v20 import visible_layers,mask_loss
             visible=visible_layers(soft_alphas,soft_depths,world_scale)
             for index,target in component_targets:visibility_loss+=mask_loss(visible[index],target)
+            full_valid=f(~ambiguous)
+            # Fine human limbs omitted by the representation cannot supervise a
+            # rigid proxy's visible boundary. Represented human pixels remain.
+            for j,node in enumerate(nodes):
+                if node['entity'].get('observation_contract',{}).get('silhouette_mode')=='partial':
+                    omitted=(node['mask']>0)&(predicted[j]>=1e5)
+                    full_valid=full_valid*(~omitted).float()
+            for indices,target in full_targets:
+                occupancy=torch.stack([visible[i] for i in indices]).sum(0).clamp(0,1)
+                visibility_loss+=mask_loss(occupancy,target,valid=full_valid)
             for indices,target in partial_targets:
                 occupancy=torch.stack([visible[i] for i in indices]).sum(0).clamp(0,1)
                 # Omitted limbs impose no coverage target, but visible proxy

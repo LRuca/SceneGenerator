@@ -34,8 +34,9 @@ def visible_layers(alphas,depths,world_scale):
         out.append(aa[i]*trans)
     return out
 
-def mask_loss(pred,target):
+def mask_loss(pred,target,valid=None):
     # Each frame matters equally, including almost/fully occluded frames.
+    if valid is not None:pred=pred*valid;target=target*valid
     union=pred.sum(-1)+target.sum(-1)
     dice=1-(2*(pred*target).sum(-1)+1)/(union+1)
     return dice.mean()
