@@ -10,6 +10,7 @@ from PIL import Image,ImageDraw
 import imageio.v2 as io
 from quality import spatial_contract,framing_contract,timing_contract
 from query_track import query_track
+from source_motion import terminal_phase_comparison
 
 def measurements(masks):
  rows=[]
@@ -26,7 +27,7 @@ def main():
  out.mkdir(exist_ok=False)
  from scene_baseline.storage import read_json,verify,reference
  from sam3.model_builder import build_sam3_video_predictor
- scene=read_json(a.reference_scene);entities=[];conditioning=read_json(a.conditioning_manifest) if a.conditioning_manifest else None
+ scene=read_json(a.reference_scene);entities=[];plan=None;conditioning=read_json(a.conditioning_manifest) if a.conditioning_manifest else None
  if conditioning is not None and conditioning['scene']!=reference(a.reference_scene):raise ValueError('Conditioning scene does not match evaluation source')
  for e in scene['entities']:
   for part,b in e.get('component_observations',{}).items():entities.append((e['id']+'/'+part,part,b))
@@ -44,10 +45,13 @@ def main():
  for t,i in enumerate(indices):
   im=Image.fromarray(reader.get_data(int(i))).resize((512,512));im.save(frames/f'{t:05d}.jpg',quality=95);rgb.append(np.asarray(im))
  predictor=build_sam3_video_predictor(checkpoint_path='/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/baseline/weights/facebook/sam3/sam3.pt',gpus_to_use=[0],compile=False)
- results={};board=Image.new('RGB',(1200,len(entities)*264),(24,30,36));draw=ImageDraw.Draw(board)
+ results={};phases={};dynamic={e['id'] for e in plan['entities'] if e['motion']!='static'} if plan else set();board=Image.new('RGB',(1200,len(entities)*264),(24,30,36));draw=ImageDraw.Draw(board)
  for row,(name,part,binding) in enumerate(entities):
   query={'head':'human head','lid':'case lid'}.get(part,part)
   source_manifest=read_json(verify(binding['manifest']))
+  with np.load(verify(binding['data'])) as z:refmask=z['masks'][z['ids'].tolist().index(binding['candidate'])]
+  assess_phase=part=='occupancy' and name.split('/')[0] in dynamic
+  if assess_phase:phases[name]=terminal_phase_comparison(refmask)
   if part=='occupancy':query=source_manifest['query']
   queries=['human head','human face'] if part=='head' and source_manifest.get('derivation',{}).get('operation')=='union' else [query]
   masks=[];failures=[];query_attempts=[]
@@ -63,7 +67,7 @@ def main():
   if failures:
    results[name]={'passed':False,'status':'unresolved_segmentation_evidence','queries':queries,'failures':failures,'query_attempts':query_attempts};continue
   mask=np.logical_or.reduce(masks);np.savez_compressed(out/(name.replace('/','_')+'.npz'),masks=mask)
-  with np.load(verify(binding['data'])) as z:refmask=z['masks'][z['ids'].tolist().index(binding['candidate'])]
+  if assess_phase:phases[name]=terminal_phase_comparison(refmask,mask)
   source_rows=measurements(refmask);generated_rows=measurements(mask)
   report=spatial_contract(source_rows,generated_rows);report['queries']=queries;report['query_attempts']=query_attempts
   report['framing']=framing_contract(source_rows,generated_rows)
@@ -78,7 +82,8 @@ def main():
  if hasattr(predictor,'shutdown'):predictor.shutdown()
  board.save(out/'mask_contact.jpg')
  spatial_passed=bool(results) and all(r['passed'] for r in results.values())
- record={'schema':'scene_data.downstream_spatial.v4','video':reference(a.video),'source_scene':reference(a.reference_scene),'source_plan':reference(a.reference_plan) if a.reference_plan else None,'conditioning_manifest':reference(a.conditioning_manifest) if a.conditioning_manifest else None,'evaluation_code':{key:reference(Path(__file__).with_name(filename)) for key,filename in [('evaluator','evaluate_downstream.py'),('quality_contracts','quality.py'),('query_policy','query_track.py'),('propagation','sam_protocol.py'),('identity','observation_evidence.py')]},'sample_indices':indices.tolist(),'components':results,'spatial_passed':spatial_passed,'timing':timing,'passed':spatial_passed and timing['passed'],'training_accepted':False,'scope':'Source component trajectories, visible areas and new image-boundary crops vs generated masks; overall pass also requires timing from a bound conditioning manifest. Bounded fixed-anchor queries preserve every raw attempt and require overlapping identity agreement; no mask interpolation. Shape/lighting/background not accepted by this test'}
+ phase_gate={'passed':bool(phases) and all(r['passed'] for r in phases.values()),'status':'evaluated' if phases else 'not_evaluated','entities':phases,'scope':'Only source-supported terminal occupancy holds of declared moving rigid entities; full motion/action acceptance remains separate'}
+ record={'schema':'scene_data.downstream_spatial.v5','video':reference(a.video),'source_scene':reference(a.reference_scene),'source_plan':reference(a.reference_plan) if a.reference_plan else None,'conditioning_manifest':reference(a.conditioning_manifest) if a.conditioning_manifest else None,'evaluation_code':{key:reference(Path(__file__).with_name(filename)) for key,filename in [('evaluator','evaluate_downstream.py'),('quality_contracts','quality.py'),('query_policy','query_track.py'),('propagation','sam_protocol.py'),('identity','observation_evidence.py'),('terminal_phases','source_motion.py')]},'sample_indices':indices.tolist(),'components':results,'spatial_passed':spatial_passed,'timing':timing,'passed':spatial_passed and timing['passed'],'terminal_phase_gate':phase_gate,'spatial_timing_terminal_passed':spatial_passed and timing['passed'] and phase_gate['passed'],'training_accepted':False,'scope':'passed covers spatial/framing/duration only; spatial_timing_terminal_passed additionally requires source-supported final occupancy holds. Exact onset/speed, complete actions, shape/lighting/background remain unaccepted. Bounded fixed-anchor queries preserve all raw attempts and require overlapping identity agreement; no mask interpolation.'}
  (out/'quality.json').write_text(json.dumps(record,indent=2));print('SPATIAL RESULT',{k:{i:v for i,v in r.items() if i!='frames'} for k,r in results.items()},flush=True)
 
 if __name__=='__main__':main()

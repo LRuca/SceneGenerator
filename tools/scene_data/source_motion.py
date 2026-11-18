@@ -20,6 +20,22 @@ def terminal_root_hold_contract(mask):
             'scope':'Last 20% of source visible occupancy remains within 5% of full displacement, bounded by .003-.03 image fractions; no trajectory modification'}
 
 
+def terminal_phase_comparison(source_mask,output_mask=None):
+    source=terminal_root_hold_contract(source_mask)
+    if not source['passed']:
+        return {'status':'not_established_by_source','passed':False,'source':source,
+                'issues':['source_terminal_hold_not_established'],'training_accepted':False}
+    if output_mask is None:
+        return {'status':'insufficient_output_evidence','passed':False,'source':source,
+                'issues':['missing_output_terminal_evidence'],'training_accepted':False}
+    output=terminal_root_hold_contract(output_mask)
+    issues=['output_missing_terminal_root_hold' if issue=='source_missing_terminal_root_hold' else issue
+            for issue in output['issues']]
+    return {'status':'passed' if output['passed'] else 'rejected_or_insufficient_evidence',
+            'passed':output['passed'],'source':source,'output':output,'issues':issues,
+            'training_accepted':False,'scope':'Source-supported final 20% occupancy hold at normalized progress; not exact stop time, dense physical pose or complete motion acceptance'}
+
+
 def lateral_motion_contract(mask,expected,min_displacement=.15,min_known_fraction=.8,occluders=None):
     q=np.asarray(mask,bool)
     if q.ndim!=3 or len(q)<5:raise ValueError('Invalid temporal mask')

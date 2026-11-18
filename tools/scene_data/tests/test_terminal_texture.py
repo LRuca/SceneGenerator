@@ -5,6 +5,7 @@ import cv2
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from audit_terminal_texture import terminal_texture
 from make_phase_variant import phase_instruction
+from source_motion import terminal_phase_comparison
 
 
 class TextureTests(unittest.TestCase):
@@ -46,6 +47,14 @@ class TextureTests(unittest.TestCase):
     def test_phase_instruction_requires_evidence(self):
         with self.assertRaises(ValueError):phase_instruction([{'terminal_hold':{'passed':False}}])
         self.assertIn('then stops',phase_instruction([{'label':'moving object','terminal_hold':{'passed':True}}]))
+
+    def test_phase_comparison_preserves_output_failure_and_unknown(self):
+        _,source,_=self.scene();_,output,_=self.scene(move=True)
+        report=terminal_phase_comparison(source,output)
+        self.assertTrue(report['source']['passed']);self.assertFalse(report['passed'])
+        self.assertIn('output_missing_terminal_root_hold',report['issues'])
+        self.assertEqual(terminal_phase_comparison(source)['status'],'insufficient_output_evidence')
+        self.assertFalse(terminal_phase_comparison(output,source)['passed'])
 
 
 if __name__=='__main__':unittest.main()
