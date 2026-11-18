@@ -1,12 +1,22 @@
 import unittest
+from unittest.mock import patch
 import numpy as np
-from source_motion import lateral_motion_contract
+from source_motion import lateral_motion_contract,observed_root_candidate
 
 def masks(xs,size=10):
  q=np.zeros((len(xs),64,100),bool)
  for t,x in enumerate(xs):q[t,25:25+size,int(x):int(x)+size]=True
  return q
 class RootMotionTests(unittest.TestCase):
+ def test_observed_candidate_preserves_failed_original_task(self):
+  recipe={'observations':[{'id':'boat','label':'fishing boat'},{'id':'pier','label':'wooden pier'}],'appearance':[{'entity':'boat'},{'entity':'pier'}],'root_motion_checks':[{'entity':'boat'},{'entity':'pier','expected':'stationary'}],'expected_action':'left_to_right'}
+  def checks(trial,*args):return [{'passed':trial['expected_action']=='right_to_left'},{'passed':True}]
+  with patch('source_motion.observed_root_checks',side_effect=checks):label=observed_root_candidate(recipe,None,None)
+  self.assertEqual(recipe['expected_action'],'left_to_right')
+  self.assertEqual(label['action'],'right_to_left')
+  self.assertFalse(label['source_prompt_fidelity']);self.assertFalse(label['training_accepted'])
+  self.assertNotIn('away from',label['prompt'])
+  with patch('source_motion.observed_root_checks',return_value=[{'passed':True}]):self.assertIsNone(observed_root_candidate(recipe,None,None))
  def test_stationary_background_has_its_own_evidence(self):
   self.assertTrue(lateral_motion_contract(masks([30]*49),'stationary')['passed'])
   self.assertFalse(lateral_motion_contract(masks(np.linspace(10,65,49)),'stationary')['passed'])
