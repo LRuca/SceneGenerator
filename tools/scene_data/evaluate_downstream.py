@@ -18,7 +18,7 @@ def measurements(masks):
  return rows
 
 def main():
- ap=argparse.ArgumentParser();ap.add_argument('--video',required=True);ap.add_argument('--reference-scene',required=True);ap.add_argument('--out',required=True);a=ap.parse_args();out=Path(a.out).resolve()
+ ap=argparse.ArgumentParser();ap.add_argument('--video',required=True);ap.add_argument('--reference-scene',required=True);ap.add_argument('--reference-plan');ap.add_argument('--out',required=True);a=ap.parse_args();out=Path(a.out).resolve()
  workspace=Path(os.environ.get('SCENE_DATA_WORKSPACE','/home/tione/notebook/home/keithanwang/vlm-vla/gafu')).resolve()
  if not out.is_relative_to(workspace):raise ValueError('All outputs must stay under configured workspace')
  out.mkdir(exist_ok=False)
@@ -27,6 +27,15 @@ def main():
  scene=read_json(a.reference_scene);entities=[]
  for e in scene['entities']:
   for part,b in e.get('component_observations',{}).items():entities.append((e['id']+'/'+part,part,b))
+ if not entities:
+  if not a.reference_plan:raise ValueError('No declared components; whole-entity evaluation requires the bound source plan')
+  plan=read_json(a.reference_plan)
+  if plan['geometry']!=scene['geometry_manifest']:raise ValueError('Cross-source downstream plan')
+  ids={e['id'] for e in scene['entities']}
+  for spec in plan['entities']:
+   if spec['id'] not in ids or spec['representation']!='box':raise ValueError('Whole-entity adapter requires matching full-occupancy box representations')
+   entities.append((spec['id']+'/occupancy','occupancy',spec['observation']))
+  if not entities:raise ValueError('Missing spatial evaluation evidence')
  frames=out/'frames';frames.mkdir();reader=io.get_reader(a.video);count=reader.count_frames();indices=np.linspace(0,count-1,49).round().astype(int);rgb=[]
  for t,i in enumerate(indices):
   im=Image.fromarray(reader.get_data(int(i))).resize((512,512));im.save(frames/f'{t:05d}.jpg',quality=95);rgb.append(np.asarray(im))
@@ -35,6 +44,7 @@ def main():
  for row,(name,part,binding) in enumerate(entities):
   query={'head':'human head','lid':'case lid'}.get(part,part)
   source_manifest=read_json(verify(binding['manifest']))
+  if part=='occupancy':query=source_manifest['query']
   queries=['human head','human face'] if part=='head' and source_manifest.get('derivation',{}).get('operation')=='union' else [query]
   masks=[];failures=[]
   for qi,text in enumerate(queries):
