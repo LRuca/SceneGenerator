@@ -109,7 +109,15 @@ def main():
    if entity.get('deformation',{}).get('joint_names')==['lid_hinge']:
     report=entity['initialization']['hinge_sequence'];q=motion_contract(report['angles_deg'],recipe['expected_action']);q['observed_action_candidate']=observed_action_candidate(report['angles_deg']);q['entity']=entity['id'];q['hinge_score_margin']=report['score_margin'];checks.append(q)
   write(out/'source_action_quality.json',checks)
-  if not checks or not all(x['passed'] for x in checks):
+  source_fidelity=bool(checks) and all(x['passed'] for x in checks)
+  action_label=None
+  if not source_fidelity and recipe.get('action_label_policy')=='observed_dataset_candidate':
+   candidates=[x['observed_action_candidate']['action'] for x in checks]
+   if len(candidates)==1 and candidates[0] is not None:
+    from prompt_label import observed_control_prompt
+    action_label={'policy':'observed_dataset_candidate','action':candidates[0],'prompt':observed_control_prompt(candidates[0]),'source_prompt_fidelity':False,'training_accepted':False,'requires_independent_visual_verification':True}
+    write(out/'observed_action_label.json',action_label)
+  if not source_fidelity and action_label is None:
    state='unresolved_action_evidence' if any('unsupported_state_jump' in x['issues'] for x in checks) else 'rejected_source_action'
    write(out/'result.json',{'status':state,'quality':checks,'seedance_submission_allowed':False,'scope':'Estimated action mismatch; jumps indicate unresolved geometry, not proof of source motion'});print(state.upper(),checks);return
   selected=[e['id'] for e in s['entities'] if e['initialization']['representation']=='two_hinge_human']
@@ -118,7 +126,7 @@ def main():
   run(GF,'-m','scene_baseline.render_proxy','--scene',out/'fit/scene.json','--out',out/'render','--width',256)
   independent_review=json.loads((out/'review/review.json').read_text())
   geometry_quality=geometry_contract(component['summary'],independent_review['issues'])
-  write(out/'result.json',{'status':'visual_review_required' if geometry_quality['passed'] else 'rejected_geometry_quality','geometry_quality':geometry_quality,'scene':ref(out/'fit/scene.json'),'recipe':ref(record),'source_action':checks,'components':component['summary'],'seedance_submission_allowed':False,'reason':'Execution and metric success do not imply training acceptance'})
+  write(out/'result.json',{'status':'visual_review_required' if geometry_quality['passed'] else 'rejected_geometry_quality','geometry_quality':geometry_quality,'scene':ref(out/'fit/scene.json'),'recipe':ref(record),'source_action':checks,'source_prompt_fidelity':source_fidelity,'action_label':action_label,'components':component['summary'],'seedance_submission_allowed':False,'reason':'Execution and metric success do not imply training acceptance'})
   print('READY FOR VISUAL REVIEW' if geometry_quality['passed'] else 'REJECTED GEOMETRY QUALITY',out);return
  if a.stage=='package':
   result=json.loads((out/'result.json').read_text())
@@ -126,11 +134,12 @@ def main():
   if result['scene']!=ref(out/'fit/scene.json'):raise ValueError('Scene changed since quality evaluation')
   current_review=json.loads((out/'review/review.json').read_text())
   if not geometry_contract(result['components'],current_review['issues'])['passed']:raise ValueError('Component or joint ownership quality not passed')
-  for check in result['source_action']:
-   if not check['passed']:raise ValueError('Source action quality not passed')
+  if not result.get('source_prompt_fidelity',all(q['passed'] for q in result['source_action'])) and not result.get('action_label'):raise ValueError('Source action quality not passed')
   approval=json.loads((out/'acceptance.json').read_text())
   if approval.get('status')!='accepted_for_downstream_control_test':raise ValueError('Visual gate not passed')
-  write(out/'conditioning_spec.json',{'references':recipe['appearance'],'prompt':recipe['downstream_prompt']})
+  label=result.get('action_label')
+  if label and not approval.get('observed_action_verified'):raise ValueError('Observed dataset label requires explicit visual verification')
+  write(out/'conditioning_spec.json',{'references':recipe['appearance'],'prompt':label['prompt'] if label else recipe['downstream_prompt']})
   run(GF,'-m','scene_baseline.package_conditioning','--scene',out/'fit/scene.json','--run',run_dir,'--render',out/'render','--spec',out/'conditioning_spec.json','--out',out/'conditioning')
   # Shared submission client requires a package-local gate bound to this scene.
   write(out/'conditioning/acceptance.json',{**approval,'scene':ref(out/'fit/scene.json'),'recipe':ref(record)})
