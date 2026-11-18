@@ -1,0 +1,147 @@
+{
+  "schema": "scene_data.recipe.v1",
+  "source_family": "hinged-container transfer benchmark",
+  "observations": [
+    {
+      "id": "actor",
+      "label": "adult person",
+      "query": "person",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "case",
+      "label": "hinged case",
+      "query": "wooden chest",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "table",
+      "label": "wooden tabletop",
+      "query": "wooden table",
+      "query_frame": 0,
+      "motion": "static",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "head",
+      "label": "human head",
+      "query": "human head",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "lid",
+      "label": "case lid",
+      "query": "wooden chest lid",
+      "query_frame": 24,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "face",
+      "label": "human face",
+      "query": "human face",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    }
+  ],
+  "derived_observations": {
+    "base": {
+      "parent": "case",
+      "exclude": "lid"
+    },
+    "whole_head": {
+      "parent": "head",
+      "other": "face",
+      "operation": "union"
+    }
+  },
+  "scene_plan": {
+    "entities": [
+      {
+        "id": "actor",
+        "label": "seated adult",
+        "representation": "two_hinge_human",
+        "motion": "rigid",
+        "observation": "actor",
+        "head_observation": "whole_head",
+        "posture": "standing",
+        "facing": "camera"
+      },
+      {
+        "id": "case",
+        "label": "hinged box",
+        "representation": "hollow_revolute",
+        "motion": "rigid",
+        "observation": "case",
+        "base_observation": "base",
+        "lid_observation": "lid"
+      },
+      {
+        "id": "table",
+        "label": "wooden tabletop",
+        "representation": "horizontal_surface",
+        "motion": "static",
+        "observation": "table"
+      }
+    ],
+    "relations": [
+      {
+        "subject": "case",
+        "object": "table",
+        "relation": "supported_by",
+        "evidence": "Declared source support to verify from masks and render"
+      },
+      {
+        "subject": "case",
+        "object": "actor",
+        "relation": "occludes",
+        "evidence": "Declared actor behind case; verify observed ownership and render"
+      }
+    ]
+  },
+  "appearance": [
+    {
+      "entity": "actor",
+      "role": "appearance_only",
+      "exclude_masks": [
+        "case"
+      ],
+      "largest_component": true,
+      "frame": 0
+    },
+    {
+      "entity": "case",
+      "role": "appearance_only",
+      "exclude_masks": [
+        "actor"
+      ],
+      "largest_component": true,
+      "frame": 0
+    },
+    {
+      "entity": "table",
+      "role": "material_only"
+    }
+  ],
+  "id": "open_wooden_chest",
+  "seed": 50101,
+  "expected_action": "open_hold",
+  "source_prompt": "A seated woman in a blue cardigan opens a small wooden chest on a wooden table. At the first frame the chest is closed. In the first half of the shot she opens the hinged lid. In the second half she keeps the lid open. The lid stays attached to the rear hinge. The base stays on the table. Static frontal camera, medium wide framing showing the whole head and box throughout. One person, one box, natural realistic motion.",
+  "split": "independent_new_seed_boundary_protocol_frozen_pipeline",
+  "downstream_prompt": "Create one continuous four-second photorealistic video. Video 1 gives only spatial bounding volumes, scale, depth, support, camera framing and motion. Replace every proxy surface with realistic appearance. The sphere and attached boxes identify one seated adult; Image 1 supplies identity/clothing only. The articulated hollow box identifies the container; Image 2 supplies material/appearance only. Image 3 supplies wooden tabletop material. Images are independent normalized cutouts, not spatial references. The chest starts closed. Lift its lid away from the camera around the rear hinge and hold open at the end, following the proxy. Generate natural hands. Keep the adult behind the box according to Video 1, preserve head path and box trajectory. Omitted limbs must be generated naturally from text. Fixed camera, fixed identities and scales, no extra people, no labels, no proxy-colored blocks, no watermark, no audio.",
+  "calibration_policy": "shared_rigid_root",
+  "replication_of_recipe": "batch_013/open_wooden_chest.json"
+}
