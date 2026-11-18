@@ -22,8 +22,13 @@ def calibrate(source,out):
   if not np.allclose(poses,poses[0],atol=1e-7):raise ValueError('Shared-root calibration requires a stationary root hypothesis')
   e['fit_constraints'].update(lock_root=False,lock_shape=True,lock_joint=True,lock_yaw=True);selected.append(e['id'])
  if not selected:raise ValueError('No observable hinged assembly')
+ from scene_baseline.support_contact import contact_constraints,SupportConstraintError
+ try:contacts=contact_constraints(proposal,selected)
+ except SupportConstraintError as exc:
+  write_json(out/'calibration.json',{'input':reference(source),'status':'unresolved_support_evidence','reason':str(exc),'case_specific_coordinates':False})
+  raise CalibrationRejected('Support contact unresolved: '+str(exc)) from exc
  p=new_run(out/'proposal');write_json(p/'scene.json',proposal)
- fit(p/'scene.json',out/'fit',steps=400,resolution=96,device='cuda',lr=.002,entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.})
+ fit(p/'scene.json',out/'fit',steps=400,resolution=96,device='cuda',lr=.002,entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.},enforce_support_contacts=True)
  result,_,_=load_scene(out/'fit/scene.json');checks=[]
  original={e['id']:e for e in scene['entities']}
  for e in result['entities']:
@@ -33,7 +38,10 @@ def calibrate(source,out):
   shape_error=float(np.max(np.abs(before-after)));poses=np.asarray(e['entity_to_world'])
   if angle_error>1e-6 or shape_error>2e-5 or not np.allclose(poses,poses[0],atol=1e-6):raise ValueError('Calibration violated shared rigid articulation invariants')
   e['fit_constraints'].update(lock_root=True,lock_shape=True,lock_joint=True,lock_yaw=True)
-  checks.append({'entity':e['id'],'angle_max_error':angle_error,'local_geometry_max_error':shape_error,'shared_root':True,'translation_delta':(poses[0,:3,3]-np.asarray(old['entity_to_world'])[0,:3,3]).tolist()})
+  contact=contacts[e['id']]
+  gap=float(np.max(np.abs(poses[:,:3,3]@np.asarray(contact['normal'])-contact['root_height'])))
+  if gap>1e-6:raise ValueError('Calibration violated exact support contact')
+  checks.append({'contact':contact,'contact_max_error':gap,'entity':e['id'],'angle_max_error':angle_error,'local_geometry_max_error':shape_error,'shared_root':True,'translation_delta':(poses[0,:3,3]-np.asarray(old['entity_to_world'])[0,:3,3]).tolist()})
  from scene_baseline.review_scene_v16 import review
  quality=review(source,out/'fit/scene.json',out/'quality_review')
  try:require_calibration_quality(quality)
@@ -41,5 +49,5 @@ def calibrate(source,out):
   write_json(out/'calibration.json',{'input':reference(source),'proposal':reference(out/'fit/scene.json'),'status':'rejected_calibration_quality','checks':checks,'issues':quality['issues'],'case_specific_coordinates':False})
   raise
  locked=new_run(out/'locked');write_json(locked/'scene.json',result)
- write_json(out/'calibration.json',{'input':reference(source),'output':reference(locked/'scene.json'),'policy':'one shared 3D translation per stationary revolute assembly; all angles, local shape and orientation locked','checks':checks,'case_specific_coordinates':False})
+ write_json(out/'calibration.json',{'input':reference(source),'output':reference(locked/'scene.json'),'policy':'one shared support-tangent translation per stationary revolute assembly; contact, angles, local shape and orientation locked','checks':checks,'case_specific_coordinates':False})
  return locked/'scene.json'

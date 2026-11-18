@@ -61,7 +61,7 @@ def _surface_distance(q,kind):
     return torch.minimum(lateral,(q[...,1]+.5).abs())+torch.relu(q[...,1].abs()-.5)
 
 def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_ids=None,
-        surface_mode="first_hit",scan_entity=None,audit_only=False,term_weights=None,optimize_parts=False,joint_visibility=False):
+        surface_mode="first_hit",scan_entity=None,audit_only=False,term_weights=None,optimize_parts=False,joint_visibility=False,enforce_support_contacts=False):
     if surface_mode not in ("sdf","first_hit","visible_faces"):raise ValueError("Unknown surface mode")
     if not 1<=steps<=10000 or not 8<=resolution<=256 or not 0<lr<1:raise ValueError("Invalid fit budget")
     torch.set_num_threads(8)
@@ -90,6 +90,8 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
     known=f(sampled.any(0)&~ambiguous)
     world_scale=float(np.median(a["depth"]))
     w2c=f(np.linalg.inv(a["c2w"]));K=f(a["K"])
+    from .support_contact import contact_constraints,project_translation
+    contacts=contact_constraints(scene,selected) if enforce_support_contacts else {}
     params=[];nodes=[]
     for e in scene["entities"]:
         pose=np.asarray(e["entity_to_world"])
@@ -151,6 +153,8 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
         y=node["yaw"];c=torch.cos(y);s=torch.sin(y);z=torch.zeros_like(y);one=torch.ones_like(y)
         ry=torch.stack([c,z,s,z,one,z,-s,z,c],dim=-1).reshape(-1,3,3)
         R=node["base"]@ry;C=node["center"]
+        contact=contacts.get(node["entity"]["id"])
+        if contact is not None:C=project_translation(C,f(contact["normal"]),contact["root_height"])
         if len(C)==1:R=R.expand(n,-1,-1);C=C.expand(n,-1)
         scale=torch.exp(node["logscale"]*node["scale_free"])
         return R,C,scale
@@ -403,7 +407,7 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
         "V2 absent-mask silhouette loss gated off; sparse landmark observations retained","VGGT depth and predicted cameras are not ground truth","unknown/ambiguous mask pixels excluded from fit, reported by delivery"]
     validate_scene(result,n)
     write_json(run_dir/"scene.json",result)
-    report={"surface_mode":surface_mode,"visibility_capability":"shared per-frame primitive state; first-hit scene depth and soft observed pixel ownership; not a guarantee of true hidden geometry","joint_visibility":joint_visibility,"term_weights":term_weights,"history":history,"best_loss":best_value,"steps":steps,"resolution_hw":[rh,rw],"device":device,
+    report={"surface_mode":surface_mode,"visibility_capability":"shared per-frame primitive state; first-hit scene depth and soft observed pixel ownership; not a guarantee of true hidden geometry","joint_visibility":joint_visibility,"support_contacts":contacts,"term_weights":term_weights,"history":history,"best_loss":best_value,"steps":steps,"resolution_hw":[rh,rw],"device":device,
         "optimized_entities":sorted(selected),"frozen_entities":sorted(all_ids-selected),
         "seconds":time.perf_counter()-start,"known_pixel_fraction":float(known.mean().cpu()),"camera_optimized":False,
         "train_protocol":"all selected times; independent heldout evaluation not implemented",
