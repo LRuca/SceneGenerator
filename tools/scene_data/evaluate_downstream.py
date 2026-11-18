@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image,ImageDraw
 import imageio.v2 as io
 from quality import spatial_contract,framing_contract,timing_contract
+from query_track import query_track
 
 def measurements(masks):
  rows=[]
@@ -49,26 +50,22 @@ def main():
   source_manifest=read_json(verify(binding['manifest']))
   if part=='occupancy':query=source_manifest['query']
   queries=['human head','human face'] if part=='head' and source_manifest.get('derivation',{}).get('operation')=='union' else [query]
-  masks=[];failures=[]
+  masks=[];failures=[];query_attempts=[]
   for qi,text in enumerate(queries):
-   session=predictor.handle_request({'type':'start_session','resource_path':str(frames)})['session_id'];instances={}
-   try:
-    predictor.handle_request({'type':'add_prompt','session_id':session,'frame_index':24,'text':text})
-    for resp in predictor.handle_stream_request({'type':'propagate_in_video','session_id':session,'propagation_direction':'both','start_frame_index':24}):
-     t=resp['frame_index'];r=resp['outputs'];m=r['out_binary_masks']
-     if hasattr(m,'cpu'):m=m.cpu().numpy()
-     for j,oid in enumerate(r['out_obj_ids'].tolist()):instances.setdefault(int(oid),np.zeros((49,512,512),bool))[t]=np.asarray(m[j],bool).squeeze()
-   finally:predictor.handle_request({'type':'close_session','session_id':session})
-   if len(instances)!=1:
-    failures.append({'query':text,'candidates':list(instances)});continue
-   current=next(iter(instances.values()));masks.append(current)
+   def retain(index,raw,ids):
+    dest=out/(name.replace('/','_')+f'_query{qi}_attempt{index}.npz');np.savez_compressed(dest,masks=raw,ids=np.asarray(ids,int));return reference(dest)
+   current,attempts,issue=query_track(predictor,frames,text,(49,512,512),retain)
+   query_attempts.append({'query':text,'attempts':attempts,'issue':issue})
+   if issue:
+    failures.append({'query':text,'issue':issue});continue
+   masks.append(current)
    np.savez_compressed(out/(name.replace('/','_')+f'_query{qi}.npz'),masks=current)
   if failures:
-   results[name]={'passed':False,'status':'ambiguous_or_missing_segmentation','queries':queries,'failures':failures};continue
+   results[name]={'passed':False,'status':'unresolved_segmentation_evidence','queries':queries,'failures':failures,'query_attempts':query_attempts};continue
   mask=np.logical_or.reduce(masks);np.savez_compressed(out/(name.replace('/','_')+'.npz'),masks=mask)
   with np.load(verify(binding['data'])) as z:refmask=z['masks'][z['ids'].tolist().index(binding['candidate'])]
   source_rows=measurements(refmask);generated_rows=measurements(mask)
-  report=spatial_contract(source_rows,generated_rows);report['queries']=queries
+  report=spatial_contract(source_rows,generated_rows);report['queries']=queries;report['query_attempts']=query_attempts
   report['framing']=framing_contract(source_rows,generated_rows)
   report['trajectory_area_passed']=report['passed']
   report['passed']=report['passed'] and report['framing']['passed']
@@ -81,7 +78,7 @@ def main():
  if hasattr(predictor,'shutdown'):predictor.shutdown()
  board.save(out/'mask_contact.jpg')
  spatial_passed=bool(results) and all(r['passed'] for r in results.values())
- record={'schema':'scene_data.downstream_spatial.v3','video':reference(a.video),'source_scene':reference(a.reference_scene),'source_plan':reference(a.reference_plan) if a.reference_plan else None,'conditioning_manifest':reference(a.conditioning_manifest) if a.conditioning_manifest else None,'evaluation_code':{'evaluator':reference(__file__),'quality_contracts':reference(Path(__file__).with_name('quality.py'))},'sample_indices':indices.tolist(),'components':results,'spatial_passed':spatial_passed,'timing':timing,'passed':spatial_passed and timing['passed'],'training_accepted':False,'scope':'Source component trajectories, visible areas and new image-boundary crops vs generated masks; overall pass also requires timing from a bound conditioning manifest; shape/lighting/background not accepted by this test'}
+ record={'schema':'scene_data.downstream_spatial.v4','video':reference(a.video),'source_scene':reference(a.reference_scene),'source_plan':reference(a.reference_plan) if a.reference_plan else None,'conditioning_manifest':reference(a.conditioning_manifest) if a.conditioning_manifest else None,'evaluation_code':{key:reference(Path(__file__).with_name(filename)) for key,filename in [('evaluator','evaluate_downstream.py'),('quality_contracts','quality.py'),('query_policy','query_track.py'),('propagation','sam_protocol.py'),('identity','observation_evidence.py')]},'sample_indices':indices.tolist(),'components':results,'spatial_passed':spatial_passed,'timing':timing,'passed':spatial_passed and timing['passed'],'training_accepted':False,'scope':'Source component trajectories, visible areas and new image-boundary crops vs generated masks; overall pass also requires timing from a bound conditioning manifest. Bounded fixed-anchor queries preserve every raw attempt and require overlapping identity agreement; no mask interpolation. Shape/lighting/background not accepted by this test'}
  (out/'quality.json').write_text(json.dumps(record,indent=2));print('SPATIAL RESULT',{k:{i:v for i,v in r.items() if i!='frames'} for k,r in results.items()},flush=True)
 
 if __name__=='__main__':main()
