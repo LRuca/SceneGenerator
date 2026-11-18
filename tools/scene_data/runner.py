@@ -115,7 +115,7 @@ def main():
    candidates=[x['observed_action_candidate']['action'] for x in checks]
    if len(candidates)==1 and candidates[0] is not None:
     from prompt_label import observed_control_prompt
-    action_label={'policy':'observed_dataset_candidate','action':candidates[0],'prompt':observed_control_prompt(candidates[0]),'source_prompt_fidelity':False,'training_accepted':False,'requires_independent_visual_verification':True}
+    action_label={'policy':'observed_dataset_candidate','action':candidates[0],'prompt':observed_control_prompt(candidates[0],checks[0]['start_deg'],checks[0]['end_deg']),'source_prompt_fidelity':False,'training_accepted':False,'requires_independent_visual_verification':True}
     write(out/'observed_action_label.json',action_label)
   if not source_fidelity and action_label is None:
    state='unresolved_action_evidence' if any('unsupported_state_jump' in x['issues'] for x in checks) else 'rejected_source_action'
@@ -142,7 +142,12 @@ def main():
   if approval.get('status')!='accepted_for_downstream_control_test':raise ValueError('Visual gate not passed')
   label=result.get('action_label')
   if label and not approval.get('observed_action_verified'):raise ValueError('Observed dataset label requires explicit visual verification')
-  write(out/'conditioning_spec.json',{'references':recipe['appearance'],'prompt':label['prompt'] if label else recipe['downstream_prompt']})
+  prompt=recipe['downstream_prompt']
+  if label:
+   from prompt_label import observed_control_prompt
+   check=result['source_action'][0]
+   prompt=observed_control_prompt(label['action'],check['start_deg'],check['end_deg'])
+  write(out/'conditioning_spec.json',{'references':recipe['appearance'],'prompt':prompt,'label_provenance':label,'state_summary':result['source_action']})
   run(GF,'-m','scene_baseline.package_conditioning','--scene',out/'fit/scene.json','--run',run_dir,'--render',out/'render','--spec',out/'conditioning_spec.json','--out',out/'conditioning')
   # Shared submission client requires a package-local gate bound to this scene.
   write(out/'conditioning/acceptance.json',{**approval,'scene':ref(out/'fit/scene.json'),'recipe':ref(record)})
