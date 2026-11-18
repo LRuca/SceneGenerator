@@ -40,7 +40,7 @@ class EvidenceFailures(unittest.TestCase):
   with tempfile.TemporaryDirectory() as tmp:
    p=Path(tmp).resolve();recipe=p/'input.json';recipe.write_text(json.dumps({'id':'test'}))
    exc=subprocess.CalledProcessError(7,['fake'])
-   with patch.object(sys,'argv',['run_pipeline','--recipe',str(recipe),'--out',str(p/'out')]),patch.object(runner,'GAFU',p),patch.object(run_pipeline.subprocess,'run',side_effect=exc),contextlib.redirect_stdout(io.StringIO()):
+   with patch.object(sys,'argv',['run_pipeline','--recipe',str(recipe),'--out',str(p/'out')]),patch.object(runner,'GAFU',p),patch.object(run_pipeline,'freeze_code',return_value=(p,{})),patch.object(run_pipeline.subprocess,'run',side_effect=exc),contextlib.redirect_stdout(io.StringIO()):
     with self.assertRaises(subprocess.CalledProcessError):run_pipeline.main()
    report=json.loads((p/'out/pipeline_failure.json').read_text())
    self.assertEqual((report['stage'],report['returncode']),('source',7))

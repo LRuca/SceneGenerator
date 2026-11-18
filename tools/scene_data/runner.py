@@ -59,10 +59,14 @@ def main():
  else:write(record,recipe)
  executions=out/'executions';executions.mkdir(exist_ok=True)
  try:
-  commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
-  delta=subprocess.check_output(['git','diff','HEAD','--','scene_baseline','tools/scene_data'])
+  snapshot_path=os.environ.get('SCENE_DATA_CODE_SNAPSHOT')
+  if snapshot_path:
+   snapshot=json.loads(Path(snapshot_path).read_text());commit=snapshot['commit'];delta=b''
+  else:
+   commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+   delta=subprocess.check_output(['git','diff','HEAD','--','scene_baseline','tools/scene_data'])
  except subprocess.CalledProcessError:commit=None;delta=b''
- write(executions/(a.stage+'_'+uuid.uuid4().hex+'.json'),{'stage':a.stage,'code_commit':commit,'tracked_diff_sha256':hashlib.sha256(delta).hexdigest(),'dirty_tracked_code':bool(delta),'runner':ref(__file__),'recipe':ref(record)})
+ write(executions/(a.stage+'_'+uuid.uuid4().hex+'.json'),{'stage':a.stage,'code_commit':commit,'tracked_diff_sha256':hashlib.sha256(delta).hexdigest(),'dirty_tracked_code':bool(delta),'code_snapshot':ref(snapshot_path) if snapshot_path else None,'runner':ref(__file__),'recipe':ref(record)})
  run_dir=out/(recipe['id']+'_n50')
  from observation_evidence import canonical_fallbacks
  fallback=canonical_fallbacks(recipe)
@@ -118,7 +122,7 @@ def main():
     q['entity']=entity['id'];q['hinge_score_margin']=report['score_margin'];checks.append(q)
   if recipe['expected_action'] in ('left_to_right','right_to_left'):
    from source_motion import observed_root_checks
-   checks=observed_root_checks(recipe,run_dir)
+   checks=observed_root_checks(recipe,run_dir,binding)
   write(out/'source_action_quality.json',checks)
   source_fidelity=bool(checks) and all(x['passed'] for x in checks)
   action_label=None

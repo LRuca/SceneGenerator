@@ -26,14 +26,13 @@ def lateral_motion_contract(mask,expected,min_displacement=.15,min_known_fractio
     return {'passed':not issues,'issues':issues,'expected':expected,'start_center':start.tolist(),'end_center':end.tolist(),'signed_displacement':displacement,'max_backtrack':backtrack,'known_frames':int(known.sum()),'total_frames':n,'scope':'Single-view visible occupancy motion; semantic identity, camera and topology review remain separate'}
 
 
-def observed_root_checks(recipe,run_dir):
-    from runner import binding
+def observed_root_checks(recipe,run_dir,bind_observation):
     from scene_baseline.storage import verify
     specs=recipe.get('root_motion_checks',[])
     if not specs:raise ValueError('Root action requires explicit semantic observation check')
     reports=[]
     for spec in specs:
-        b=binding(run_dir,spec['observation'])
+        b=bind_observation(run_dir,spec['observation'])
         with np.load(verify(b['data'])) as z:q=z['masks'][z['ids'].tolist().index(b['candidate'])]
         reports.append({**lateral_motion_contract(q,spec.get('expected',recipe['expected_action'])),'entity':spec['entity'],'observation':b})
     return reports

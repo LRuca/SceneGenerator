@@ -1,5 +1,5 @@
 """Exercise existing SceneGenerator observation modules, retaining all SAM candidates."""
-import argparse,gc,json,time,traceback,sys
+import argparse,gc,json,time,traceback,sys,inspect
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from mask_coordinates import map_native_masks
@@ -60,6 +60,12 @@ def main():
                 hyp=dict(schema='scene_baseline.hypothesis.v1',actor='semantic recipe vocabulary; not proof of observed presence',geometry_manifest_sha256=reference(run/'geometry/manifest.json')['sha256'],entities=entities,relations=[],tool_requests=[])
                 write_json(p/'hypothesis.json',hyp)
                 predictor=build_sam3_video_predictor(checkpoint_path='/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/baseline/weights/facebook/sam3/sam3.pt',gpus_to_use=[0],compile=False)
+                runtime_files={inspect.getsourcefile(build_sam3_video_predictor)}
+                for cls in [*type(predictor).__mro__,*type(predictor.model).__mro__]:
+                    if cls.__module__.startswith('sam3'):
+                        path=inspect.getsourcefile(cls)
+                        if path:runtime_files.add(path)
+                write_json(p/'runtime.json',{'implementation_files':[reference(path) for path in sorted(runtime_files)],'predictor_class':type(predictor).__name__,'model_class':type(predictor.model).__name__,'semantic_input':'native source RGB','mask_mapping':reference(p/'coordinate_mapping.json'),'protocol':'boundary-safe public dispatch; no threshold changes'})
                 allrows=[];summary=[];start=time.perf_counter()
                 for ent in entities:
                     session=None;instances={};dest=p/ent['id'];dest.mkdir();report=None
