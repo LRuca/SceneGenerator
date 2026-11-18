@@ -27,6 +27,11 @@ class ProviderTests(unittest.TestCase):
    r=Path(folder);self.fixture(r);c=Client()
    self.assertEqual(submit(r,c)['task_id'],123);count=len(c.calls)
    self.assertEqual(submit(r,c)['task_id'],123);self.assertEqual(len(c.calls),count)
+ def test_offline_export_regression_never_reaches_network(self):
+  with tempfile.TemporaryDirectory() as folder:
+   r=Path(folder);self.fixture(r);c=Client();approval=json.loads((r/'acceptance.json').read_text());approval['export_regression_only']=True;(r/'acceptance.json').write_text(json.dumps(approval))
+   with self.assertRaisesRegex(ValueError,'cannot be submitted'):submit(r,c)
+   self.assertEqual(c.calls,[]);self.assertFalse((r/'submission_attempt.json').exists())
  def test_uncertain_submit_blocks_paid_retry(self):
   with tempfile.TemporaryDirectory() as folder:
    r=Path(folder);self.fixture(r);c=Client(fail=True)

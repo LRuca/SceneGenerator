@@ -125,6 +125,8 @@ class Venus:
 def submit(root, client):
     root = Path(root)
     manifest = validate_package(root)
+    if json.loads((root/'acceptance.json').read_text()).get('export_regression_only'):
+        raise ValueError('Offline export regression package cannot be submitted')
     taskfile = root / 'seedance_task.json'
     if taskfile.exists():
         return json.loads(taskfile.read_text())

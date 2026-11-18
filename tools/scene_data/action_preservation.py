@@ -141,6 +141,19 @@ def validate_gate(run,result):
     for path in gate['scenes'].values():verify(path)
     label=run/'observed_action_label.json'
     if gate['observed_label']!=(reference(label) if label.exists() else None):raise ValueError('Action label changed since final-proxy audit')
+    current_label=read_json(label) if label.exists() else None
+    if result.get('action_label')!=current_label or result.get('source_prompt_fidelity')!=gate['source_prompt_fidelity']:
+        raise ValueError('Result action claims differ from audited source evidence')
+    plan=read_json(verify(gate['plan']))
+    seen=set()
+    for entity in plan['entities']:
+        for key in ('observation','head_observation','base_observation','lid_observation'):
+            if key not in entity:continue
+            observation=entity[key];identity=(observation['manifest']['path'],observation['manifest']['sha256'])
+            if identity in seen:continue
+            seen.add(identity);doc=read_json(verify(observation['manifest']));verify(observation['data'])
+            if doc['geometry_manifest']!=plan['geometry'] or doc['data']!=observation['data']:
+                raise ValueError('Action evidence observation no longer matches source plan')
     return gate
 
 

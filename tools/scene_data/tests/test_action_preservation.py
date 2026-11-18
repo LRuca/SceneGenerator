@@ -1,8 +1,8 @@
-import copy,sys,unittest
+import copy,sys,unittest,json,tempfile
 from pathlib import Path
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from action_preservation import hinge_state,hinge_reports,root_reports
+from action_preservation import hinge_state,hinge_reports,root_reports,validate_gate
 
 
 def hinge_entity(degrees,side=-1):
@@ -53,6 +53,24 @@ class ActionPreservationTests(unittest.TestCase):
         bad=root_reports(recipe,{'mover':drift},'left_to_right',{'mover':source})['mover']
         self.assertTrue(good['passed']);self.assertFalse(bad['passed'])
         self.assertIn('output_missing_terminal_root_hold',bad['issues'])
+
+    def test_changed_raw_observation_invalidates_previously_passed_gate(self):
+        from scene_baseline.storage import reference
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);(p/'initial').mkdir();(p/'fit').mkdir()
+            for name in ['initial/scene.json','fit/scene.json','recipe.json']:(p/name).write_text('{}')
+            (p/'raw.npz').write_bytes(b'original-mask')
+            observation={'data':reference(p/'raw.npz'),'candidate':'object:0'}
+            geometry={'sha256':'geometry'}
+            (p/'observation.json').write_text(json.dumps({'data':observation['data'],'geometry_manifest':geometry}))
+            observation['manifest']=reference(p/'observation.json')
+            (p/'plan.json').write_text(json.dumps({'geometry':geometry,'entities':[{'observation':observation}]}))
+            gate={'passed':True,'recipe':reference(p/'recipe.json'),'plan':reference(p/'plan.json'),
+                  'scenes':{'initial':reference(p/'initial/scene.json'),'fit':reference(p/'fit/scene.json')},'observed_label':None,'source_prompt_fidelity':True}
+            (p/'gate.json').write_text(json.dumps(gate));result={'action_preservation':reference(p/'gate.json'),'scene':gate['scenes']['fit'],'action_label':None,'source_prompt_fidelity':True}
+            self.assertTrue(validate_gate(p,result)['passed'])
+            (p/'raw.npz').write_bytes(b'changed-mask')
+            with self.assertRaises(ValueError):validate_gate(p,result)
 
 
 if __name__=='__main__':unittest.main()

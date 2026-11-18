@@ -194,7 +194,7 @@ def main():
    if projection['scene']!=result['scene'] or projection['plan']!=ref(out/'plan.json') or not projection['passed']:raise ValueError('Source-proxy projection gate failed')
   if not result.get('source_prompt_fidelity',all(q['passed'] for q in result['source_action'])) and not result.get('action_label'):raise ValueError('Source action quality not passed')
   approval=json.loads((out/'acceptance.json').read_text())
-  if approval.get('status')!='accepted_for_downstream_control_test':raise ValueError('Visual gate not passed')
+  if approval.get('status')!='accepted_for_downstream_control_test' or approval.get('scene')!=result['scene']:raise ValueError('Visual gate not passed or belongs to another scene')
   label=result.get('action_label')
   if label and not approval.get('observed_action_verified'):raise ValueError('Observed dataset label requires explicit visual verification')
   prompt=recipe['downstream_prompt']
