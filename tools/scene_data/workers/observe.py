@@ -2,7 +2,8 @@
 import argparse,gc,json,time,traceback,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from observation_evidence import ObservationEvidenceError,unique_parent_manifest,query_attempt_schedule,may_try_fallback
+from sam_protocol import propagate,propagation_requests
+from observation_evidence import ObservationEvidenceError,unique_parent_manifest,query_attempt_schedule,needs_more_query_evidence,attempt_identity_agreement
 import numpy as np
 from PIL import Image,ImageDraw
 
@@ -67,14 +68,14 @@ def main():
                             with np.load(parent/'masks.npz') as raw:parent_mask=raw['masks'][0]
                             ent['query_frame'],frame_selection=parent_visibility_frame(parent_mask)
                         elif ent['query_frame_policy']!='fixed':raise ValueError('Unsupported query frame policy')
-                        attempts=[];attempt_dir=dest/'attempts';attempt_dir.mkdir()
+                        attempts=[];previous_tracks=[];agreements=[];identity_unresolved=False;attempt_dir=dest/'attempts';attempt_dir.mkdir()
                         for attempt_index,(query,query_frame) in enumerate(query_attempt_schedule(ent['segmentation_prompt'],ent['fallback_queries'],ent['query_frame'],len(z['depth']))):
                             attempt=attempt_dir/f'{attempt_index:02d}';attempt.mkdir()
                             session=predictor.handle_request(dict(type='start_session',resource_path=str(frames)))['session_id']
                             try:
                                 instances={}
                                 predictor.handle_request(dict(type='add_prompt',session_id=session,frame_index=query_frame,text=query))
-                                for resp in predictor.handle_stream_request(dict(type='propagate_in_video',session_id=session,propagation_direction='both',start_frame_index=query_frame)):
+                                for resp in propagate(predictor,session,query_frame,len(z['depth'])):
                                     t=resp['frame_index'];r=resp['outputs'];raw_masks=r['out_binary_masks']
                                     if torch.is_tensor(raw_masks):raw_masks=raw_masks.cpu().numpy()
                                     for j,oid in enumerate(r['out_obj_ids'].tolist()):instances.setdefault(int(oid),np.zeros(z['depth'].shape,bool))[t]=np.asarray(raw_masks[j],bool).squeeze()
@@ -83,13 +84,22 @@ def main():
                             keys=sorted(instances);ids=[ent['id']+':candidate_'+str(k) for k in keys]
                             masks=np.stack([instances[k] for k in keys]) if keys else np.empty((0,*z['depth'].shape),bool)
                             np.savez_compressed(attempt/'masks.npz',masks=masks,ids=np.array(ids,dtype='U100'))
-                            attempt_frame_selection={**frame_selection,'selected_frame':query_frame,'planned_frame':ent['query_frame'],'fallback_policy':'canonical midpoint/endpoint only after zero candidates'}
-                            evidence=dict(query=query,query_frame_selection=attempt_frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(attempt/'masks.npz'),policy='canonical fallback only after zero raw candidates; no identity proof')
+                            attempt_frame_selection={**frame_selection,'selected_frame':query_frame,'planned_frame':ent['query_frame'],'fallback_policy':'bounded canonical anchors after absent/unique sparse evidence'}
+                            evidence=dict(query=query,propagation_requests=[{k:v for k,v in req.items() if k!='session_id'} for req in propagation_requests('',query_frame,len(z['depth']))],query_frame_selection=attempt_frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(attempt/'masks.npz'),policy='canonical fallback after absent or unique sparse evidence; cross-query identity agreement required')
+                            if len(ids)==1:
+                                current_agreements=[attempt_identity_agreement(old,masks[0]) for old in previous_tracks]
+                                agreements.extend(current_agreements)
+                                if any(not r['passed'] for r in current_agreements):identity_unresolved=True
+                                previous_tracks.append(masks[0].copy())
+                                evidence['cross_attempt_identity']=current_agreements
                             write_json(attempt/'manifest.json',evidence)
                             attempts.append(reference(attempt/'manifest.json'))
-                            if not may_try_fallback(ids):break
+                            if identity_unresolved or not needs_more_query_evidence(ids,evidence['visible_frames']):break
                         np.savez_compressed(dest/'masks.npz',masks=masks,ids=np.array(ids,dtype='U100'))
                         report=dict(entity=ent['id'],query=query,primary_query=ent['segmentation_prompt'],query_attempts=attempts,selected_attempt=attempts[-1],query_frame_selection=attempt_frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(dest/'masks.npz'),status='pending_current_chat_visual_identity_review')
+                        report['cross_attempt_identity']=agreements
+                        if identity_unresolved:
+                            report.update(status='blocked_observation_evidence',evidence_issue={'issue':'unresolved_cross_query_identity','attempts':attempts})
                         if ent['candidate_association']=='temporal_fragments_in_parent' and len(ids)>1:
                             from track_association import stitch_fragments
                             parent=p/ent['query_parent'];meta=unique_parent_manifest(parent/'manifest.json')
