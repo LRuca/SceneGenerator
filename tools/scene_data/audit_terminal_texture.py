@@ -38,7 +38,7 @@ def track_region(rgb,masks,min_points):
     # A changing collection of points can itself create apparent movement.
     common=np.logical_and.reduce(validities);retained=int(common.sum())
     record.update(common_points=retained,common_fraction=float(common.mean()),
-                  sufficient=retained>=min_points and common.mean()>=.5)
+                  sufficient=bool(retained>=min_points and common.mean()>=.5))
     if not record['sufficient']:return record
     for t,current in enumerate(positions):
         delta=current[common]-initial[common];median=np.median(delta,axis=0)
@@ -97,7 +97,8 @@ def main():
     records={eid:terminal_texture(rgb,mask,static_union&~all_moving) for eid,mask in moving}
     record=dict(quality=reference(a.quality),plan=reference(a.plan),video=quality['video'],masks=bindings,
                 code=reference(__file__),entities=records,training_accepted=False)
-    with Path(a.out).open('x') as f:json.dump(record,f,indent=2)
+    payload=json.dumps(record,indent=2)
+    with Path(a.out).open('x') as f:f.write(payload)
     print(json.dumps({k:{key:r.get(key) for key in ('sufficient','compensated_extent_image_fraction','background_extent_px')} for k,r in records.items()}),flush=True)
 
 

@@ -1,4 +1,4 @@
-import sys,unittest
+import sys,unittest,json
 from pathlib import Path
 import numpy as np
 import cv2
@@ -26,6 +26,7 @@ class TextureTests(unittest.TestCase):
 
     def test_real_object_motion_survives_background_compensation(self):
         r=terminal_texture(*self.scene(move=True));self.assertTrue(r['sufficient'])
+        json.dumps(r)
         self.assertGreater(r['compensated_extent_image_fraction'],.02)
         self.assertLess(r['background_extent_px'],.1)
 
