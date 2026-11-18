@@ -10,6 +10,14 @@ import statistics
 def quantile(values,p):
     a=sorted(values);t=(len(a)-1)*p;i=int(t);return a[i]+(a[min(i+1,len(a)-1)]-a[i])*(t-i)
 
+
+def timing_contract(expected_duration,output_frames,output_fps,tolerance_fraction=.05):
+    values=[expected_duration,output_frames,output_fps]
+    if not all(math.isfinite(x) and x>0 for x in values):raise ValueError('Invalid video timing')
+    actual=output_frames/output_fps;tolerance=max(1/output_fps,tolerance_fraction*expected_duration)
+    passed=abs(actual-expected_duration)<=tolerance+1e-9
+    return {'passed':passed,'issues':[] if passed else ['output_duration_mismatch'],'expected_duration_s':expected_duration,'output_frames':output_frames,'output_fps':output_fps,'actual_duration_s':actual,'tolerance_s':tolerance,'scope':'Conditioning duration only; normalized-progress spatial agreement does not certify native speed or phase timing'}
+
 def motion_contract(angles_deg,expected,closed_max=20.,open_min=45.,max_step=30.):
     a=[float(x) for x in angles_deg]
     if len(a)<5 or not all(math.isfinite(x) for x in a):raise ValueError('Invalid angle sequence')
