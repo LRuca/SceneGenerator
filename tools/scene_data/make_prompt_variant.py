@@ -5,6 +5,7 @@ All spatial inputs and appearance assets must match the original package hashes.
 """
 import argparse,hashlib,json,shutil
 from pathlib import Path
+from seedance_client import validate_package
 
 
 def ref(path):
@@ -14,7 +15,7 @@ def ref(path):
 
 def create_variant(parent,out,addition):
     parent=Path(parent).resolve();out=Path(out).resolve()
-    original=json.loads((parent/'manifest.json').read_text())
+    original=validate_package(parent)
     acceptance=json.loads((parent/'acceptance.json').read_text())
     if acceptance.get('status')!='accepted_for_downstream_control_test':raise ValueError('Parent white model has not passed visual review')
     if not addition.strip():raise ValueError('Empty prompt addition')
