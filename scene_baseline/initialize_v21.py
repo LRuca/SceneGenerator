@@ -1,0 +1,194 @@
+"""Same-source observation initialization; no input scene or pixel annotations.
+
+Agent plan chooses identity, representation and observation bindings. All metric
+coordinates are estimated here from mask/depth. Semantic shape priors are recorded.
+"""
+import argparse,copy
+import numpy as np
+from scipy.ndimage import median_filter
+import torch
+from .contracts import load_bundle
+from .scene import points_for_mask,validate_scene
+from .geometry import box_matrix
+from .masks import import_masks
+from .storage import reference,verify,read_json,write_json,new_run
+from .articulated_proxy_v15 import human_transforms,SCHEMA,HUMAN_IDS,HUMAN_KINDS
+
+
+def initialize(plan_path,out):
+    d=read_json(plan_path);gm=verify(d['geometry']);_,a=load_bundle(gm);n,H,W=a['depth'].shape;p=new_run(out)
+    allowed={'schema','actor','evidence','geometry','entities','relations'}
+    if set(d)-allowed:raise ValueError('Unknown plan fields; coordinates are not supported')
+    up=-a['c2w'][:,:3,1].mean(0);up/=np.linalg.norm(up)
+    right=a['c2w'][0,:3,0].copy();right-=up*(right@up);right/=np.linalg.norm(right)
+    R=np.stack([right,up,np.cross(right,up)],1);world_scale=float(np.median(a['depth']))
+    provenance=[];cache={}
+    def mask(binding):
+        key=(binding['data']['path'],binding['candidate'])
+        if key not in cache:
+            # Every observation is accompanied by a manifest bound to this geometry.
+            md=read_json(verify(binding['manifest']))
+            if md['geometry_manifest']!=reference(gm):raise ValueError('Cross-source mask binding')
+            if md['data']!=binding['data']:raise ValueError('Mask data binding mismatch')
+            with np.load(verify(binding['data'])) as z:
+                ids=z['ids'].tolist();q=z['masks'][ids.index(binding['candidate'])].copy()
+            if q.shape!=(n,H,W) or not q.any():raise ValueError('Missing required observed mask')
+            cache[key]=q;provenance.append(binding)
+        return cache[key].copy()
+    masks=[mask(e['observation']) for e in d['entities']];ids=[e['id'] for e in d['entities']]
+    # Visible support normal from a semantically reviewed horizontal surface.
+    support=[i for i,e in enumerate(d['entities']) if e['representation']=='horizontal_surface']
+    if support:
+        pts,_=points_for_mask(a,masks[support[0]],max_points=300)
+        pts=pts-np.median(pts,0)
+        for _ in range(3):
+            _,_,vt=np.linalg.svd(pts,full_matrices=False);normal=vt[-1];err=np.abs(pts@normal);pts=pts[err<=np.quantile(err,.8)]
+        if abs(normal@up)>.55:up=normal*np.sign(normal@up)
+        right=a['c2w'][0,:3,0].copy();right-=up*(right@up);right/=np.linalg.norm(right);R=np.stack([right,up,np.cross(right,up)],1)
+    def estimate(q):
+        pts,by=points_for_mask(a,q,max_points=400)
+        ctr=[];size=[];valid=[]
+        for t,pp in enumerate(by):
+            if len(pp)<12:continue
+            qq=pp@R;lo,hi=np.quantile(qq,[.03,.97],axis=0);ctr.append((lo+hi)/2);size.append(hi-lo);valid.append(t)
+        if not valid:raise ValueError('Insufficient depth support')
+        centers=np.array([np.interp(np.arange(n),valid,np.array(ctr)[:,k]) for k in range(3)]).T
+        centers=median_filter(centers,size=(5,1),mode='nearest')
+        # Largest visible-area quartile reduces truncation bias, no guessed image points.
+        area=q.sum((1,2))[valid];keep=area>=np.quantile(area,.75)
+        sizes=np.median(np.array(size)[keep],0);sizes=np.maximum(sizes,world_scale*.003)
+        return centers@R.T,sizes,by
+    def makepart(name,kind,c,size):return dict(id=name,kind=kind,canonical_to_entity=box_matrix(c,size).tolist())
+    output=[];notes=[]
+    for spec,q in zip(d['entities'],masks):
+        eid=spec['id'];centers,size,by=estimate(q);rep=spec['representation'];motion=spec['motion']
+        T=np.tile(np.eye(4),(1 if motion=='static' else n,1,1));T[:,:3,:3]=R;T[:,:3,3]=np.median(centers,0) if motion=='static' else centers
+        parts=[makepart('occupancy','box',[0,0,0],size)];deformation=None
+        note=dict(entity=eid,representation=rep,coordinate_source='same-source mask/depth quantiles',priors=[])
+        if rep=='horizontal_surface':
+            pts,_=points_for_mask(a,q,max_points=300);qq=pts@R;lo,hi=np.quantile(qq,[.02,.98],axis=0);height=np.median(qq[:,1]);center=(lo+hi)/2;center[1]=height
+            T[0,:3,3]=R@center;thickness=max((hi[0]-lo[0])*.025,world_scale*.003)
+            parts=[makepart('support_surface','box',[0,-thickness/2,0],[hi[0]-lo[0],thickness,hi[2]-lo[2]])]
+            note['priors']=['hidden slab thickness is a bounded generic prior']
+        elif rep=='two_hinge_human':
+            headmask=mask(spec['head_observation']);headmask &=q
+            from .amodal_anchor_v22 import estimate_spherical_anchor
+            foreground=np.zeros_like(headmask)
+            for relation in d.get('relations',[]):
+                if relation.get('relation')=='occludes' and relation.get('object')==eid:
+                    foreground|=masks[ids.index(relation['subject'])]
+            head,diameter,anchor_report=estimate_spherical_anchor(headmask,a,foreground,diameter_axis='horizontal')
+            ratio=float(spec.get('anchor_to_body_ratio',.16))
+            if not .08<=ratio<=.3:raise ValueError('Unsupported semantic anchor/body proportion')
+            height=diameter/ratio
+            note['anchor_to_body_ratio']=ratio
+            note['proportion_status']='semantic prior, not observed whole-body measurement'
+            note['amodal_anchor']=anchor_report
+            note['whole_shape_inference']='shared anchor scale divided by semantic head/body ratio, root from articulated anchor offset'
+            posture=spec.get('posture','standing');priors={'standing':[0.,0.],'crouching':[1.2,-1.2],'seated':[1.55,-1.55]}
+            if posture not in priors:raise ValueError('Unknown posture')
+            angles=torch.tensor([priors[posture]]*n);local,landmarks=human_transforms(torch.tensor(height),angles)
+            # Sagittal direction follows semantic orientation, not guessed coordinates.
+            orient=spec.get('facing','image_right')
+            if orient=='camera':
+                yaw=np.pi/2;Rot=np.array([[np.cos(yaw),0,np.sin(yaw)],[0,1,0],[-np.sin(yaw),0,np.cos(yaw)]]);bodyR=R@Rot
+            elif orient=='image_right':bodyR=R
+            elif orient=='image_left':bodyR=R@np.diag([-1,1,-1])
+            else:raise ValueError('Unsupported semantic facing')
+            roots=head-landmarks[:,0].numpy()@bodyR.T
+            if spec.get('root_motion')=='stationary':
+                roots[:]=np.median(roots[anchor_report['trusted_scale_frames']],0)
+            T=np.tile(np.eye(4),(n,1,1));T[:,:3,:3]=bodyR;T[:,:3,3]=roots;motion='deformable'
+            parts=[dict(id=name,kind=kind,canonical_to_entity=local[0,j].tolist()) for j,(name,kind) in enumerate(zip(HUMAN_IDS,HUMAN_KINDS))]
+            deformation=dict(schema=SCHEMA,part_ids=HUMAN_IDS,part_kinds=HUMAN_KINDS,part_to_entity=local.tolist(),joint_names=['knee','waist'],joint_angles=angles.tolist(),body_height=height,state_source=['automatic_head_mask_depth_with_posture_prior']*n)
+            note['priors']=['shared human proportions','semantic initial posture','unobserved foot support is unverified; no invented floor']
+        elif rep=='axial_assembly':
+            # Generic elongated occupancy: source-mask horizontal principal extent,
+            # per-section depth samples; no animal-specific lengths or image points.
+            qlocal=[]
+            for t,pp in enumerate(by):
+                if len(pp)>12:qlocal.append((pp-centers[t])@R)
+            local=np.concatenate(qlocal);axis=int(np.argmax(size));edges=np.linspace(-size[axis]/2,size[axis]/2,int(spec.get('sections',5))+1)
+            parts=[]
+            for j in range(len(edges)-1):
+                section=local[(local[:,axis]>=edges[j])&(local[:,axis]<=edges[j+1])]
+                if len(section)<12:continue
+                lo,hi=np.quantile(section,[.03,.97],axis=0);ss=np.maximum(hi-lo,world_scale*.003)
+                parts.append(makepart('section_'+str(j),'box',(lo+hi)/2,ss))
+            if not parts:raise ValueError('No supported axial sections')
+            note['priors']=['shared axial sections approximate elongated visible occupancy','hidden cross-section remains uncertain','no fine limbs']
+        elif rep=='observed_assembly':
+            parts=[]
+            for sub in spec['parts']:
+                sq=mask(sub['observation'])&q
+                sc,ss,_=estimate(sq)
+                # Use frames where the component is actually visible; root from object.
+                valid=sq.sum((1,2))>12
+                offset=np.median((sc[valid]-centers[valid])@R,0)
+                parts.append(makepart(sub['id'],sub['kind'],offset,ss))
+            note['priors']=['primitive cross-sections approximate observed component shapes']
+        elif rep=='hollow_revolute':
+            base_mask=mask(spec['base_observation'])&q;lid_mask=mask(spec['lid_observation'])&q
+            base,size,basepoints=estimate(base_mask);_,_,lidpoints=estimate(lid_mask)
+            # Base is supported by table; align vertical and estimate XZ footprint PCA.
+            cov=[]
+            for pp in basepoints:
+                if len(pp)>12:cov.append(pp)
+            qq=np.concatenate(cov)@R;_,v=np.linalg.eigh(np.cov(qq[:,[0,2]].T));axis=v[:,-1]
+            if axis[0]<0:axis=-axis
+            yaw=np.arctan2(-axis[1],axis[0]);co,si=np.cos(yaw),np.sin(yaw);B=R@np.array([[co,0,si],[0,1,0],[-si,0,co]])
+            aligned=np.concatenate(cov)@B;lo,hi=np.quantile(aligned,[.03,.97],axis=0);ww,hh,dd=np.maximum(hi-lo,world_scale*.003);center=B@((lo+hi)/2)
+            # Shared lid length is measured from visible lid planes, not copied
+            # from a potentially occluded base point-cloud depth extent.
+            lengths=[];frames=[]
+            for t,pp in enumerate(lidpoints):
+                if len(pp)<20:continue
+                yz=(pp@B)[:,1:];_,_,vt=np.linalg.svd(yz-np.median(yz,0),full_matrices=False)
+                projected=yz@vt[0];lengths.append(float(np.diff(np.quantile(projected,[.02,.98]))[0]));frames.append(t)
+            if len(lengths)<3:raise ValueError('Shared lid size unobservable')
+            shared_length=float(np.median(lengths))
+            note['shared_lid_length_evidence']={'value':shared_length,'frames':frames,'method':'median in-plane extent of observed lid in hinge-perpendicular plane','base_depth_estimate':float(dd)}
+            dd=shared_length
+            thick=min(ww*.025,hh*.16)
+            baseT=np.tile(np.eye(4),(n,1,1));baseT[:,:3,:3]=B;baseT[:,:3,3]=center
+            from .hinge_sequence_v21 import solve_hinge,lid_matrix
+            values,hinge_side,hinge_report=solve_hinge(lidpoints,lid_mask,baseT,ww,hh,dd,thick,a)
+            if np.ptp(values)<.15:raise ValueError('Lid motion not resolved')
+            names=['bottom','left','right','front','rear','lid'];timeline=[]
+            for theta in values:
+                timeline.append([box_matrix([0,-hh/2+thick/2,0],[ww,thick,dd]),box_matrix([-ww/2+thick/2,0,0],[thick,hh,dd]),box_matrix([ww/2-thick/2,0,0],[thick,hh,dd]),box_matrix([0,0,dd/2-thick/2],[ww,hh,thick]),box_matrix([0,0,-dd/2+thick/2],[ww,hh,thick]),lid_matrix(ww,thick,dd,hh,theta,hinge_side)])
+            T=np.tile(np.eye(4),(n,1,1));T[:,:3,:3]=B;T[:,:3,3]=center;motion='deformable'
+            parts=[dict(id=name,kind='box',canonical_to_entity=timeline[0][j].tolist()) for j,name in enumerate(names)]
+            deformation=dict(schema=SCHEMA,part_ids=names,part_kinds=['box']*6,part_to_entity=np.array(timeline).tolist(),joint_names=['lid_hinge'],joint_angles=values[:,None].tolist(),state_source=['automatic_component_depth_normal_hinge_initialization']*n)
+            note['hinge_sequence']=hinge_report
+            note['priors']=['rectangular hollow base','single rear-edge hinge; side ambiguity requires visual review','shared base extent and lid footprint','signed angle sequence selected jointly from depth, projection and temporal evidence']
+        elif rep=='box':
+            note['priors']=['unobserved transverse extent uses conservative depth-quantile initialization; requires spatial review']
+        else:raise ValueError('Unsupported representation '+rep)
+        entity=dict(id=eid,label=spec['label'],motion=motion,parts=parts,entity_to_world=T.tolist(),observed=q.any((1,2)).tolist(),renderable=[True]*n,fit_constraints={'lock_yaw':True},initialization=note)
+        entity['fit_constraints'].update(spec.get('fit_constraints',{}))
+        if rep=='two_hinge_human':
+            entity['fit_constraints']['lock_shape']=True
+            if spec.get('root_motion')!='stationary':
+                entity['fit_constraints']['lock_joint']=True
+                note['hidden_pose_policy']='head-only moving-root evidence cannot identify knee/waist separately; retain semantic initial posture'
+
+        if deformation:entity['deformation']=deformation
+        if rep=='hollow_revolute':
+            entity['component_observations']={'lid':spec['lid_observation']}
+            entity['fit_constraints'].update(lock_shape=True,lock_root=True,lock_joint=True)
+        if rep=='two_hinge_human':entity['component_observations']={'head':spec['head_observation']}
+        if rep=='two_hinge_human':entity['observation_contract']={'silhouette_mode':'partial','omitted_parts':['fine limbs'],'evidence':'User-defined coarse body representation'}
+        output.append(entity);notes.append(note)
+    # Resolve only observed ownership priority; do not invent hidden masks.
+    occupied=np.zeros((n,H,W),bool)
+    for j in range(len(masks)):masks[j]&=~occupied;occupied|=masks[j]
+    entities=[dict(id=e['id'],label=e['label'],motion=e['motion'],segmentation_prompt=e['label'],confidence=.5,parts=[dict(id=x['id'],kind=x['kind']) for x in e['parts']]) for e in output]
+    hyp=dict(schema='scene_baseline.hypothesis.v1',actor=d['actor'],geometry_manifest_sha256=reference(gm)['sha256'],entities=entities,relations=d.get('relations',[]),tool_requests=[])
+    write_json(p/'hypothesis.json',hyp);np.savez_compressed(p/'masks.npz',masks=np.array(masks),ids=np.array(ids));import_masks(gm,p/'hypothesis.json',p/'masks.npz',p/'masks')
+    scene=dict(schema='scene_baseline.scene.v1',geometry_manifest=reference(gm),hypothesis=reference(p/'hypothesis.json'),masks_manifest=reference(p/'masks/manifest.json'),coordinate_frame='VGGT world',ground_normal=up.tolist(),entities=output,relations=d.get('relations',[]),stage='automatic_observation_initialization_requires_review',limitations=['single-view predicted geometry is not truth','hidden proportions and topology are explicit semantic priors','no inherited scene, image landmarks or case-specific coordinate overrides'])
+    validate_scene(scene,n);write_json(p/'scene.json',scene);write_json(p/'initialization_provenance.json',dict(plan=reference(plan_path),source_geometry=reference(gm),observations=provenance,decisions=notes,inherited_scene=False,manual_pixel_coordinates=False,automatic_acceptance=False))
+    print('INITIALIZED',p,flush=True);return p/'scene.json'
+
+if __name__=='__main__':
+    ap=argparse.ArgumentParser();ap.add_argument('--plan',required=True);ap.add_argument('--out',required=True);a=ap.parse_args();initialize(a.plan,a.out)

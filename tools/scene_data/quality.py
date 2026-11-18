@@ -1,0 +1,51 @@
+"""Reusable quality contracts for prompt fidelity and downstream control.
+
+A run can execute successfully and still fail data acceptance. Missing evidence
+is explicit; geometry/appearance/action/spatial checks remain separate gates.
+"""
+from __future__ import annotations
+import math
+import statistics
+
+def quantile(values,p):
+    a=sorted(values);t=(len(a)-1)*p;i=int(t);return a[i]+(a[min(i+1,len(a)-1)]-a[i])*(t-i)
+
+def motion_contract(angles_deg,expected,closed_max=20.,open_min=45.,max_step=30.):
+    a=[float(x) for x in angles_deg]
+    if len(a)<5 or not all(math.isfinite(x) for x in a):raise ValueError('Invalid angle sequence')
+    k=max(2,len(a)//8);start=float(statistics.median(a[:k]));end=float(statistics.median(a[-k:]));issues=[]
+    if max(abs(y-x) for x,y in zip(a,a[1:]))>max_step:issues.append('unsupported_state_jump')
+    if expected=='open_hold':
+        if start>closed_max:issues.append('source_not_initially_closed')
+        if end<open_min:issues.append('source_not_terminally_open')
+        if max(a)-end>25:issues.append('source_recloses_after_opening')
+    elif expected=='close_hold':
+        if start<open_min:issues.append('source_not_initially_open')
+        if end>closed_max:issues.append('source_not_terminally_closed')
+        if end-min(a)>25:issues.append('source_reopens_after_closing')
+    elif expected=='open_close':
+        if start>closed_max or end>closed_max or max(a)<open_min:issues.append('source_missing_open_close_cycle')
+    else:raise ValueError('Unknown action contract')
+    return {'passed':not issues,'issues':issues,'start_deg':start,'end_deg':end,'expected':expected,'scope':'geometric state estimate; independent visual check needed on ambiguity'}
+
+def spatial_contract(reference,generated,center_limit=.06,relative_area_limits=(.5,2.),min_known_frames=5):
+    """Compare masked component trajectories at normalized image coordinates.
+
+    Rows: frame, center [u,v] in [0,1], visible_area in [0,1], known bool.
+    Area and occlusion differ for sphere/full-head, so calibrate against the
+    source head masks as well as proxy; never treat missing segmentation as zero.
+    """
+    ref={r['frame']:r for r in reference};gen={r['frame']:r for r in generated};rows=[]
+    for frame,r in ref.items():
+        g=gen.get(frame)
+        if not r.get('known',False) or not g or not g.get('known',False):continue
+        ra=float(r['visible_area']);ga=float(g['visible_area'])
+        error=None if ra<1e-4 or ga<1e-4 else math.dist(r['center'],g['center'])
+        rows.append({'frame':frame,'center_error':error,'area_ratio':ga/max(ra,1e-4),'unexpected_visibility':ra<1e-4 and ga>.003})
+    usable=[r['center_error'] for r in rows if r['center_error'] is not None]
+    if len(usable)<min_known_frames:return {'status':'insufficient_evidence','passed':False,'known_frames':len(usable),'frames':rows}
+    p90=quantile(usable,.9);ratio=[r['area_ratio'] for r in rows];issues=[]
+    if p90>center_limit:issues.append('component_trajectory_drift')
+    if sum(x<relative_area_limits[0] for x in ratio)/len(ratio)>.2 or sum(x>relative_area_limits[1] for x in ratio)/len(ratio)>.2:issues.append('visibility_or_scale_drift')
+    if sum(r['unexpected_visibility'] for r in rows)>2:issues.append('occlusion_not_preserved')
+    return {'status':'passed' if not issues else 'rejected','passed':not issues,'issues':issues,'center_error_p90':p90,'known_frames':len(rows),'frames':rows}

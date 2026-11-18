@@ -1,0 +1,21 @@
+from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from quality import motion_contract,spatial_contract
+def linspace(a,b,n):return [a+(b-a)*i/(n-1) for i in range(n)]
+
+def test_real_reversal_is_allowed_but_different_prompt_is_rejected():
+    open_close=linspace(0,125,20)+linspace(125,0,20)
+    assert motion_contract(open_close,'open_close')['passed']
+    assert not motion_contract(open_close,'open_hold')['passed']
+    assert motion_contract(linspace(125,0,40),'close_hold')['passed']
+
+def test_spatial_failure_independent_of_action_success():
+    ref=[{'frame':i,'center':[.5,.2],'visible_area':.02,'known':True} for i in range(20)]
+    exact=[dict(r) for r in ref];drift=[{**r,'center':[.5,.4]} for r in ref]
+    assert spatial_contract(ref,exact)['passed']
+    assert not spatial_contract(ref,drift)['passed']
+    assert spatial_contract(ref,[{**r,'known':False} for r in ref])['status']=='insufficient_evidence'
+
+if __name__=='__main__':
+    test_real_reversal_is_allowed_but_different_prompt_is_rejected();test_spatial_failure_independent_of_action_success();print('PASS motion prompt contract, spatial drift, missing evidence')

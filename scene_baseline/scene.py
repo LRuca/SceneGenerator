@@ -13,6 +13,8 @@ def validate_scene(scene,n):
         if e["motion"]=="deformable":
             if e["deformation"].get("schema")=="scene_baseline.human_hinge.v6":
                 from .human_hinge_v6 import validate
+            elif e["deformation"].get("schema")=="scene_baseline.articulated_proxy.v15":
+                from .articulated_proxy_v15 import validate
             else:
                 from .cage_v4 import validate
             validate(e["deformation"],n)

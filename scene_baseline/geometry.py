@@ -47,6 +47,9 @@ def scene_parts(scene,t):
             if e["deformation"].get("schema")=="scene_baseline.human_hinge.v6":
                 from .human_hinge_v6 import parts as human_parts
                 parts.extend(human_parts(e,t));continue
+            if e["deformation"].get("schema")=="scene_baseline.articulated_proxy.v15":
+                from .articulated_proxy_v15 import parts as articulated_parts
+                parts.extend(articulated_parts(e,t));continue
             from .cage_v4 import world_mesh
             vertices,faces=world_mesh(e,t)
             parts.append({"kind":"cage","entity_id":e["id"],"vertices":vertices.tolist(),"faces":faces.tolist(),

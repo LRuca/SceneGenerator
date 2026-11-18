@@ -1,0 +1,66 @@
+"""Observed ownership and spatial regression review; never certifies true geometry."""
+import argparse
+import numpy as np
+from PIL import Image,ImageDraw
+from .scene import load_scene
+from .geometry import scene_parts,render_parts,mesh_preview
+from .storage import new_run,reference,verify,read_json,write_json
+
+
+def evaluate(scene_path,width=160,frames=None):
+    s,m,a=load_scene(scene_path);n,H,W=a['depth'].shape;h=round(width*H/W)
+    A=np.array([[width/W,0,(width/W-1)/2],[0,h/H,(h/H-1)/2],[0,0,1.]])
+    with np.load(verify(read_json(verify(s['masks_manifest']))['data'])) as z:masks=z['masks'];ids=z['ids'].tolist()
+    rows=[];pairs=[];panels=[]
+    selected=list(range(n)) if frames is None else frames
+    for t in selected:
+        parts=scene_parts(s,t);depth,labels=render_parts(parts,A@a['K'][t],a['c2w'][t],h,width)
+        owner=np.full((h,width),-1,int)
+        for j,p in enumerate(parts):owner[labels==j]=ids.index(p['entity_id'])
+        truth=np.stack([np.asarray(Image.fromarray(mask[t]).resize((width,h),Image.Resampling.NEAREST),bool) for mask in masks]);unambiguous=truth.sum(0)==1
+        for j,eid in enumerate(ids):
+            target=truth[j]&unambiguous;pred=owner==j
+            if target.sum():
+                rows.append(dict(frame=int(t),entity=eid,coverage=float((target&pred).sum()/target.sum()),iou=float((target&pred).sum()/max((target|pred).sum(),1)),area_ratio=float(pred.sum()/target.sum()),source_pixels=int(target.sum()),proxy_pixels=int(pred.sum())))
+            for k,other in enumerate(ids):
+                if k==j:continue
+                occupied=target&(owner==k)
+                if target.sum():pairs.append(dict(frame=int(t),visible_owner=eid,wrong_front_entity=other,fraction=float(occupied.sum()/target.sum()),pixels=int(occupied.sum())))
+        if t in np.linspace(0,n-1,7).round().astype(int):
+            rgb=Image.fromarray((a['rgb'][t]*255).astype('uint8')).resize((width,h))
+            white=Image.fromarray(mesh_preview(parts,A@a['K'][t],a['c2w'][t],width,h))
+            colors=np.array([[245,190,50],[50,130,240],[220,80,70],[60,190,120],[190,120,220],[120,200,210],[210,210,210]])
+            inst=np.full((h,width,3),30,dtype=np.uint8)
+            for j in range(len(ids)):inst[owner==j]=colors[j%len(colors)]
+            b=Image.new('RGB',(width*3,h+22),(25,30,38));d=ImageDraw.Draw(b)
+            for j,(im,label) in enumerate([(rgb,'source'),(white,'geometry'),(Image.fromarray(inst),'instance ownership')]):b.paste(im,(j*width,22));d.text((j*width+3,3),f'{label} f{t}',fill='white')
+            panels.append(np.asarray(b))
+    means={eid:{key:float(np.mean([r[key] for r in rows if r['entity']==eid])) for key in ['coverage','iou','area_ratio']} for eid in ids if any(r['entity']==eid for r in rows)}
+    return dict(scene=reference(scene_path),per_entity=means,frames=rows,pixel_ownership_errors=pairs,scope='Same-source predicted masks, not independent truth; human full-mask coverage includes intentionally omitted limbs.'),panels
+
+
+def review(before,after,out,width=160):
+    p=new_run(out);bs,_,_=load_scene(before);cs,_,_=load_scene(after)
+    if bs['geometry_manifest']!=cs['geometry_manifest']:raise ValueError('Cross-source comparison forbidden')
+    b,bp=evaluate(before,width);c,cp=evaluate(after,width)
+    Image.fromarray(np.concatenate(bp,0)).save(p/'before.jpg');Image.fromarray(np.concatenate(cp,0)).save(p/'after.jpg')
+    issues=[]
+    for e in cs['entities']:
+        eid=e['id'];v=c['per_entity'].get(eid);old=b['per_entity'].get(eid)
+        if not v:continue
+        human=e.get('deformation',{}).get('joint_names')==['knee','waist'] or e.get('observation_contract',{}).get('silhouette_mode')=='partial'
+        if not human and (v['coverage']<.65 or v['iou']<.45):issues.append(dict(entity=eid,issue='insufficient_observed_occupancy',actions=['review segmentation and visibility','revise topology or initialization','refit with same generic optimizer']))
+        if old and v['iou']<old['iou']-.03:issues.append(dict(entity=eid,issue='visible_iou_regressed',before=old['iou'],after=v['iou']))
+    # Visible foreground stolen by another entity is a spatial error, not a limb-size error.
+    for eid in c['per_entity']:
+        for other in c['per_entity']:
+            vals=[r['fraction'] for r in c['pixel_ownership_errors'] if r['visible_owner']==eid and r['wrong_front_entity']==other]
+            oldvals=[r['fraction'] for r in b['pixel_ownership_errors'] if r['visible_owner']==eid and r['wrong_front_entity']==other]
+            if vals and max(vals)>.12:issues.append(dict(entity=eid,other=other,issue='observed_foreground_occluded',max_fraction=max(vals),preexisting_max_fraction=max(oldvals) if oldvals else None))
+    report=dict(schema='scene_baseline.review.v16',before=b,after=c,issues=issues,status='agent_revision_required' if issues else 'visual_review_required',automatic_acceptance=False)
+    write_json(p/'review.json',report)
+    write_json(p/'agent_request.json',dict(scene=reference(after),issues=issues,allowed_decisions=['identity/mask revision','semantic part topology','joint graph','observation confidence','evidence-bound relation'],prohibited_shortcuts=['case-name coordinate rules','unrecorded manual spatial offsets','accept from loss alone'],next_step='Create a bound revision then rerun the same generic pipeline; visual review required'))
+    print('REVIEW',p,report['status'],flush=True);return report
+
+if __name__=='__main__':
+    ap=argparse.ArgumentParser();ap.add_argument('--before',required=True);ap.add_argument('--after',required=True);ap.add_argument('--out',required=True);ap.add_argument('--width',type=int,default=160);a=ap.parse_args();review(a.before,a.after,a.out,a.width)

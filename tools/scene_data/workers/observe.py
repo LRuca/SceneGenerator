@@ -1,0 +1,84 @@
+"""Exercise existing SceneGenerator observation modules, retaining all SAM candidates."""
+import argparse,gc,json,time,traceback
+from pathlib import Path
+import numpy as np
+from PIL import Image,ImageDraw
+
+def wait_for(path,seconds=1500):
+    start=time.monotonic()
+    while not path.exists():
+        if time.monotonic()-start>seconds:raise TimeoutError(str(path))
+        time.sleep(3)
+
+def contact(rgb,rows,path):
+    times=np.linspace(0,len(rgb)-1,5).round().astype(int)
+    board=Image.new('RGB',(1200,max(1,len(rows))*264),(22,26,32));d=ImageDraw.Draw(board)
+    for j,(label,mask) in enumerate(rows):
+        for k,t in enumerate(times):
+            frame=(rgb[t]*255).clip(0,255).astype('uint8')
+            if mask is not None:frame[mask[t]]=(.5*frame[mask[t]]+.5*np.array([255,80,40])).astype('uint8')
+            board.paste(Image.fromarray(frame).resize((240,240)),(k*240,j*264+24));d.text((k*240+3,j*264+4),f'{label} f{t}',fill='white')
+    board.save(path)
+
+def main():
+    ap=argparse.ArgumentParser();ap.add_argument('--root',required=True);ap.add_argument('--steps',type=int,required=True);ap.add_argument('--stage',choices=['geometry','sam'],required=True);ap.add_argument('--only');ap.add_argument('--sam-subdir',default='sam');ap.add_argument('--generic-queries',action='store_true');ap.add_argument('--config');a=ap.parse_args()
+    root=Path(a.root);cases=json.loads((Path(a.config) if a.config else root/'cases.json').read_text())['cases']
+    import torch
+    torch.set_num_threads(8)
+    for c in cases:
+        if a.only and c['id']!=a.only:continue
+        run=root/f"{c['id']}_n{a.steps:02d}"
+        try:
+            wait_for(run/'run.json')
+            if a.stage=='geometry':
+                from scene_baseline.vggt import export
+                start=time.perf_counter();export(run/'rgb.npy',run/'run.json',run/'geometry',fps=16,frame_count=49)
+                from scene_baseline.contracts import load_bundle
+                from matplotlib import colormaps
+                _,z=load_bundle(run/'geometry/manifest.json');dep=z['depth'];lo,hi=np.quantile(np.log(dep),[.005,.995]);vis=colormaps['magma'](((np.log(dep)-lo)/(hi-lo)).clip(0,1))[...,:3]
+                contact(vis,[('depth full-clip fixed log scale',None)],run/'geometry/depth_contact.jpg')
+                print(c['id'],'GEOMETRY',time.perf_counter()-start,flush=True)
+                del z,dep,vis;gc.collect();torch.cuda.empty_cache()
+            else:
+                wait_for(run/'geometry/manifest.json')
+                from scene_baseline.contracts import load_bundle
+                from scene_baseline.storage import reference,write_json,new_run
+                from sam3.model_builder import build_sam3_video_predictor
+                _,z=load_bundle(run/'geometry/manifest.json');p=new_run(run/a.sam_subdir);frames=p/'frames';frames.mkdir()
+                for t,rgb in enumerate(z['rgb']):Image.fromarray((rgb*255).clip(0,255).astype('uint8')).save(frames/f'{t:05d}.jpg',quality=95)
+                entities=[]
+                for e in c['entities']:
+                    query={'woman':'woman','man':'man','railing':'railing','ground':'floor'}.get(e['id'],e['query']) if a.generic_queries else e['query']
+                    entities.append(dict(id=e['id'],label=e['label'],motion='static' if e['motion']=='static' else 'rigid',target_motion=e['motion'],segmentation_prompt=query,confidence=.5,query_frame=e.get('query_frame',0),parts=[dict(id=e['id']+'_proxy',kind=e['kind'],role=e['role'])]))
+                hyp=dict(schema='scene_baseline.hypothesis.v1',actor='current_chat_codex; predeclared film-derived vocabulary; not proof of observed presence',geometry_manifest_sha256=reference(run/'geometry/manifest.json')['sha256'],entities=entities,relations=[],tool_requests=[])
+                write_json(p/'hypothesis.json',hyp)
+                predictor=build_sam3_video_predictor(checkpoint_path='/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/baseline/weights/facebook/sam3/sam3.pt',gpus_to_use=[0],compile=False)
+                allrows=[];summary=[];start=time.perf_counter()
+                for ent in entities:
+                    session=None;instances={};dest=p/ent['id'];dest.mkdir()
+                    try:
+                        session=predictor.handle_request(dict(type='start_session',resource_path=str(frames)))['session_id']
+                        predictor.handle_request(dict(type='add_prompt',session_id=session,frame_index=ent['query_frame'],text=ent['segmentation_prompt']))
+                        for resp in predictor.handle_stream_request(dict(type='propagate_in_video',session_id=session,propagation_direction='both',start_frame_index=ent['query_frame'])):
+                            t=resp['frame_index'];r=resp['outputs'];masks=r['out_binary_masks']
+                            if torch.is_tensor(masks):masks=masks.cpu().numpy()
+                            for j,oid in enumerate(r['out_obj_ids'].tolist()):instances.setdefault(int(oid),np.zeros(z['depth'].shape,bool))[t]=np.asarray(masks[j],bool).squeeze()
+                        keys=sorted(instances);ids=[ent['id']+':candidate_'+str(k) for k in keys]
+                        masks=np.stack([instances[k] for k in keys]) if keys else np.empty((0,*z['depth'].shape),bool)
+                        np.savez_compressed(dest/'masks.npz',masks=masks,ids=np.array(ids,dtype='U100'))
+                        report=dict(entity=ent['id'],query=ent['segmentation_prompt'],candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(dest/'masks.npz'),status='pending_current_chat_visual_identity_review')
+                        write_json(dest/'manifest.json',report);summary.append(report)
+                        for k,eid in enumerate(ids):allrows.append((eid,masks[k]))
+                        print(c['id'],ent['id'],report['candidate_ids'],report['visible_frames'],flush=True)
+                    finally:
+                        if session is not None:predictor.handle_request(dict(type='close_session',session_id=session))
+                if hasattr(predictor,'shutdown'):predictor.shutdown()
+                contact(z['rgb'],allrows,p/'candidate_contact.jpg')
+                write_json(p/'summary.json',dict(entities=summary,seconds=time.perf_counter()-start,status='candidates_only_not_accepted'))
+                del predictor,z,allrows;gc.collect();torch.cuda.empty_cache()
+        except Exception as e:
+            print('FAILED',c['id'],a.stage,repr(e),flush=True);traceback.print_exc()
+            err=root/f"{c['id']}_n{a.steps:02d}_{a.stage}_error.json"
+            if not err.exists():err.write_text(json.dumps(dict(error=repr(e),traceback=traceback.format_exc()),indent=2))
+
+if __name__=='__main__':main()

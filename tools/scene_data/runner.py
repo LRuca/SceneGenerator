@@ -1,0 +1,90 @@
+"""Recipe-driven fresh video -> observations -> scene -> fit -> quality gate.
+
+All metric coordinates come from current-source observations. A recipe contains
+semantic topology/action only. Outputs are immutable and bound to recipe/code.
+"""
+from __future__ import annotations
+import argparse,copy,hashlib,json,os,subprocess,sys
+from pathlib import Path
+from quality import motion_contract
+
+ROOT=Path(__file__).resolve().parent
+GAFU=Path(os.environ.get('SCENE_DATA_WORKSPACE','/home/tione/notebook/home/keithanwang/vlm-vla/gafu'))
+GF=GAFU/'conda/envs/geometry-forcing/bin/python';SAM=GAFU/'conda/envs/sceneblocker-sam3/bin/python'
+def run(python,*args):subprocess.run([str(python),*map(str,args)],check=True)
+def write(path,value):
+ path=Path(path)
+ with path.open('x') as f:json.dump(value,f,indent=2)
+def ref(path):
+ p=Path(path).resolve();return {'path':str(p),'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
+def binding(run_dir,entity):
+ folder=run_dir/'sam'/entity;d=json.loads((folder/'manifest.json').read_text())
+ if len(d['candidate_ids'])!=1:raise ValueError(f'Ambiguous or absent candidate for {entity}; no automatic identity guessing')
+ return {'manifest':ref(folder/'manifest.json'),'data':d['data'],'candidate':d['candidate_ids'][0]}
+def derive(run_dir,parent,exclude,entity):
+ import numpy as np
+ from scene_baseline.storage import new_run,write_json
+ bp=binding(run_dir,parent);be=binding(run_dir,exclude)
+ with np.load(bp['data']['path']) as z:pm=z['masks'][z['ids'].tolist().index(bp['candidate'])]
+ with np.load(be['data']['path']) as z:em=z['masks'][z['ids'].tolist().index(be['candidate'])]
+ mask=pm&~em
+ if (mask.sum((1,2))>50).sum()<3:raise ValueError('Derived component has insufficient evidence')
+ out=new_run(run_dir/'derived'/entity);np.savez_compressed(out/'masks.npz',masks=mask[None],ids=np.array([entity+':derived']))
+ doc={'geometry_manifest':ref(run_dir/'geometry/manifest.json'),'data':ref(out/'masks.npz'),'derivation':{'parent':bp,'exclude':be,'operation':'observed parent minus observed component'}}
+ write_json(out/'manifest.json',doc)
+ return {'manifest':ref(out/'manifest.json'),'data':doc['data'],'candidate':entity+':derived'}
+def plan(recipe,run_dir):
+ observed={e['id']:binding(run_dir,e['id']) for e in recipe['observations']}
+ for name,definition in recipe.get('derived_observations',{}).items():observed[name]=derive(run_dir,definition['parent'],definition['exclude'],name)
+ d=copy.deepcopy(recipe['scene_plan'])
+ for e in d['entities']:
+  for field in ['observation','head_observation','base_observation','lid_observation']:
+   if field in e:e[field]=observed[e[field]]
+ d.update(schema='scene_baseline.initialization_plan.v17',actor='recipe_runner',geometry=ref(run_dir/'geometry/manifest.json'),evidence='Frozen semantic recipe with unique observed identities; metric coordinates inferred from fresh observations only')
+ return d
+
+def main():
+ ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--stage',choices=['source','geometry','masks','model','package'],required=True);a=ap.parse_args()
+ recipe=json.loads(Path(a.recipe).read_text());out=Path(a.out).resolve()
+ if not out.is_relative_to(GAFU):raise ValueError('All remote outputs must stay under configured workspace')
+ out.mkdir(parents=True,exist_ok=True);record=out/'recipe.json'
+ if record.exists():
+  if json.loads(record.read_text())!=recipe:raise ValueError('Recipe changed; choose a new output directory')
+ else:write(record,recipe)
+ run_dir=out/(recipe['id']+'_n50')
+ cases={'cases':[{'id':recipe['id'],'film':recipe.get('source_family','synthetic benchmark'),'source_url':'','prompt':recipe['source_prompt'],'seed':recipe['seed'],'entities':recipe['observations']}]}
+ if not(out/'cases.json').exists():write(out/'cases.json',cases)
+ if a.stage=='source':run(GF,ROOT/'workers/generate_sources.py','--root',out,'--steps',50,'--cfg',5);return
+ if a.stage in ['geometry','masks']:
+  run(SAM if a.stage=='masks' else GF,ROOT/'workers/observe.py','--root',out,'--steps',50,'--stage','sam' if a.stage=='masks' else 'geometry');return
+ if a.stage=='model':
+  from scene_baseline.initialize_v21 import initialize
+  from scene_baseline.fit_scene_v21 import fit
+  from scene_baseline.review_scene_v16 import review
+  from scene_baseline.scene import load_scene
+  from scene_baseline.storage import new_run,write_json
+  from scene_baseline.component_quality import evaluate
+  d=plan(recipe,run_dir);write(out/'plan.json',d)
+  source=initialize(out/'plan.json',out/'initial')
+  s,_,_=load_scene(source);checks=[]
+  for entity in s['entities']:
+   if entity.get('deformation',{}).get('joint_names')==['lid_hinge']:
+    report=entity['initialization']['hinge_sequence'];q=motion_contract(report['angles_deg'],recipe['expected_action']);q['entity']=entity['id'];q['hinge_score_margin']=report['score_margin'];checks.append(q)
+  write(out/'source_action_quality.json',checks)
+  if not checks or not all(x['passed'] for x in checks):
+   write(out/'result.json',{'status':'rejected_source_action','quality':checks,'seedance_submission_allowed':False});print('REJECTED SOURCE ACTION',checks);return
+  selected=[e['id'] for e in s['entities'] if e['initialization']['representation']=='two_hinge_human']
+  fit(source,out/'fit',steps=1000,resolution=96,device='cuda',lr=.002,entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.})
+  review(source,out/'fit/scene.json',out/'review');component=evaluate(out/'fit/scene.json',out/'components.json')
+  run(GF,'-m','scene_baseline.render_proxy','--scene',out/'fit/scene.json','--out',out/'render','--width',256)
+  write(out/'result.json',{'status':'visual_review_required','scene':ref(out/'fit/scene.json'),'recipe':ref(record),'source_action':checks,'components':component['summary'],'seedance_submission_allowed':False,'reason':'Execution and metric success do not imply training acceptance'})
+  print('READY FOR VISUAL REVIEW',out);return
+ if a.stage=='package':
+  approval=json.loads((out/'acceptance.json').read_text())
+  if approval.get('status')!='accepted_for_downstream_control_test':raise ValueError('Visual gate not passed')
+  write(out/'conditioning_spec.json',{'references':recipe['appearance'],'prompt':recipe['downstream_prompt']})
+  run(GF,'-m','scene_baseline.package_conditioning','--scene',out/'fit/scene.json','--run',run_dir,'--render',out/'render','--spec',out/'conditioning_spec.json','--out',out/'conditioning')
+  # Shared submission client requires a package-local gate bound to this scene.
+  write(out/'conditioning/acceptance.json',{**approval,'scene':ref(out/'fit/scene.json'),'recipe':ref(record)})
+
+if __name__=='__main__':main()
