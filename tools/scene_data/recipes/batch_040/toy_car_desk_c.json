@@ -1,0 +1,121 @@
+{
+  "schema": "scene_data.recipe.v1",
+  "source_family": "ToyStory1995 RC car crossing desk situation paraphrase; synthetic source, not film footage",
+  "screenplay_source_url": "https://imsdb.com/scripts/Toy-Story.html",
+  "adaptation_policy": "Paraphrase of RC being driven across the desk. Human characters and collision omitted; closed pencil box, red color, lateral direction and fixed camera are experimental additions. No script quotation.",
+  "expected_action": "left_to_right",
+  "split": "independent_new_seeds_verified_shared_camera",
+  "observations": [
+    {
+      "id": "car",
+      "label": "red toy race car",
+      "query": "toy car",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "actor"
+    },
+    {
+      "id": "pencil_box",
+      "label": "closed blue pencil box",
+      "query": "blue pencil box",
+      "query_frame": 0,
+      "motion": "static",
+      "kind": "box",
+      "role": "prop"
+    },
+    {
+      "id": "table",
+      "label": "wooden tabletop",
+      "query": "wooden tabletop",
+      "query_frame": 0,
+      "motion": "static",
+      "kind": "plane",
+      "role": "support"
+    }
+  ],
+  "root_motion_checks": [
+    {
+      "entity": "car",
+      "observation": "car"
+    },
+    {
+      "entity": "pencil_box",
+      "observation": "pencil_box",
+      "expected": "stationary"
+    },
+    {
+      "entity": "table",
+      "observation": "table",
+      "expected": "stationary"
+    }
+  ],
+  "scene_plan": {
+    "entities": [
+      {
+        "id": "car",
+        "label": "toy car occupancy",
+        "representation": "box",
+        "motion": "rigid",
+        "observation": "car",
+        "fit_constraints": {
+          "lock_shape": true,
+          "lock_yaw": true
+        }
+      },
+      {
+        "id": "pencil_box",
+        "label": "closed pencil box occupancy",
+        "representation": "box",
+        "motion": "static",
+        "observation": "pencil_box"
+      },
+      {
+        "id": "table",
+        "label": "wooden tabletop",
+        "representation": "horizontal_surface",
+        "motion": "static",
+        "observation": "table"
+      }
+    ],
+    "relations": [
+      {
+        "subject": "car",
+        "object": "table",
+        "relation": "supported_by",
+        "evidence": "Source car wheels contact the tabletop; verify from same-source observations and joint render.",
+        "contact_mode": "continuous"
+      },
+      {
+        "subject": "pencil_box",
+        "object": "table",
+        "relation": "supported_by",
+        "evidence": "Source stationary pencil box rests on the tabletop; verify from observed geometry.",
+        "contact_mode": "continuous"
+      }
+    ]
+  },
+  "appearance": [
+    {
+      "entity": "car",
+      "role": "appearance_only",
+      "frame": 0,
+      "largest_component": true
+    },
+    {
+      "entity": "pencil_box",
+      "role": "appearance_only",
+      "frame": 0,
+      "largest_component": true
+    },
+    {
+      "entity": "table",
+      "role": "material_only"
+    }
+  ],
+  "source_prompt": "A small red toy race car drives from the left side to the right side across a wooden desktop. A closed blue pencil box stays still at the back of the desk. The toy car drives steadily past the pencil box during the whole shot. Clear side view, all four wheels stay on the tabletop, the entire car stays visible, one car only. Fixed wide camera, no camera movement, no people, no hands, realistic indoor daylight.",
+  "downstream_prompt": "Create one continuous four-second photorealistic shot. Video 1 supplies spatial bounding volumes, camera framing, scales, depth, support and trajectories. Replace all proxy surfaces with realistic appearance. Image 1 supplies only the appearance of the red toy race car. Image 2 supplies only the appearance of the closed blue pencil box. Image 3 supplies wooden tabletop material only. Images are independent appearance references and supply no spatial layout. The car drives to the right following Video 1; its wheels remain in contact with the tabletop. The pencil box and tabletop stay stationary. Preserve the full object, path, relative scale, support and occlusion from Video 1. Fixed camera, fixed identities, no extra objects, no people, no proxy blocks, no labels, no watermark, no audio.",
+  "id": "toy_car_desk_c",
+  "seed": 55101,
+  "camera_policy": "verify_static_image"
+}

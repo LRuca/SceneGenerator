@@ -108,6 +108,11 @@ def main():
   try:d=plan(recipe,run_dir)
   except ValueError as exc:
    write(out/'result.json',{'status':'rejected_observation_quality','reason':str(exc),'seedance_submission_allowed':False});print('REJECTED OBSERVATION',str(exc));return
+  if recipe.get('camera_policy'):
+   from static_camera import constrain_plan,CameraEvidenceRejected
+   try:d=constrain_plan(d,{**recipe,'_camera_run_dir':str(run_dir)},out/'camera_contract')
+   except CameraEvidenceRejected as exc:
+    write(out/'result.json',{'status':'rejected_camera_evidence','reason':str(exc),'seedance_submission_allowed':False});print('REJECTED CAMERA EVIDENCE',str(exc));return
   write(out/'plan.json',d)
   try:source=initialize(out/'plan.json',out/'initial')
   except ValueError as exc:
