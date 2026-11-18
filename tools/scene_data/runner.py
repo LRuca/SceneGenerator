@@ -132,6 +132,10 @@ def main():
     from prompt_label import observed_control_prompt
     action_label={'policy':'observed_dataset_candidate','action':candidates[0],'prompt':observed_control_prompt(candidates[0],checks[0]['start_deg'],checks[0]['end_deg']),'source_prompt_fidelity':False,'training_accepted':False,'requires_independent_visual_verification':True}
     write(out/'observed_action_label.json',action_label)
+  if not source_fidelity and recipe.get('action_label_policy')=='observed_dataset_candidate' and recipe['expected_action'] in ('left_to_right','right_to_left'):
+   from source_motion import observed_root_candidate
+   action_label=observed_root_candidate(recipe,run_dir,binding)
+   if action_label:write(out/'observed_action_label.json',action_label)
   if not source_fidelity and action_label is None:
    state='unresolved_action_evidence' if any(any(issue in x['issues'] for issue in ('unsupported_state_jump','insufficient_action_observation')) for x in checks) else 'rejected_source_action'
    write(out/'result.json',{'status':state,'quality':checks,'seedance_submission_allowed':False,'scope':'Estimated action mismatch; jumps indicate unresolved geometry, not proof of source motion'});print(state.upper(),checks);return
@@ -162,9 +166,11 @@ def main():
   if label and not approval.get('observed_action_verified'):raise ValueError('Observed dataset label requires explicit visual verification')
   prompt=recipe['downstream_prompt']
   if label:
-   from prompt_label import observed_control_prompt
-   check=result['source_action'][0]
-   prompt=observed_control_prompt(label['action'],check['start_deg'],check['end_deg'])
+   if label.get('family')=='root_motion':prompt=label['prompt']
+   else:
+    from prompt_label import observed_control_prompt
+    check=result['source_action'][0]
+    prompt=observed_control_prompt(label['action'],check['start_deg'],check['end_deg'])
   write(out/'conditioning_spec.json',{'references':recipe['appearance'],'prompt':prompt,'label_provenance':label,'state_summary':result['source_action']})
   run(GF,'-m','scene_baseline.package_conditioning','--scene',out/'fit/scene.json','--run',run_dir,'--render',out/'render','--spec',out/'conditioning_spec.json','--out',out/'conditioning')
   # Shared submission client requires a package-local gate bound to this scene.

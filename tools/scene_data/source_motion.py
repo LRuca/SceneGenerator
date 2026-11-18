@@ -36,3 +36,19 @@ def observed_root_checks(recipe,run_dir,bind_observation):
         with np.load(verify(b['data'])) as z:q=z['masks'][z['ids'].tolist().index(b['candidate'])]
         reports.append({**lateral_motion_contract(q,spec.get('expected',recipe['expected_action'])),'entity':spec['entity'],'observation':b})
     return reports
+
+
+def observed_root_candidate(recipe,run_dir,bind_observation):
+    matches=[]
+    for action in ('left_to_right','right_to_left'):
+        trial={**recipe,'expected_action':action}
+        checks=observed_root_checks(trial,run_dir,bind_observation)
+        if checks and all(x['passed'] for x in checks):matches.append((action,checks))
+    if len(matches)!=1:return None
+    action,checks=matches[0]
+    labels={e['id']:e['label'] for e in recipe['observations']}
+    direction={'left_to_right':'right','right_to_left':'left'}[action]
+    references=' '.join(f"Image {i+1} supplies only the appearance of the {labels[item['entity']]}." for i,item in enumerate(recipe['appearance']))
+    motions=' '.join(f"The {labels[spec['entity']]} stays stationary." if spec.get('expected')=='stationary' else f"The {labels[spec['entity']]} moves toward the {direction} side of the image, following Video 1." for spec in recipe['root_motion_checks'])
+    prompt='Create one continuous four-second photorealistic shot. Video 1 supplies bounding volumes, camera framing, scales, depth and trajectories. Replace every proxy surface with realistic appearance. '+references+' Images are independent normalized cutouts and supply no spatial layout. '+motions+' Preserve the full visible object, path, relative scale and occlusion from Video 1. Generate natural environmental motion from text. Fixed camera, fixed identities, no extra objects, no proxy blocks, no labels, no watermark, no audio.'
+    return {'policy':'observed_dataset_candidate','family':'root_motion','action':action,'prompt':prompt,'checks':checks,'source_prompt_fidelity':False,'training_accepted':False,'requires_independent_visual_verification':True,'scope':'Actual observed lateral motion; no inherited departure or separation claim'}
