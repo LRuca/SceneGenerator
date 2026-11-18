@@ -52,6 +52,9 @@ def plan(recipe,run_dir):
 def main():
  ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');ap.add_argument('--reuse-observations',action='store_true');ap.add_argument('--stage',choices=['source','geometry','masks','model','package'],required=True);a=ap.parse_args()
  recipe=json.loads(Path(a.recipe).read_text());out=Path(a.out).resolve()
+ if recipe.get('source_prompt_policy'):
+  from source_prompt import compile_rigid_move_hold
+  if recipe['source_prompt_policy']!='semantic_rigid_move_hold' or recipe['source_prompt']!=compile_rigid_move_hold(recipe):raise ValueError('Source prompt does not match its declared semantic compiler')
  if not out.is_relative_to(GAFU):raise ValueError('All remote outputs must stay under configured workspace')
  out.mkdir(parents=True,exist_ok=True);record=out/'recipe.json'
  if record.exists():
@@ -112,7 +115,7 @@ def main():
    write(out/'result.json',{'status':'rejected_observation_quality','reason':str(exc),'seedance_submission_allowed':False});print('REJECTED OBSERVATION',str(exc));return
   if recipe.get('camera_policy'):
    from static_camera import constrain_plan,CameraEvidenceRejected
-   try:d=constrain_plan(d,{**recipe,'_camera_run_dir':str(run_dir)},out/'camera_contract')
+   try:d=constrain_plan(d,recipe,run_dir,out/'camera_contract',binding)
    except CameraEvidenceRejected as exc:
     write(out/'result.json',{'status':'rejected_camera_evidence','reason':str(exc),'seedance_submission_allowed':False});print('REJECTED CAMERA EVIDENCE',str(exc));return
   write(out/'plan.json',d)

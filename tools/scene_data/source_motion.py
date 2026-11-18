@@ -2,6 +2,24 @@
 import numpy as np
 
 
+def terminal_root_hold_contract(mask):
+    q=np.asarray(mask,bool)
+    if q.ndim!=3 or len(q)<5:raise ValueError('Invalid terminal motion mask')
+    n,h,w=q.shape;k=max(3,int(np.ceil(n*.2)))
+    area=q.sum((1,2));border=q[:,0].any(1)|q[:,-1].any(1)|q[:,:,0].any(1)|q[:,:,-1].any(1)
+    known=(area>=20)&~border
+    centers=np.array([[np.nonzero(frame)[1].mean()/w,np.nonzero(frame)[0].mean()/h] if ok else [np.nan,np.nan] for frame,ok in zip(q,known)])
+    if known[-k:].mean()<.8 or not known[:max(2,n//8)].any():
+        return {'passed':False,'issues':['insufficient_terminal_hold_evidence'],'terminal_known_fraction':float(known[-k:].mean())}
+    start=np.nanmedian(centers[:max(2,n//8)],axis=0);end=np.nanmedian(centers[-k:],axis=0)
+    span=float(np.linalg.norm(end-start));tail=centers[-k:][known[-k:]]
+    extent=float(np.linalg.norm(tail[:,None]-tail[None,:],axis=-1).max())
+    limit=min(.03,max(.003,.05*span))
+    return {'passed':extent<=limit,'issues':[] if extent<=limit else ['source_missing_terminal_root_hold'],
+            'terminal_known_fraction':float(known[-k:].mean()),'terminal_extent':extent,'extent_limit':limit,
+            'scope':'Last 20% of source visible occupancy remains within 5% of full displacement, bounded by .003-.03 image fractions; no trajectory modification'}
+
+
 def lateral_motion_contract(mask,expected,min_displacement=.15,min_known_fraction=.8,occluders=None):
     q=np.asarray(mask,bool)
     if q.ndim!=3 or len(q)<5:raise ValueError('Invalid temporal mask')
@@ -49,7 +67,12 @@ def observed_root_checks(recipe,run_dir,bind_observation):
         expected=spec.get('expected',recipe['expected_action'])
         others={eid:v for eid,v in dynamic.items() if eid!=spec['observation']} if expected=='stationary' else {}
         occluders=np.logical_or.reduce([v[1] for v in others.values()]) if others else None
-        reports.append({**lateral_motion_contract(q,expected,occluders=occluders),'entity':spec['entity'],'observation':b,'stationary_occluder_evidence':{eid:v[0] for eid,v in others.items()}})
+        report=lateral_motion_contract(q,expected,occluders=occluders)
+        if spec.get('terminal_hold'):
+            if expected=='stationary':raise ValueError('Terminal moving-object hold is separate from whole-clip stationarity')
+            hold=terminal_root_hold_contract(q);report['terminal_hold']=hold
+            report['passed']=report['passed'] and hold['passed'];report['issues']+=hold['issues']
+        reports.append({**report,'entity':spec['entity'],'observation':b,'stationary_occluder_evidence':{eid:v[0] for eid,v in others.items()}})
     return reports
 
 

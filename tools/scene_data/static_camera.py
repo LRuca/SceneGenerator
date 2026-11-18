@@ -67,22 +67,19 @@ def image_stationarity(rgb,static_masks,moving_masks=None):
     return record
 
 
-def constrain_plan(plan,recipe,out):
+def constrain_plan(plan,recipe,run_dir,out,bind_observation):
     from scene_baseline.storage import read_json,verify,reference,new_run,write_json
     from scene_baseline.contracts import load_bundle,validate_geometry
     if recipe.get('camera_policy')!='verify_static_image':raise ValueError('Explicit fixed-camera intent required')
     p=new_run(out);original_geometry=plan['geometry'];gm=verify(original_geometry)
     manifest,bundle=load_bundle(gm);static=[];moving=[];evidence_bindings={}
     for spec in recipe['observations']:
-        folder=Path(recipe['_camera_run_dir'])/'sam'/spec['id']
-        doc=read_json(folder/'manifest.json')
-        if doc.get('status')=='blocked_observation_evidence' or len(doc['candidate_ids'])!=1:
-            raise ValueError('Camera evidence requires unambiguous declared observations')
-        if doc['geometry_manifest']!=original_geometry:raise ValueError('Cross-source camera observation')
-        with np.load(verify(doc['data'])) as z:mask=z['masks'][z['ids'].tolist().index(doc['candidate_ids'][0])]
+        binding=bind_observation(run_dir,spec['id']);doc=read_json(verify(binding['manifest']))
+        if doc['geometry_manifest']!=original_geometry or doc['data']!=binding['data']:raise ValueError('Cross-source camera observation')
+        with np.load(verify(binding['data'])) as z:mask=z['masks'][z['ids'].tolist().index(binding['candidate'])]
         if mask.shape!=bundle['depth'].shape:raise ValueError('Camera evidence mask coordinates differ')
         (static if spec['motion']=='static' else moving).append(mask)
-        evidence_bindings[spec['id']]=reference(folder/'manifest.json')
+        evidence_bindings[spec['id']]=binding
     zero=np.zeros(bundle['depth'].shape,bool)
     report=image_stationarity(bundle['rgb'],np.logical_or.reduce(static) if static else zero,
                               np.logical_or.reduce(moving) if moving else zero)
