@@ -4,7 +4,7 @@ All metric coordinates come from current-source observations. A recipe contains
 semantic topology/action only. Outputs are immutable and bound to recipe/code.
 """
 from __future__ import annotations
-import argparse,copy,hashlib,json,os,subprocess,sys
+import argparse,copy,hashlib,json,os,subprocess,sys,uuid
 from pathlib import Path
 from quality import motion_contract,component_contract
 
@@ -23,21 +23,22 @@ def binding(run_dir,entity):
  # A few isolated detections cannot support whole-clip motion fitting.
  if not d.get('visible_frames') or d['visible_frames'][0]<10:raise ValueError(f'Insufficient observed frames for {entity}; need at least 10 for this 49-frame protocol')
  return {'manifest':ref(folder/'manifest.json'),'data':d['data'],'candidate':d['candidate_ids'][0]}
-def derive(run_dir,parent,exclude,entity):
+def derive(run_dir,parent,exclude,entity,operation="subtract"):
  import numpy as np
- from scene_baseline.storage import new_run,write_json
+ from scene_baseline.storage import new_run,write_json,verify
  bp=binding(run_dir,parent);be=binding(run_dir,exclude)
- with np.load(bp['data']['path']) as z:pm=z['masks'][z['ids'].tolist().index(bp['candidate'])]
- with np.load(be['data']['path']) as z:em=z['masks'][z['ids'].tolist().index(be['candidate'])]
- mask=pm&~em
+ with np.load(verify(bp['data'])) as z:pm=z['masks'][z['ids'].tolist().index(bp['candidate'])]
+ with np.load(verify(be['data'])) as z:em=z['masks'][z['ids'].tolist().index(be['candidate'])]
+ if operation not in ("subtract","union"):raise ValueError("Unsupported mask derivation")
+ mask=(pm&~em) if operation=="subtract" else (pm|em)
  if (mask.sum((1,2))>50).sum()<3:raise ValueError('Derived component has insufficient evidence')
  out=new_run(run_dir/'derived'/entity);np.savez_compressed(out/'masks.npz',masks=mask[None],ids=np.array([entity+':derived']))
- doc={'geometry_manifest':ref(run_dir/'geometry/manifest.json'),'data':ref(out/'masks.npz'),'derivation':{'parent':bp,'exclude':be,'operation':'observed parent minus observed component'}}
+ doc={'geometry_manifest':ref(run_dir/'geometry/manifest.json'),'data':ref(out/'masks.npz'),'derivation':{'parent':bp,'exclude':be,'operation':operation}}
  write_json(out/'manifest.json',doc)
  return {'manifest':ref(out/'manifest.json'),'data':doc['data'],'candidate':entity+':derived'}
 def plan(recipe,run_dir):
  observed={e['id']:binding(run_dir,e['id']) for e in recipe['observations']}
- for name,definition in recipe.get('derived_observations',{}).items():observed[name]=derive(run_dir,definition['parent'],definition['exclude'],name)
+ for name,definition in recipe.get('derived_observations',{}).items():observed[name]=derive(run_dir,definition['parent'],definition.get('exclude',definition.get('other')),name,definition.get('operation','subtract'))
  d=copy.deepcopy(recipe['scene_plan'])
  for e in d['entities']:
   for field in ['observation','head_observation','base_observation','lid_observation']:
@@ -46,19 +47,40 @@ def plan(recipe,run_dir):
  return d
 
 def main():
- ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--stage',choices=['source','geometry','masks','model','package'],required=True);a=ap.parse_args()
+ ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');ap.add_argument('--stage',choices=['source','geometry','masks','model','package'],required=True);a=ap.parse_args()
  recipe=json.loads(Path(a.recipe).read_text());out=Path(a.out).resolve()
  if not out.is_relative_to(GAFU):raise ValueError('All remote outputs must stay under configured workspace')
  out.mkdir(parents=True,exist_ok=True);record=out/'recipe.json'
  if record.exists():
   if json.loads(record.read_text())!=recipe:raise ValueError('Recipe changed; choose a new output directory')
  else:write(record,recipe)
+ executions=out/'executions';executions.mkdir(exist_ok=True)
+ try:
+  commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+  delta=subprocess.check_output(['git','diff','HEAD','--','scene_baseline','tools/scene_data'])
+ except subprocess.CalledProcessError:commit=None;delta=b''
+ write(executions/(a.stage+'_'+uuid.uuid4().hex+'.json'),{'stage':a.stage,'code_commit':commit,'tracked_diff_sha256':hashlib.sha256(delta).hexdigest(),'dirty_tracked_code':bool(delta),'runner':ref(__file__),'recipe':ref(record)})
  run_dir=out/(recipe['id']+'_n50')
  cases={'cases':[{'id':recipe['id'],'film':recipe.get('source_family','synthetic benchmark'),'source_url':'','prompt':recipe['source_prompt'],'seed':recipe['seed'],'entities':recipe['observations']}]}
  if not(out/'cases.json').exists():write(out/'cases.json',cases)
- if a.stage=='source':run(GF,ROOT/'workers/generate_sources.py','--root',out,'--steps',50,'--cfg',5);return
+ if a.stage=='source':
+  if a.reuse_source:
+   origin=Path(a.reuse_source).resolve()
+   if not origin.is_relative_to(GAFU):raise ValueError('Source outside workspace')
+   meta=json.loads((origin/'run.json').read_text())
+   if meta['seed']!=recipe['seed'] or meta['prompt']!=recipe['source_prompt']:raise ValueError('Reused source does not match recipe')
+   run_dir.mkdir(exist_ok=False)
+   files=['rgb.npy','run.json','rgb.mp4','rgb_contact.jpg']
+   for name in files:(run_dir/name).symlink_to(origin/name)
+   write(out/'source_reuse.json',{'origin':str(origin),'files':{name:ref(origin/name) for name in files},'scope':'immutable source video reuse; no fitted scene inherited'})
+  else:run(GF,ROOT/'workers/generate_sources.py','--root',out,'--steps',50,'--cfg',5)
+  if not (run_dir/'run.json').exists():raise RuntimeError('Source worker did not produce successful artifact')
+  return
  if a.stage in ['geometry','masks']:
-  run(SAM if a.stage=='masks' else GF,ROOT/'workers/observe.py','--root',out,'--steps',50,'--stage','sam' if a.stage=='masks' else 'geometry');return
+  run(SAM if a.stage=='masks' else GF,ROOT/'workers/observe.py','--root',out,'--steps',50,'--stage','sam' if a.stage=='masks' else 'geometry')
+  expected=run_dir/('sam/summary.json' if a.stage=='masks' else 'geometry/manifest.json')
+  if not expected.exists():raise RuntimeError(f'{a.stage} worker failed; see immutable error record and log')
+  return
  if a.stage=='model':
   from scene_baseline.initialize_v21 import initialize
   from scene_baseline.fit_scene_v21 import fit
