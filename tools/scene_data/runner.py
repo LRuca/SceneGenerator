@@ -122,8 +122,10 @@ def main():
    state='unresolved_action_evidence' if any('unsupported_state_jump' in x['issues'] for x in checks) else 'rejected_source_action'
    write(out/'result.json',{'status':state,'quality':checks,'seedance_submission_allowed':False,'scope':'Estimated action mismatch; jumps indicate unresolved geometry, not proof of source motion'});print(state.upper(),checks);return
   if recipe.get('calibration_policy')=='shared_rigid_root':
-   from calibrate_root import calibrate
-   source=calibrate(source,out/'rigid_calibration')
+   from calibrate_root import calibrate,CalibrationRejected
+   try:source=calibrate(source,out/'rigid_calibration')
+   except CalibrationRejected as exc:
+    write(out/'result.json',{'status':'rejected_calibration_quality','reason':str(exc),'seedance_submission_allowed':False,'source_prompt_fidelity':source_fidelity});print('REJECTED CALIBRATION',str(exc));return
   selected=[e['id'] for e in s['entities'] if e['initialization']['representation']=='two_hinge_human']
   fit(source,out/'fit',steps=1000,resolution=96,device='cuda',lr=.002,entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.})
   review(out/'initial/scene.json',out/'fit/scene.json',out/'review');component=evaluate(out/'fit/scene.json',out/'components.json')

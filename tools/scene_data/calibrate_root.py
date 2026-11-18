@@ -6,6 +6,13 @@ from scene_baseline.fit_scene_v21 import fit
 from scene_baseline.scene import load_scene
 from scene_baseline.storage import new_run,write_json,reference
 
+class CalibrationRejected(ValueError):
+ """The fitted proposal failed unchanged whole-scene evidence gates."""
+
+def require_calibration_quality(report):
+ if report['issues']:
+  raise CalibrationRejected('Shared-root proposal rejected by whole-scene review: '+json.dumps(report['issues']))
+
 def calibrate(source,out):
  out=Path(out);out.mkdir(exist_ok=False)
  scene,_,_=load_scene(source);proposal=copy.deepcopy(scene);selected=[]
@@ -27,6 +34,12 @@ def calibrate(source,out):
   if angle_error>1e-6 or shape_error>2e-5 or not np.allclose(poses,poses[0],atol=1e-6):raise ValueError('Calibration violated shared rigid articulation invariants')
   e['fit_constraints'].update(lock_root=True,lock_shape=True,lock_joint=True,lock_yaw=True)
   checks.append({'entity':e['id'],'angle_max_error':angle_error,'local_geometry_max_error':shape_error,'shared_root':True,'translation_delta':(poses[0,:3,3]-np.asarray(old['entity_to_world'])[0,:3,3]).tolist()})
+ from scene_baseline.review_scene_v16 import review
+ quality=review(source,out/'fit/scene.json',out/'quality_review')
+ try:require_calibration_quality(quality)
+ except CalibrationRejected:
+  write_json(out/'calibration.json',{'input':reference(source),'proposal':reference(out/'fit/scene.json'),'status':'rejected_calibration_quality','checks':checks,'issues':quality['issues'],'case_specific_coordinates':False})
+  raise
  locked=new_run(out/'locked');write_json(locked/'scene.json',result)
  write_json(out/'calibration.json',{'input':reference(source),'output':reference(locked/'scene.json'),'policy':'one shared 3D translation per stationary revolute assembly; all angles, local shape and orientation locked','checks':checks,'case_specific_coordinates':False})
  return locked/'scene.json'
