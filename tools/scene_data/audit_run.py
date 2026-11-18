@@ -20,7 +20,8 @@ def audit(run):
   review=run/'review/review.json'
   issues=json.loads(review.read_text())['issues'] if review.exists() else [{'issue':'missing_joint_ownership_review'}]
   result['geometry']=geometry_contract(component,issues)
- if not actions or not all(x['passed'] for x in actions):result['status']='rejected_source_action'
+ if any('unsupported_state_jump' in x['issues'] for x in actions):result['status']='unresolved_action_evidence'
+ elif not actions or not all(x['passed'] for x in actions):result['status']='rejected_source_action'
  elif not component:result['status']='incomplete_geometry_evaluation'
  elif not result['geometry']['passed']:result['status']='rejected_geometry_quality'
  else:result['status']='visual_review_required'

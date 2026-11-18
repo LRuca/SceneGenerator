@@ -103,7 +103,8 @@ def main():
     report=entity['initialization']['hinge_sequence'];q=motion_contract(report['angles_deg'],recipe['expected_action']);q['observed_action_candidate']=observed_action_candidate(report['angles_deg']);q['entity']=entity['id'];q['hinge_score_margin']=report['score_margin'];checks.append(q)
   write(out/'source_action_quality.json',checks)
   if not checks or not all(x['passed'] for x in checks):
-   write(out/'result.json',{'status':'rejected_source_action','quality':checks,'seedance_submission_allowed':False});print('REJECTED SOURCE ACTION',checks);return
+   state='unresolved_action_evidence' if any('unsupported_state_jump' in x['issues'] for x in checks) else 'rejected_source_action'
+   write(out/'result.json',{'status':state,'quality':checks,'seedance_submission_allowed':False,'scope':'Estimated action mismatch; jumps indicate unresolved geometry, not proof of source motion'});print(state.upper(),checks);return
   selected=[e['id'] for e in s['entities'] if e['initialization']['representation']=='two_hinge_human']
   fit(source,out/'fit',steps=1000,resolution=96,device='cuda',lr=.002,entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.})
   review(source,out/'fit/scene.json',out/'review');component=evaluate(out/'fit/scene.json',out/'components.json')
