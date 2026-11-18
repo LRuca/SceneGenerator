@@ -13,8 +13,10 @@ def main():
     s,m,a=load_scene(a0.scene);p=new_run(a0.out);refs=p/'references';refs.mkdir();spec=read_json(a0.spec);run=Path(a0.run)
     import imageio.v2 as iio
     raw=iio.mimread(Path(a0.render)/'identity.mp4')
-    # Explicit native-duration -> 4s adapter, stored in manifest.
-    idx=np.linspace(0,len(raw)-1,96).round().astype(int)
+    # Endpoint-inclusive: first/last presentation timestamps span four seconds.
+    # Container duration is one frame longer; the distinction is recorded below.
+    output_frames=4*24+1
+    idx=np.linspace(0,len(raw)-1,output_frames).round().astype(int)
     iio.mimwrite(p/'white_model_reference.mp4',[np.asarray(Image.fromarray(raw[t]).resize((720,720))) for t in idx],fps=24,codec='libx264',macro_block_size=1,quality=8)
     items=[];allmasks={}
     for item in spec['references']:
@@ -58,7 +60,7 @@ def main():
         im=Image.open(verify(item['file'])).resize((240,240));x=j%3*240;y=j//3*264;board.paste(im,(x,y+24));draw.text((x+4,y+4),f'Image {j+1} {item["entity"]}',fill='white')
     board.save(p/'appearance_contact.jpg')
     source_fps=float(1/np.median(np.diff(a['times_s'])))
-    write_json(p/'manifest.json',dict(schema='scene_baseline.seedance_package.v15',scene=reference(a0.scene),source_run=reference(run/'run.json'),reference_video=reference(p/'white_model_reference.mp4'),references=items,prompt=reference(p/'prompt.txt'),model='seedance-2.5',seed=40124,duration_s=4,fps=24,width=720,height=720,no_source_rgb_video=True,no_source_full_frame_image=True,no_first_frame_image=True,timing_adapter=dict(source_frames=len(raw),source_fps=source_fps,source_duration_s=len(raw)/source_fps,output_frames=96,output_fps=24,source_indices=idx.tolist(),reason='Preserve prior Seedance 4s reference protocol; explicitly retimed, not native source timing'),provider_params=dict(resolution='720p',ratio='adaptive',duration=-1,seed=40124,generate_audio=False,watermark=False)))
+    write_json(p/'manifest.json',dict(schema='scene_baseline.seedance_package.v15',scene=reference(a0.scene),source_run=reference(run/'run.json'),reference_video=reference(p/'white_model_reference.mp4'),references=items,prompt=reference(p/'prompt.txt'),model='seedance-2.5',seed=40124,duration_s=4,fps=24,width=720,height=720,no_source_rgb_video=True,no_source_full_frame_image=True,no_first_frame_image=True,timing_adapter=dict(source_frames=len(raw),source_fps=source_fps,source_duration_s=len(raw)/source_fps,output_frames=output_frames,output_fps=24,output_endpoint_span_s=(output_frames-1)/24,output_container_duration_s=output_frames/24,source_indices=idx.tolist(),reason='Endpoint-inclusive reference spans four seconds between first/last presentation timestamps; explicitly retimed, not native source timing'),provider_params=dict(resolution='720p',ratio='adaptive',duration=-1,seed=40124,generate_audio=False,watermark=False)))
     print('PACKAGED',p,flush=True)
 
 

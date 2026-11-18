@@ -76,6 +76,17 @@ def observed_root_checks(recipe,run_dir,bind_observation):
     return reports
 
 
+def observed_terminal_phases(recipe,run_dir,bind_observation):
+    phases={}
+    for spec in recipe['root_motion_checks']:
+        if spec.get('expected')=='stationary':continue
+        b=bind_observation(run_dir,spec['observation'])
+        from scene_baseline.storage import verify
+        with np.load(verify(b['data'])) as z:q=z['masks'][z['ids'].tolist().index(b['candidate'])]
+        phases[spec['entity']]=terminal_root_hold_contract(q)
+    return phases
+
+
 def observed_root_candidate(recipe,run_dir,bind_observation):
     matches=[]
     for action in ('left_to_right','right_to_left'):
@@ -84,10 +95,11 @@ def observed_root_candidate(recipe,run_dir,bind_observation):
         if checks and all(x['passed'] for x in checks):matches.append((action,checks))
     if len(matches)!=1:return None
     action,checks=matches[0]
+    phases=observed_terminal_phases(recipe,run_dir,bind_observation)
     labels={e['id']:e['label'] for e in recipe['observations']}
     direction={'left_to_right':'right','right_to_left':'left'}[action]
     references=' '.join(f"Image {i+1} supplies only the {'material' if item['role']=='material_only' else 'appearance'} of the {labels[item['entity']]}." for i,item in enumerate(recipe['appearance']))
-    motions=' '.join(f"The {labels[spec['entity']]} stays stationary." if spec.get('expected')=='stationary' else f"The {labels[spec['entity']]} moves toward the {direction} side of the image, following Video 1." for spec in recipe['root_motion_checks'])
+    motions=' '.join(f"The {labels[spec['entity']]} stays stationary." if spec.get('expected')=='stationary' else f"The {labels[spec['entity']]} moves toward the {direction} side of the image, following Video 1."+(' It then stops and holds its final position through the end of the shot.' if phases[spec['entity']]['passed'] else '') for spec in recipe['root_motion_checks'])
     supports=' '.join(f"Keep the {labels[r['subject']]} supported by the {labels[r['object']]} according to Video 1." for r in recipe['scene_plan'].get('relations',[]) if r.get('relation')=='supported_by')
     prompt='Create one continuous four-second photorealistic shot. Video 1 supplies bounding volumes, camera framing, scales, depth and trajectories. Replace every proxy surface with realistic appearance. '+references+' Images are independent appearance references and supply no spatial layout. '+motions+' '+supports+' Preserve the full visible object, path, relative scale and occlusion from Video 1. Generate natural environmental motion from text. Fixed camera, fixed identities, no extra objects, no proxy blocks, no labels, no watermark, no audio.'
-    return {'policy':'observed_dataset_candidate','family':'root_motion','action':action,'prompt':prompt,'checks':checks,'source_prompt_fidelity':False,'training_accepted':False,'requires_independent_visual_verification':True,'scope':'Actual observed lateral motion; no inherited departure or separation claim'}
+    return {'policy':'observed_dataset_candidate','family':'root_motion','action':action,'prompt':prompt,'checks':checks,'terminal_phase_evidence':phases,'source_prompt_fidelity':False,'training_accepted':False,'requires_independent_visual_verification':True,'scope':'Actual observed lateral motion and evidence-supported terminal hold; no inherited departure or separation claim'}
