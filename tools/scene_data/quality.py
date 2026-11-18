@@ -15,6 +15,9 @@ def motion_contract(angles_deg,expected,closed_max=20.,open_min=45.,max_step=30.
     if len(a)<5 or not all(math.isfinite(x) for x in a):raise ValueError('Invalid angle sequence')
     k=max(2,len(a)//8);start=float(statistics.median(a[:k]));end=float(statistics.median(a[-k:]));issues=[]
     if max(abs(y-x) for x,y in zip(a,a[1:]))>max_step:issues.append('unsupported_state_jump')
+    if expected in ('open_hold','close_hold'):
+        hold=a[-max(3,math.ceil(len(a)*.2)):]
+        if max(hold)-min(hold)>15:issues.append('source_missing_terminal_hold')
     if expected=='open_hold':
         if start>closed_max:issues.append('source_not_initially_closed')
         if end<open_min:issues.append('source_not_terminally_open')
@@ -51,3 +54,15 @@ def spatial_contract(reference,generated,center_limit=.06,relative_area_limits=(
     if sum(x<relative_area_limits[0] for x in ratio)/len(ratio)>.2 or sum(x>relative_area_limits[1] for x in ratio)/len(ratio)>.2:issues.append('visibility_or_scale_drift')
     if sum(r['unexpected_visibility'] for r in rows)>2:issues.append('occlusion_not_preserved')
     return {'status':'passed' if not issues else 'rejected','passed':not issues,'issues':issues,'center_error_p90':p90,'known_frames':len(rows),'expected_frames':expected,'coverage':coverage,'frames':rows}
+
+
+def component_contract(summary):
+    """Independent hard-render agreement, with fixed semantic-part thresholds."""
+    issues=[]
+    for name,metrics in summary.items():
+        part=name.rsplit('/',1)[-1]
+        minimum_iou={'head':.35,'lid':.5}.get(part,.35)
+        if metrics.get('iou',0)<minimum_iou or metrics.get('coverage',0)<.5:
+            issues.append({'component':name,'reason':'insufficient_hard_render_agreement','iou':metrics.get('iou'),'coverage':metrics.get('coverage')})
+    if not summary:issues.append({'reason':'missing_component_evidence'})
+    return {'passed':not issues,'issues':issues,'scope':'fixed semantic thresholds; visual source topology/action review still required'}

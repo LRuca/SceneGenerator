@@ -6,7 +6,7 @@ semantic topology/action only. Outputs are immutable and bound to recipe/code.
 from __future__ import annotations
 import argparse,copy,hashlib,json,os,subprocess,sys
 from pathlib import Path
-from quality import motion_contract
+from quality import motion_contract,component_contract
 
 ROOT=Path(__file__).resolve().parent
 GAFU=Path(os.environ.get('SCENE_DATA_WORKSPACE','/home/tione/notebook/home/keithanwang/vlm-vla/gafu'))
@@ -70,7 +70,9 @@ def main():
   except ValueError as exc:
    write(out/'result.json',{'status':'rejected_observation_quality','reason':str(exc),'seedance_submission_allowed':False});print('REJECTED OBSERVATION',str(exc));return
   write(out/'plan.json',d)
-  source=initialize(out/'plan.json',out/'initial')
+  try:source=initialize(out/'plan.json',out/'initial')
+  except ValueError as exc:
+   write(out/'result.json',{'status':'unresolved_geometry','reason':str(exc),'seedance_submission_allowed':False});print('UNRESOLVED GEOMETRY',str(exc));return
   s,_,_=load_scene(source);checks=[]
   for entity in s['entities']:
    if entity.get('deformation',{}).get('joint_names')==['lid_hinge']:
@@ -82,9 +84,16 @@ def main():
   fit(source,out/'fit',steps=1000,resolution=96,device='cuda',lr=.002,entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.})
   review(source,out/'fit/scene.json',out/'review');component=evaluate(out/'fit/scene.json',out/'components.json')
   run(GF,'-m','scene_baseline.render_proxy','--scene',out/'fit/scene.json','--out',out/'render','--width',256)
-  write(out/'result.json',{'status':'visual_review_required','scene':ref(out/'fit/scene.json'),'recipe':ref(record),'source_action':checks,'components':component['summary'],'seedance_submission_allowed':False,'reason':'Execution and metric success do not imply training acceptance'})
+  geometry_quality=component_contract(component['summary'])
+  write(out/'result.json',{'status':'visual_review_required' if geometry_quality['passed'] else 'rejected_geometry_quality','geometry_quality':geometry_quality,'scene':ref(out/'fit/scene.json'),'recipe':ref(record),'source_action':checks,'components':component['summary'],'seedance_submission_allowed':False,'reason':'Execution and metric success do not imply training acceptance'})
   print('READY FOR VISUAL REVIEW',out);return
  if a.stage=='package':
+  result=json.loads((out/'result.json').read_text())
+  if result['status']!='visual_review_required':raise ValueError('Upstream quality gate not passed')
+  if result['scene']!=ref(out/'fit/scene.json'):raise ValueError('Scene changed since quality evaluation')
+  if not component_contract(result['components'])['passed']:raise ValueError('Component quality not passed')
+  for check in result['source_action']:
+   if not check['passed']:raise ValueError('Source action quality not passed')
   approval=json.loads((out/'acceptance.json').read_text())
   if approval.get('status')!='accepted_for_downstream_control_test':raise ValueError('Visual gate not passed')
   write(out/'conditioning_spec.json',{'references':recipe['appearance'],'prompt':recipe['downstream_prompt']})
