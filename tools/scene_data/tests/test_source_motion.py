@@ -9,7 +9,7 @@ def masks(xs,size=10):
  return q
 class RootMotionTests(unittest.TestCase):
  def test_observed_candidate_preserves_failed_original_task(self):
-  recipe={'observations':[{'id':'boat','label':'fishing boat'},{'id':'pier','label':'wooden pier'}],'appearance':[{'entity':'boat'},{'entity':'pier'}],'root_motion_checks':[{'entity':'boat'},{'entity':'pier','expected':'stationary'}],'expected_action':'left_to_right'}
+  recipe={'observations':[{'id':'boat','label':'fishing boat'},{'id':'pier','label':'wooden pier'}],'appearance':[{'entity':'boat','role':'appearance_only'},{'entity':'pier','role':'appearance_only'}],'root_motion_checks':[{'entity':'boat'},{'entity':'pier','expected':'stationary'}],'expected_action':'left_to_right','scene_plan':{'relations':[]}}
   def checks(trial,*args):return [{'passed':trial['expected_action']=='right_to_left'},{'passed':True}]
   with patch('source_motion.observed_root_checks',side_effect=checks):label=observed_root_candidate(recipe,None,None)
   self.assertEqual(recipe['expected_action'],'left_to_right')

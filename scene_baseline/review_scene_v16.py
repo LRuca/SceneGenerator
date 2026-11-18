@@ -60,7 +60,9 @@ def review(before,after,out,width=160):
             vals=[r['fraction'] for r in c['pixel_ownership_errors'] if r['visible_owner']==eid and r['wrong_front_entity']==other and r.get('known',True)]
             oldvals=[r['fraction'] for r in b['pixel_ownership_errors'] if r['visible_owner']==eid and r['wrong_front_entity']==other and r.get('known',True)]
             if vals and max(vals)>.12:issues.append(dict(entity=eid,other=other,issue='observed_foreground_occluded',max_fraction=max(vals),preexisting_max_fraction=max(oldvals) if oldvals else None))
-    report=dict(schema='scene_baseline.review.v16',before=b,after=c,issues=issues,status='agent_revision_required' if issues else 'visual_review_required',automatic_acceptance=False)
+    from .support_relation_quality import evaluate as support_evaluate
+    support=support_evaluate(cs);issues.extend(support['issues'])
+    report=dict(schema='scene_baseline.review.v16',before=b,after=c,support_relations=support,issues=issues,status='agent_revision_required' if issues else 'visual_review_required',automatic_acceptance=False)
     write_json(p/'review.json',report)
     write_json(p/'agent_request.json',dict(scene=reference(after),issues=issues,allowed_decisions=['identity/mask revision','semantic part topology','joint graph','observation confidence','evidence-bound relation'],prohibited_shortcuts=['case-name coordinate rules','unrecorded manual spatial offsets','accept from loss alone'],next_step='Create a bound revision then rerun the same generic pipeline; visual review required'))
     print('REVIEW',p,report['status'],flush=True);return report
