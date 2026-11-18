@@ -1,0 +1,30 @@
+"""Run all generic stages to the visual gate, without per-case agent orchestration.
+
+Only successful immutable stage artifacts may be resumed. Failed stages need a
+new revision directory; they are never overwritten or silently retried.
+"""
+import argparse,json,subprocess,sys
+from pathlib import Path
+ROOT=Path(__file__).resolve().parent
+
+def main():
+ ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');ap.add_argument('--resume',action='store_true');a=ap.parse_args()
+ recipe=json.loads(Path(a.recipe).read_text());out=Path(a.out).resolve()
+ from runner import GAFU
+ if not out.is_relative_to(GAFU):raise ValueError('Output outside workspace')
+ out.mkdir(parents=True,exist_ok=True);logs=out/'logs';logs.mkdir(exist_ok=True)
+ run=out/(recipe['id']+'_n50')
+ artifacts={'source':run/'run.json','geometry':run/'geometry/manifest.json','masks':run/'sam/summary.json','model':out/'result.json'}
+ for stage,artifact in artifacts.items():
+  if artifact.exists():
+   if not a.resume:raise FileExistsError('Existing artifact; use --resume or a new revision')
+   print('RESUME',stage,flush=True);continue
+  command=[sys.executable,str(ROOT/'runner.py'),'--recipe',a.recipe,'--out',str(out),'--stage',stage]
+  if stage=='source' and a.reuse_source:command+=['--reuse-source',a.reuse_source]
+  with (logs/(stage+'.log')).open('x') as log:
+   print('RUN',stage,flush=True);subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,check=True)
+  if not artifact.exists():raise RuntimeError('Missing stage artifact: '+stage)
+ result=json.loads((out/'result.json').read_text())
+ print('PIPELINE RESULT',result['status'],'visual acceptance and downstream checks remain separate',flush=True)
+
+if __name__=='__main__':main()

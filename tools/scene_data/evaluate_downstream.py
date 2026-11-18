@@ -33,20 +33,28 @@ def main():
  predictor=build_sam3_video_predictor(checkpoint_path='/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/baseline/weights/facebook/sam3/sam3.pt',gpus_to_use=[0],compile=False)
  results={};board=Image.new('RGB',(1200,len(entities)*264),(24,30,36));draw=ImageDraw.Draw(board)
  for row,(name,part,binding) in enumerate(entities):
-  text={'head':'human head','lid':'case lid'}.get(part,part)
-  session=predictor.handle_request({'type':'start_session','resource_path':str(frames)})['session_id'];instances={}
-  try:
-   predictor.handle_request({'type':'add_prompt','session_id':session,'frame_index':24,'text':text})
-   for resp in predictor.handle_stream_request({'type':'propagate_in_video','session_id':session,'propagation_direction':'both','start_frame_index':24}):
-    t=resp['frame_index'];r=resp['outputs'];m=r['out_binary_masks']
-    if hasattr(m,'cpu'):m=m.cpu().numpy()
-    for j,oid in enumerate(r['out_obj_ids'].tolist()):instances.setdefault(int(oid),np.zeros((49,512,512),bool))[t]=np.asarray(m[j],bool).squeeze()
-  finally:predictor.handle_request({'type':'close_session','session_id':session})
-  if len(instances)!=1:
-   results[name]={'passed':False,'status':'ambiguous_or_missing_segmentation','candidates':list(instances)};continue
-  mask=next(iter(instances.values()));np.savez_compressed(out/(name.replace('/','_')+'.npz'),masks=mask)
+  query={'head':'human head','lid':'case lid'}.get(part,part)
+  source_manifest=read_json(verify(binding['manifest']))
+  queries=['human head','human face'] if part=='head' and source_manifest.get('derivation',{}).get('operation')=='union' else [query]
+  masks=[];failures=[]
+  for qi,text in enumerate(queries):
+   session=predictor.handle_request({'type':'start_session','resource_path':str(frames)})['session_id'];instances={}
+   try:
+    predictor.handle_request({'type':'add_prompt','session_id':session,'frame_index':24,'text':text})
+    for resp in predictor.handle_stream_request({'type':'propagate_in_video','session_id':session,'propagation_direction':'both','start_frame_index':24}):
+     t=resp['frame_index'];r=resp['outputs'];m=r['out_binary_masks']
+     if hasattr(m,'cpu'):m=m.cpu().numpy()
+     for j,oid in enumerate(r['out_obj_ids'].tolist()):instances.setdefault(int(oid),np.zeros((49,512,512),bool))[t]=np.asarray(m[j],bool).squeeze()
+   finally:predictor.handle_request({'type':'close_session','session_id':session})
+   if len(instances)!=1:
+    failures.append({'query':text,'candidates':list(instances)});continue
+   current=next(iter(instances.values()));masks.append(current)
+   np.savez_compressed(out/(name.replace('/','_')+f'_query{qi}.npz'),masks=current)
+  if failures:
+   results[name]={'passed':False,'status':'ambiguous_or_missing_segmentation','queries':queries,'failures':failures};continue
+  mask=np.logical_or.reduce(masks);np.savez_compressed(out/(name.replace('/','_')+'.npz'),masks=mask)
   with np.load(verify(binding['data'])) as z:refmask=z['masks'][z['ids'].tolist().index(binding['candidate'])]
-  report=spatial_contract(measurements(refmask),measurements(mask));report['query']=text;results[name]=report
+  report=spatial_contract(measurements(refmask),measurements(mask));report['queries']=queries;results[name]=report
   for j,t in enumerate([0,12,24,36,48]):
    im=rgb[t].copy();im[mask[t]]=(im[mask[t]]*.5+np.array([255,60,30])*.5).astype('uint8');board.paste(Image.fromarray(im).resize((240,240)),(j*240,row*264+24));draw.text((j*240+4,row*264+4),name+' '+str(t),fill='white')
  if hasattr(predictor,'shutdown'):predictor.shutdown()
