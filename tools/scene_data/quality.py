@@ -72,6 +72,34 @@ def component_contract(summary):
     return {'passed':not issues,'issues':issues,'scope':'fixed semantic thresholds; visual source topology/action review still required'}
 
 
+def framing_contract(reference,generated,min_known_fraction=.8):
+    """A center/area match cannot excuse newly cropped source-visible objects.
+
+    Border contact is only necessary evidence of framing, not a certificate of
+    amodal completeness. Existing source crops remain allowed. Missing border
+    observations are unknown, never silently treated as fully visible.
+    """
+    ref={r['frame']:r for r in reference};gen={r['frame']:r for r in generated}
+    expected=[r for r in ref.values() if r.get('known',False)]
+    rows=[]
+    for r in expected:
+        g=gen.get(r['frame'])
+        if not g or not g.get('known',False):continue
+        if 'touches_border' not in r or 'touches_border' not in g:continue
+        rows.append({'frame':r['frame'],'source_touches_border':bool(r['touches_border']),
+                     'generated_touches_border':bool(g['touches_border']),
+                     'unexpected_crop':not r['touches_border'] and bool(g['touches_border'])})
+    coverage=len(rows)/max(len(expected),1)
+    cropped=[r['frame'] for r in rows if r['unexpected_crop']]
+    enough=bool(expected) and coverage>=min_known_fraction
+    return {'passed':enough and not cropped,
+            'status':'insufficient_evidence' if not enough else 'rejected' if cropped else 'passed',
+            'issues':(['insufficient_framing_evidence'] if not enough else [])+(['new_frame_boundary_crop'] if cropped else []),
+            'known_frames':len(rows),'expected_frames':len(expected),'coverage':coverage,
+            'unexpected_crop_frames':cropped,
+            'scope':'New image-boundary truncation only; existing source crops allowed; amodal shape and inter-object occlusion need separate checks'}
+
+
 def observed_action_candidate(angles_deg):
     """Suggest a separately labelled dataset candidate; never override a prompt test.
 

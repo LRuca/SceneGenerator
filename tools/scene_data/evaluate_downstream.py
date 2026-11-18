@@ -8,13 +8,14 @@ import argparse,json,os
 import numpy as np
 from PIL import Image,ImageDraw
 import imageio.v2 as io
-from quality import spatial_contract
+from quality import spatial_contract,framing_contract
 
 def measurements(masks):
  rows=[]
  for t,mask in enumerate(masks):
   yy,xx=np.nonzero(mask);H,W=mask.shape
-  rows.append({'frame':t,'known':bool(len(xx)>=5),'visible_area':float(mask.mean()),'center':[float(xx.mean()/W),float(yy.mean()/H)] if len(xx) else [0.,0.]})
+  rows.append({'frame':t,'known':bool(len(xx)>=5),'visible_area':float(mask.mean()),'center':[float(xx.mean()/W),float(yy.mean()/H)] if len(xx) else [0.,0.],
+               'touches_border':bool(mask[0].any() or mask[-1].any() or mask[:,0].any() or mask[:,-1].any())})
  return rows
 
 def main():
@@ -64,12 +65,20 @@ def main():
    results[name]={'passed':False,'status':'ambiguous_or_missing_segmentation','queries':queries,'failures':failures};continue
   mask=np.logical_or.reduce(masks);np.savez_compressed(out/(name.replace('/','_')+'.npz'),masks=mask)
   with np.load(verify(binding['data'])) as z:refmask=z['masks'][z['ids'].tolist().index(binding['candidate'])]
-  report=spatial_contract(measurements(refmask),measurements(mask));report['queries']=queries;results[name]=report
+  source_rows=measurements(refmask);generated_rows=measurements(mask)
+  report=spatial_contract(source_rows,generated_rows);report['queries']=queries
+  report['framing']=framing_contract(source_rows,generated_rows)
+  report['trajectory_area_passed']=report['passed']
+  report['passed']=report['passed'] and report['framing']['passed']
+  if not report['framing']['passed']:
+   report['status']='rejected' if report['framing']['status']=='rejected' else 'insufficient_evidence'
+   report.setdefault('issues',[]).extend(report['framing']['issues'])
+  results[name]=report
   for j,t in enumerate([0,12,24,36,48]):
    im=rgb[t].copy();im[mask[t]]=(im[mask[t]]*.5+np.array([255,60,30])*.5).astype('uint8');board.paste(Image.fromarray(im).resize((240,240)),(j*240,row*264+24));draw.text((j*240+4,row*264+4),name+' '+str(t),fill='white')
  if hasattr(predictor,'shutdown'):predictor.shutdown()
  board.save(out/'mask_contact.jpg')
- record={'schema':'scene_data.downstream_spatial.v1','video':reference(a.video),'source_scene':reference(a.reference_scene),'sample_indices':indices.tolist(),'components':results,'passed':bool(results) and all(r['passed'] for r in results.values()),'training_accepted':False,'scope':'source component trajectories vs generated masks; shape/lighting/background not accepted by this test'}
+ record={'schema':'scene_data.downstream_spatial.v2','video':reference(a.video),'source_scene':reference(a.reference_scene),'source_plan':reference(a.reference_plan) if a.reference_plan else None,'evaluation_code':{'evaluator':reference(__file__),'quality_contracts':reference(Path(__file__).with_name('quality.py'))},'sample_indices':indices.tolist(),'components':results,'passed':bool(results) and all(r['passed'] for r in results.values()),'training_accepted':False,'scope':'Source component trajectories, visible areas and new image-boundary crops vs generated masks; shape/lighting/background not accepted by this test'}
  (out/'quality.json').write_text(json.dumps(record,indent=2));print('SPATIAL RESULT',{k:{i:v for i,v in r.items() if i!='frames'} for k,r in results.items()},flush=True)
 
 if __name__=='__main__':main()
