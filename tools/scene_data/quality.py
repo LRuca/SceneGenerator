@@ -28,7 +28,7 @@ def motion_contract(angles_deg,expected,closed_max=20.,open_min=45.,max_step=30.
     else:raise ValueError('Unknown action contract')
     return {'passed':not issues,'issues':issues,'start_deg':start,'end_deg':end,'expected':expected,'scope':'geometric state estimate; independent visual check needed on ambiguity'}
 
-def spatial_contract(reference,generated,center_limit=.06,relative_area_limits=(.5,2.),min_known_frames=5):
+def spatial_contract(reference,generated,center_limit=.06,relative_area_limits=(.5,2.),min_known_frames=5,min_known_fraction=.8):
     """Compare masked component trajectories at normalized image coordinates.
 
     Rows: frame, center [u,v] in [0,1], visible_area in [0,1], known bool.
@@ -43,9 +43,11 @@ def spatial_contract(reference,generated,center_limit=.06,relative_area_limits=(
         error=None if ra<1e-4 or ga<1e-4 else math.dist(r['center'],g['center'])
         rows.append({'frame':frame,'center_error':error,'area_ratio':ga/max(ra,1e-4),'unexpected_visibility':ra<1e-4 and ga>.003})
     usable=[r['center_error'] for r in rows if r['center_error'] is not None]
-    if len(usable)<min_known_frames:return {'status':'insufficient_evidence','passed':False,'known_frames':len(usable),'frames':rows}
+    expected=sum(bool(r.get('known',False)) for r in ref.values())
+    coverage=len(usable)/max(expected,1)
+    if len(usable)<min_known_frames or coverage<min_known_fraction:return {'status':'insufficient_evidence','passed':False,'known_frames':len(usable),'expected_frames':expected,'coverage':coverage,'frames':rows}
     p90=quantile(usable,.9);ratio=[r['area_ratio'] for r in rows];issues=[]
     if p90>center_limit:issues.append('component_trajectory_drift')
     if sum(x<relative_area_limits[0] for x in ratio)/len(ratio)>.2 or sum(x>relative_area_limits[1] for x in ratio)/len(ratio)>.2:issues.append('visibility_or_scale_drift')
     if sum(r['unexpected_visibility'] for r in rows)>2:issues.append('occlusion_not_preserved')
-    return {'status':'passed' if not issues else 'rejected','passed':not issues,'issues':issues,'center_error_p90':p90,'known_frames':len(rows),'frames':rows}
+    return {'status':'passed' if not issues else 'rejected','passed':not issues,'issues':issues,'center_error_p90':p90,'known_frames':len(rows),'expected_frames':expected,'coverage':coverage,'frames':rows}

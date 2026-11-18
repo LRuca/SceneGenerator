@@ -17,5 +17,12 @@ def test_spatial_failure_independent_of_action_success():
     assert not spatial_contract(ref,drift)['passed']
     assert spatial_contract(ref,[{**r,'known':False} for r in ref])['status']=='insufficient_evidence'
 
+def test_sparse_evidence_cannot_hide_drift_or_disappearance():
+    ref=[{'frame':i,'center':[.5,.2],'visible_area':.02,'known':True} for i in range(49)]
+    partial=[{**r,'known':i<6} for i,r in enumerate(ref)]
+    report=spatial_contract(ref,partial)
+    assert report['status']=='insufficient_evidence'
+    assert report['known_frames']==6 and report['coverage']<.8
+
 if __name__=='__main__':
-    test_real_reversal_is_allowed_but_different_prompt_is_rejected();test_spatial_failure_independent_of_action_success();print('PASS motion prompt contract, spatial drift, missing evidence')
+    test_sparse_evidence_cannot_hide_drift_or_disappearance();test_real_reversal_is_allowed_but_different_prompt_is_rejected();test_spatial_failure_independent_of_action_success();print('PASS motion prompt contract, spatial drift, missing evidence')

@@ -20,6 +20,8 @@ def ref(path):
 def binding(run_dir,entity):
  folder=run_dir/'sam'/entity;d=json.loads((folder/'manifest.json').read_text())
  if len(d['candidate_ids'])!=1:raise ValueError(f'Ambiguous or absent candidate for {entity}; no automatic identity guessing')
+ # A few isolated detections cannot support whole-clip motion fitting.
+ if not d.get('visible_frames') or d['visible_frames'][0]<10:raise ValueError(f'Insufficient observed frames for {entity}; need at least 10 for this 49-frame protocol')
  return {'manifest':ref(folder/'manifest.json'),'data':d['data'],'candidate':d['candidate_ids'][0]}
 def derive(run_dir,parent,exclude,entity):
  import numpy as np
@@ -64,7 +66,10 @@ def main():
   from scene_baseline.scene import load_scene
   from scene_baseline.storage import new_run,write_json
   from scene_baseline.component_quality import evaluate
-  d=plan(recipe,run_dir);write(out/'plan.json',d)
+  try:d=plan(recipe,run_dir)
+  except ValueError as exc:
+   write(out/'result.json',{'status':'rejected_observation_quality','reason':str(exc),'seedance_submission_allowed':False});print('REJECTED OBSERVATION',str(exc));return
+  write(out/'plan.json',d)
   source=initialize(out/'plan.json',out/'initial')
   s,_,_=load_scene(source);checks=[]
   for entity in s['entities']:
