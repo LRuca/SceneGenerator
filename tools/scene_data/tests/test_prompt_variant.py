@@ -47,6 +47,8 @@ class PromptVariantTests(unittest.TestCase):
             m=json.loads((parent/'manifest.json').read_text());m['schema']='scene_baseline.seedance_package.v16'
             p=parent/'action_preservation.json';p.write_text(json.dumps({'passed':True,'scenes':{'fit':m['scene']}}))
             m['action_preservation']=ref(p);(parent/'manifest.json').write_text(json.dumps(m))
+            lineage=parent/'conditioning_lineage/quality.json';lineage.parent.mkdir();lineage.write_text(json.dumps({'passed':True,'scene':m['scene'],'reference_video_sha256':m['reference_video']['sha256']}))
+            approval=json.loads((parent/'acceptance.json').read_text());approval['conditioning_lineage']=ref(lineage);(parent/'acceptance.json').write_text(json.dumps(approval))
             create_variant(parent,out,'Instruction.')
             self.assertEqual(validate_package(out)['action_preservation']['sha256'],ref(p)['sha256'])
             (out/'action_preservation.json').write_text('{}')

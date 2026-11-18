@@ -4,7 +4,7 @@ Semantic recipes declare action families; observations establish what occurred.
 Original prompt failures and explicit candidate relabels remain separate. The
 audit reads actual part transforms, not stale initialization action summaries.
 """
-import copy,json
+import json
 from pathlib import Path
 import numpy as np
 from quality import motion_contract,hinge_evidence_contract

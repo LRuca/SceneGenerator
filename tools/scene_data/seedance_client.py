@@ -28,11 +28,11 @@ def write_new(path, record):
         json.dump(record, handle, indent=2)
 
 
-def validate_package(root):
+def validate_package(root,require_approval=True):
     root = Path(root)
     manifest = json.loads((root / 'manifest.json').read_text())
-    approval = json.loads((root / 'acceptance.json').read_text())
-    if approval.get('status') != 'accepted_for_downstream_control_test' or approval.get('scene') != manifest['scene']:
+    approval = json.loads((root / 'acceptance.json').read_text()) if require_approval else None
+    if require_approval and (approval.get('status') != 'accepted_for_downstream_control_test' or approval.get('scene') != manifest['scene']):
         raise ValueError('Package lacks visual acceptance bound to the same scene')
     if manifest.get('schema')=='scene_baseline.seedance_package.v16' and 'action_preservation' not in manifest:
         raise ValueError('Package lacks final-proxy action evidence')
@@ -56,6 +56,13 @@ def validate_package(root):
         gate=json.loads((root/'action_preservation.json').read_text())
         if not gate['passed'] or gate['scenes']['fit']!=manifest['scene']:
             raise ValueError('Package final-proxy action evidence failed or belongs to another scene')
+    if require_approval and manifest.get('schema')=='scene_baseline.seedance_package.v16':
+        binding=approval.get('conditioning_lineage');path=root/'conditioning_lineage/quality.json'
+        if not binding or not path.exists() or digest(path)!=binding['sha256']:
+            raise ValueError('Package lacks verified decoded conditioning lineage')
+        lineage=json.loads(path.read_text())
+        if not lineage['passed'] or lineage['scene']!=manifest['scene'] or lineage['reference_video_sha256']!=manifest['reference_video']['sha256']:
+            raise ValueError('Package decoded conditioning lineage failed or media changed')
     return manifest
 
 
@@ -66,6 +73,10 @@ def copy_action_evidence(parent,out,manifest):
     target=Path(out)/'action_preservation.json'
     shutil.copyfile(Path(parent)/'action_preservation.json',target)
     manifest['action_preservation']={'path':str(target.resolve()),'sha256':digest(target)}
+    lineage=Path(parent)/'conditioning_lineage/quality.json'
+    if lineage.exists():
+        dest=Path(out)/'conditioning_lineage';dest.mkdir()
+        shutil.copyfile(lineage,dest/'quality.json')
 
 
 class Venus:

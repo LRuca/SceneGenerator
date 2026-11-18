@@ -206,7 +206,13 @@ def main():
     prompt=observed_control_prompt(label['action'],check['start_deg'],check['end_deg'])
   write(out/'conditioning_spec.json',{'references':recipe['appearance'],'prompt':prompt,'label_provenance':label,'state_summary':result['source_action'],'action_preservation':result['action_preservation']})
   run(GF,'-m','scene_baseline.package_conditioning','--scene',out/'fit/scene.json','--run',run_dir,'--render',out/'render','--spec',out/'conditioning_spec.json','--out',out/'conditioning')
+  from audit_conditioning_lineage import audit as audit_lineage
+  lineage=audit_lineage(out/'conditioning',out/'render',out/'conditioning/conditioning_lineage',allow_pending_root=True)
+  write(out/'conditioning/conditioning_lineage/quality.json',lineage)
+  if not lineage['passed']:
+   write(out/'conditioning/acceptance.json',{**approval,'status':'unresolved_conditioning_lineage','conditioning_lineage':ref(out/'conditioning/conditioning_lineage/quality.json'),'training_accepted':False})
+   raise ValueError('Conditioning decoded render/frame lineage not verified')
   # Shared submission client requires a package-local gate bound to this scene.
-  write(out/'conditioning/acceptance.json',{**approval,'scene':ref(out/'fit/scene.json'),'recipe':ref(record)})
+  write(out/'conditioning/acceptance.json',{**approval,'scene':ref(out/'fit/scene.json'),'recipe':ref(record),'conditioning_lineage':ref(out/'conditioning/conditioning_lineage/quality.json')})
 
 if __name__=='__main__':main()

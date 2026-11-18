@@ -33,21 +33,22 @@ def encode_and_compare(frames,actual,out,fps):
 
 
 def mapped_frames(parent,indices,size):
-    reader=io.get_reader(parent);n=reader.count_frames()
-    idx=np.asarray(indices)
-    if idx.ndim!=1 or not np.issubdtype(idx.dtype,np.integer) or (idx<0).any() or (idx>=n).any():raise ValueError('Invalid declared parent-frame mapping')
-    frames=[np.asarray(Image.fromarray(reader.get_data(int(t))).resize(tuple(size))) for t in idx]
-    reader.close();return frames
+    reader=io.get_reader(parent)
+    try:
+        n=reader.count_frames();idx=np.asarray(indices)
+        if idx.ndim!=1 or not np.issubdtype(idx.dtype,np.integer) or (idx<0).any() or (idx>=n).any():raise ValueError('Invalid declared parent-frame mapping')
+        return [np.asarray(Image.fromarray(reader.get_data(int(t))).resize(tuple(size))) for t in idx]
+    finally:reader.close()
 
 
-def audit(package,render,out):
+def audit(package,render,out,allow_pending_root=False):
     from scene_baseline.storage import read_json,verify,reference
     from scene_baseline.scene import load_scene
-    from scene_baseline.geometry import scene_parts,render_parts
+    from scene_baseline.geometry import scene_parts
     from scene_baseline.lighting_proxy import render as lit_render
     from seedance_client import validate_package
     package=Path(package).resolve();render=Path(render).resolve();out=Path(out).resolve();out.mkdir(exist_ok=False)
-    accepted=validate_package(package);scene_path=verify(accepted['scene']);scene,_,bundle=load_scene(scene_path)
+    accepted=validate_package(package,require_approval=not allow_pending_root);scene_path=verify(accepted['scene']);scene,_,bundle=load_scene(scene_path)
     review=read_json(render/'render_review.json')
     if review['scene']!=accepted['scene']:raise ValueError('Native render belongs to another accepted scene')
     edges=[];seen=set()
@@ -65,7 +66,7 @@ def audit(package,render,out):
     def visit(root):
         root=Path(root).resolve()
         if root in seen:raise ValueError('Cyclic conditioning lineage')
-        seen.add(root);m=validate_package(root)
+        seen.add(root);m=validate_package(root,require_approval=not (allow_pending_root and root==package))
         if m['scene']!=accepted['scene']:raise ValueError('Conditioning lineage changes scene identity')
         actual=root/'white_model_reference.mp4';ablation=m.get('conditioning_ablation',{})
         timing=m.get('timing_ablation');request=m.get('request_ablation')
@@ -102,7 +103,7 @@ def audit(package,render,out):
         edge.update(kind='native_to_conditioning_mapping',manifest=reference(root/'manifest.json'),parent=reference(native),indices=indices);edges.append(edge)
 
     visit(package)
-    return dict(schema='scene_data.conditioning_lineage.v1',package=reference(package/'manifest.json'),scene=accepted['scene'],
+    return dict(schema='scene_data.conditioning_lineage.v1',package=reference(package/'manifest.json'),scene=accepted['scene'],reference_video_sha256=accepted['reference_video']['sha256'],
                 render_review=reference(render/'render_review.json'),edges=edges,passed=bool(edges) and all(r['passed'] for r in edges),
                 code=reference(__file__),training_accepted=False,diffusion_calls=0,
                 scope='Actual decoded geometry-render and conditioning-frame lineage only; exact reproducibility, including declared resampling. This does not certify source semantics or downstream provider control.')
