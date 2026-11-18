@@ -51,7 +51,7 @@ def main():
                 for e in c['entities']:
                     query={'woman':'woman','man':'man','railing':'railing','ground':'floor'}.get(e['id'],e['query']) if a.generic_queries else e['query']
                     entities.append(dict(id=e['id'],label=e['label'],motion='static' if e['motion']=='static' else 'rigid',target_motion=e['motion'],segmentation_prompt=query,confidence=.5,query_frame=e.get('query_frame',0),query_frame_policy=e.get('query_frame_policy','fixed'),query_parent=e.get('query_parent'),candidate_association=e.get('candidate_association'),parts=[dict(id=e['id']+'_proxy',kind=e['kind'],role=e['role'])]))
-                hyp=dict(schema='scene_baseline.hypothesis.v1',actor='current_chat_codex; predeclared film-derived vocabulary; not proof of observed presence',geometry_manifest_sha256=reference(run/'geometry/manifest.json')['sha256'],entities=entities,relations=[],tool_requests=[])
+                hyp=dict(schema='scene_baseline.hypothesis.v1',actor='semantic recipe vocabulary; not proof of observed presence',geometry_manifest_sha256=reference(run/'geometry/manifest.json')['sha256'],entities=entities,relations=[],tool_requests=[])
                 write_json(p/'hypothesis.json',hyp)
                 predictor=build_sam3_video_predictor(checkpoint_path='/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/baseline/weights/facebook/sam3/sam3.pt',gpus_to_use=[0],compile=False)
                 allrows=[];summary=[];start=time.perf_counter()

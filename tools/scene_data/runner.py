@@ -49,7 +49,7 @@ def plan(recipe,run_dir):
  return d
 
 def main():
- ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');ap.add_argument('--stage',choices=['source','geometry','masks','model','package'],required=True);a=ap.parse_args()
+ ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');ap.add_argument('--reuse-observations',action='store_true');ap.add_argument('--stage',choices=['source','geometry','masks','model','package'],required=True);a=ap.parse_args()
  recipe=json.loads(Path(a.recipe).read_text());out=Path(a.out).resolve()
  if not out.is_relative_to(GAFU):raise ValueError('All remote outputs must stay under configured workspace')
  out.mkdir(parents=True,exist_ok=True);record=out/'recipe.json'
@@ -75,7 +75,14 @@ def main():
    files=['rgb.npy','run.json','rgb.mp4','rgb_contact.jpg']
    for name in files:(run_dir/name).symlink_to(origin/name)
    write(out/'source_reuse.json',{'origin':str(origin),'files':{name:ref(origin/name) for name in files},'scope':'immutable source video reuse; no fitted scene inherited'})
-  else:run(GF,ROOT/'workers/generate_sources.py','--root',out,'--steps',50,'--cfg',5)
+   if a.reuse_observations:
+    previous=json.loads((origin.parent/'recipe.json').read_text())
+    if previous['observations']!=recipe['observations']:raise ValueError('Observation specification changed; cannot reuse parsed artifacts')
+    for folder in ['geometry','sam']:(run_dir/folder).symlink_to(origin/folder,target_is_directory=True)
+    write(out/'observation_reuse.json',{'origin':str(origin),'geometry':ref(origin/'geometry/manifest.json'),'segmentation':ref(origin/'sam/summary.json'),'source_recipe':ref(origin.parent/'recipe.json'),'scope':'immutable parser output reuse; no scene, pose or fitted coordinates inherited'})
+  else:
+   if a.reuse_observations:raise ValueError('Observation reuse requires explicit source reuse')
+   run(GF,ROOT/'workers/generate_sources.py','--root',out,'--steps',50,'--cfg',5)
   if not (run_dir/'run.json').exists():raise RuntimeError('Source worker did not produce successful artifact')
   return
  if a.stage in ['geometry','masks']:
@@ -112,7 +119,7 @@ def main():
   independent_review=json.loads((out/'review/review.json').read_text())
   geometry_quality=geometry_contract(component['summary'],independent_review['issues'])
   write(out/'result.json',{'status':'visual_review_required' if geometry_quality['passed'] else 'rejected_geometry_quality','geometry_quality':geometry_quality,'scene':ref(out/'fit/scene.json'),'recipe':ref(record),'source_action':checks,'components':component['summary'],'seedance_submission_allowed':False,'reason':'Execution and metric success do not imply training acceptance'})
-  print('READY FOR VISUAL REVIEW',out);return
+  print('READY FOR VISUAL REVIEW' if geometry_quality['passed'] else 'REJECTED GEOMETRY QUALITY',out);return
  if a.stage=='package':
   result=json.loads((out/'result.json').read_text())
   if result['status']!='visual_review_required':raise ValueError('Upstream quality gate not passed')

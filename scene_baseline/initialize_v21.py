@@ -140,14 +140,17 @@ def initialize(plan_path,out):
             aligned=np.concatenate(cov)@B;lo,hi=np.quantile(aligned,[.03,.97],axis=0);ww,hh,dd=np.maximum(hi-lo,world_scale*.003);center=B@((lo+hi)/2)
             # Shared lid length is measured from visible lid planes, not copied
             # from a potentially occluded base point-cloud depth extent.
-            lengths=[];frames=[]
+            lengths=[];frames=[];visibility=[]
             for t,pp in enumerate(lidpoints):
                 if len(pp)<20:continue
                 yz=(pp@B)[:,1:];_,_,vt=np.linalg.svd(yz-np.median(yz,0),full_matrices=False)
                 projected=yz@vt[0];lengths.append(float(np.diff(np.quantile(projected,[.02,.98]))[0]));frames.append(t)
+                iy,ix=np.nonzero(lid_mask[t]);pixel_width=max(float(np.quantile(ix,.98)-np.quantile(ix,.02)),1.)
+                visibility.append(float(lid_mask[t].sum()/pixel_width**2))
             if len(lengths)<3:raise ValueError('Shared lid size unobservable')
-            shared_length=float(np.median(lengths))
-            note['shared_lid_length_evidence']={'value':shared_length,'frames':frames,'method':'median in-plane extent of observed lid in hinge-perpendicular plane','base_depth_estimate':float(dd)}
+            from .lid_dimension import shared_lid_extent
+            shared_length,length_evidence=shared_lid_extent(lengths,visibility)
+            note['shared_lid_length_evidence']={'value':shared_length,'frames':frames,'method':length_evidence['method'],'selection':length_evidence,'per_frame_length':lengths,'per_frame_visibility':visibility,'base_depth_estimate':float(dd)}
             dd=shared_length
             thick=min(ww*.025,hh*.16)
             baseT=np.tile(np.eye(4),(n,1,1));baseT[:,:3,:3]=B;baseT[:,:3,3]=center
