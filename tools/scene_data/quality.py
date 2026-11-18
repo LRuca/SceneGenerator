@@ -98,3 +98,18 @@ def geometry_contract(components,review_issues,whole_entities=None,expected_comp
     result['ownership_or_relation_issues']=review_issues
     result['passed']=result['passed'] and not review_issues
     return result
+
+
+def hinge_evidence_contract(angles_deg,observed_frames,min_fraction=.8):
+    """Interpolated states cannot prove prompt endpoints or terminal hold."""
+    n=len(angles_deg);observed=set(observed_frames)
+    if not n or not observed<=set(range(n)):raise ValueError('Invalid hinge evidence frames')
+    k=max(2,n//8);hold=max(3,math.ceil(n*.2))
+    coverage=len(observed)/n
+    initial=sum(t in observed for t in range(k))/k
+    terminal=sum(t in observed for t in range(n-hold,n))/hold
+    passed=coverage>=min_fraction and initial>=.5 and terminal>=min_fraction
+    return {'passed':passed,'issues':[] if passed else ['insufficient_action_observation'],
+            'observed_fraction':coverage,'initial_observed_fraction':initial,
+            'terminal_hold_observed_fraction':terminal,
+            'scope':'Source action labels require observed states, not Viterbi completion in missing frames'}

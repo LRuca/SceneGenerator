@@ -6,7 +6,7 @@ semantic topology/action only. Outputs are immutable and bound to recipe/code.
 from __future__ import annotations
 import argparse,copy,hashlib,json,os,subprocess,sys,uuid
 from pathlib import Path
-from quality import motion_contract,component_contract,observed_action_candidate,geometry_contract
+from quality import motion_contract,component_contract,observed_action_candidate,geometry_contract,hinge_evidence_contract
 
 ROOT=Path(__file__).resolve().parent
 GAFU=Path(os.environ.get('SCENE_DATA_WORKSPACE','/home/tione/notebook/home/keithanwang/vlm-vla/gafu'))
@@ -111,7 +111,11 @@ def main():
   s,_,_=load_scene(source);checks=[]
   for entity in s['entities']:
    if entity.get('deformation',{}).get('joint_names')==['lid_hinge']:
-    report=entity['initialization']['hinge_sequence'];q=motion_contract(report['angles_deg'],recipe['expected_action']);q['observed_action_candidate']=observed_action_candidate(report['angles_deg']);q['entity']=entity['id'];q['hinge_score_margin']=report['score_margin'];checks.append(q)
+    report=entity['initialization']['hinge_sequence'];q=motion_contract(report['angles_deg'],recipe['expected_action'])
+    evidence=hinge_evidence_contract(report['angles_deg'],report['observed_frames']);q['observation_evidence']=evidence
+    q['passed']=q['passed'] and evidence['passed'];q['issues']+=evidence['issues']
+    q['observed_action_candidate']=observed_action_candidate(report['angles_deg']) if evidence['passed'] else {'status':'unresolved_observation_evidence','action':None,'training_accepted':False}
+    q['entity']=entity['id'];q['hinge_score_margin']=report['score_margin'];checks.append(q)
   if recipe['expected_action'] in ('left_to_right','right_to_left'):
    from source_motion import observed_root_checks
    checks=observed_root_checks(recipe,run_dir)
@@ -125,7 +129,7 @@ def main():
     action_label={'policy':'observed_dataset_candidate','action':candidates[0],'prompt':observed_control_prompt(candidates[0],checks[0]['start_deg'],checks[0]['end_deg']),'source_prompt_fidelity':False,'training_accepted':False,'requires_independent_visual_verification':True}
     write(out/'observed_action_label.json',action_label)
   if not source_fidelity and action_label is None:
-   state='unresolved_action_evidence' if any('unsupported_state_jump' in x['issues'] for x in checks) else 'rejected_source_action'
+   state='unresolved_action_evidence' if any(any(issue in x['issues'] for issue in ('unsupported_state_jump','insufficient_action_observation')) for x in checks) else 'rejected_source_action'
    write(out/'result.json',{'status':state,'quality':checks,'seedance_submission_allowed':False,'scope':'Estimated action mismatch; jumps indicate unresolved geometry, not proof of source motion'});print(state.upper(),checks);return
   if recipe.get('calibration_policy')=='shared_rigid_root':
    from calibrate_root import calibrate,CalibrationRejected

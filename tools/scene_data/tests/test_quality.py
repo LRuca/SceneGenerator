@@ -1,7 +1,7 @@
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from quality import motion_contract,spatial_contract,component_contract,observed_action_candidate,geometry_contract
+from quality import motion_contract,spatial_contract,component_contract,observed_action_candidate,geometry_contract,hinge_evidence_contract
 def linspace(a,b,n):return [a+(b-a)*i/(n-1) for i in range(n)]
 
 def test_real_reversal_is_allowed_but_different_prompt_is_rejected():
@@ -57,3 +57,11 @@ def test_rigid_scene_needs_independent_whole_entity_evidence():
     assert not geometry_contract({},[{'issue':'occlusion_error'}],entities,[])['passed']
     entities['boat']['coverage']=.3
     assert not geometry_contract({},[],entities,[])['passed']
+
+
+def test_missing_state_evidence_cannot_label_interpolated_endpoint():
+    angles=linspace(0,90,30)+[90]*19
+    assert motion_contract(angles,'open_hold')['passed']
+    assert not hinge_evidence_contract(angles,list(range(20,49)))['passed']
+    assert not hinge_evidence_contract(angles,list(range(40)))['passed']
+    assert hinge_evidence_contract(angles,list(range(49)))['passed']
