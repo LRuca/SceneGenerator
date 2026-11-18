@@ -1,0 +1,32 @@
+"""Shared rigid-container root calibration; articulation and part shape are invariant."""
+import copy,json
+from pathlib import Path
+import numpy as np
+from scene_baseline.fit_scene_v21 import fit
+from scene_baseline.scene import load_scene
+from scene_baseline.storage import new_run,write_json,reference
+
+def calibrate(source,out):
+ out=Path(out);out.mkdir(exist_ok=False)
+ scene,_,_=load_scene(source);proposal=copy.deepcopy(scene);selected=[]
+ for e in proposal['entities']:
+  if e.get('deformation',{}).get('joint_names')!=['lid_hinge']:continue
+  poses=np.asarray(e['entity_to_world'])
+  if not np.allclose(poses,poses[0],atol=1e-7):raise ValueError('Shared-root calibration requires a stationary root hypothesis')
+  e['fit_constraints'].update(lock_root=False,lock_shape=True,lock_joint=True,lock_yaw=True);selected.append(e['id'])
+ if not selected:raise ValueError('No observable hinged assembly')
+ p=new_run(out/'proposal');write_json(p/'scene.json',proposal)
+ fit(p/'scene.json',out/'fit',steps=400,resolution=96,device='cuda',lr=.002,entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.})
+ result,_,_=load_scene(out/'fit/scene.json');checks=[]
+ original={e['id']:e for e in scene['entities']}
+ for e in result['entities']:
+  if e['id'] not in selected:continue
+  old=original[e['id']];before=np.asarray(old['deformation']['part_to_entity']);after=np.asarray(e['deformation']['part_to_entity'])
+  angle_error=float(np.max(np.abs(np.asarray(e['deformation']['joint_angles'])-np.asarray(old['deformation']['joint_angles']))))
+  shape_error=float(np.max(np.abs(before-after)));poses=np.asarray(e['entity_to_world'])
+  if angle_error>1e-6 or shape_error>2e-5 or not np.allclose(poses,poses[0],atol=1e-6):raise ValueError('Calibration violated shared rigid articulation invariants')
+  e['fit_constraints'].update(lock_root=True,lock_shape=True,lock_joint=True,lock_yaw=True)
+  checks.append({'entity':e['id'],'angle_max_error':angle_error,'local_geometry_max_error':shape_error,'shared_root':True,'translation_delta':(poses[0,:3,3]-np.asarray(old['entity_to_world'])[0,:3,3]).tolist()})
+ locked=new_run(out/'locked');write_json(locked/'scene.json',result)
+ write_json(out/'calibration.json',{'input':reference(source),'output':reference(locked/'scene.json'),'policy':'one shared 3D translation per stationary revolute assembly; all angles, local shape and orientation locked','checks':checks,'case_specific_coordinates':False})
+ return locked/'scene.json'
