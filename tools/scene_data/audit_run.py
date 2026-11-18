@@ -1,7 +1,7 @@
 """Recheck immutable completed runs with the current contracts, without refitting."""
 import argparse,json,subprocess
 from pathlib import Path
-from quality import motion_contract,component_contract
+from quality import motion_contract,component_contract,geometry_contract
 
 def audit(run):
  recipe=json.loads((run/'recipe.json').read_text());result={'run':str(run),'training_accepted':False}
@@ -16,7 +16,10 @@ def audit(run):
   if h:actions.append(motion_contract(h['angles_deg'],recipe['expected_action']))
  result['action']=actions
  component=result.get('original_result',{}).get('components')
- if component:result['geometry']=component_contract(component)
+ if component:
+  review=run/'review/review.json'
+  issues=json.loads(review.read_text())['issues'] if review.exists() else [{'issue':'missing_joint_ownership_review'}]
+  result['geometry']=geometry_contract(component,issues)
  if not actions or not all(x['passed'] for x in actions):result['status']='rejected_source_action'
  elif not component:result['status']='incomplete_geometry_evaluation'
  elif not result['geometry']['passed']:result['status']='rejected_geometry_quality'

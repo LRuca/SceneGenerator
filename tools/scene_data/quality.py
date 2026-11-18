@@ -80,3 +80,11 @@ def observed_action_candidate(angles_deg):
     """
     matches=[action for action in ('open_hold','close_hold','open_close') if motion_contract(angles_deg,action)['passed']]
     return {'status':'candidate_needs_visual_and_topology_review' if len(matches)==1 else 'unresolved','action':matches[0] if len(matches)==1 else None,'original_prompt_fidelity_overridden':False,'training_accepted':False}
+
+
+def geometry_contract(components,review_issues):
+    result=component_contract(components)
+    # Good isolated part silhouettes do not excuse incorrect joint depth order.
+    result['ownership_or_relation_issues']=review_issues
+    result['passed']=result['passed'] and not review_issues
+    return result

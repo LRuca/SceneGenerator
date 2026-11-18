@@ -1,7 +1,7 @@
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from quality import motion_contract,spatial_contract,component_contract,observed_action_candidate
+from quality import motion_contract,spatial_contract,component_contract,observed_action_candidate,geometry_contract
 def linspace(a,b,n):return [a+(b-a)*i/(n-1) for i in range(n)]
 
 def test_real_reversal_is_allowed_but_different_prompt_is_rejected():
@@ -35,10 +35,15 @@ def test_reopen_in_middle_cannot_pass_open_hold():
     candidate=observed_action_candidate(linspace(0,90,30)+[90]*19)
     assert candidate['action']=='open_hold' and not candidate['training_accepted']
 
+def test_joint_ownership_can_fail_despite_good_components():
+    components={'person/head':{'iou':.6,'coverage':.7},'box/lid':{'iou':.8,'coverage':.9}}
+    assert geometry_contract(components,[])['passed']
+    assert not geometry_contract(components,[{'issue':'observed_foreground_occluded'}])['passed']
+
 def test_hard_render_disagreement_blocks_packaging():
     assert not component_contract({'box/lid':{'iou':.14,'coverage':.17}})['passed']
     assert component_contract({'person/head':{'iou':.47,'coverage':.65},'box/lid':{'iou':.77,'coverage':.85}})['passed']
     assert not component_contract({})['passed']
 
 if __name__=='__main__':
-    test_reopen_in_middle_cannot_pass_open_hold();test_hard_render_disagreement_blocks_packaging();test_arrival_at_end_is_not_terminal_hold();test_sparse_evidence_cannot_hide_drift_or_disappearance();test_real_reversal_is_allowed_but_different_prompt_is_rejected();test_spatial_failure_independent_of_action_success();print('PASS motion prompt contract, spatial drift, missing evidence')
+    test_joint_ownership_can_fail_despite_good_components();test_reopen_in_middle_cannot_pass_open_hold();test_hard_render_disagreement_blocks_packaging();test_arrival_at_end_is_not_terminal_hold();test_sparse_evidence_cannot_hide_drift_or_disappearance();test_real_reversal_is_allowed_but_different_prompt_is_rejected();test_spatial_failure_independent_of_action_success();print('PASS motion prompt contract, spatial drift, missing evidence')
