@@ -32,6 +32,12 @@ class ContactTests(unittest.TestCase):
   p=torch.tensor([[.2,.4,.7]],dtype=torch.double,requires_grad=True)
   J=torch.autograd.functional.jacobian(lambda x:project_translation(x,up,r['root_height']),p).reshape(3,3)
   torch.testing.assert_close(J,torch.eye(3,dtype=torch.double)-up[:,None]*up[None,:])
+ def test_coupled_parent_can_only_have_normal_freedom(self):
+  scene=fixture();scene['entities'][1]['fit_constraints']={'lock_shape':True,'lock_yaw':True,'root_translation_mode':'support_normal'}
+  r=contact_constraints(scene,{'object'},optimized={'object','support'})['object']
+  up=np.array(r['normal']);parent_delta=.027*up
+  child=project_translation(np.array([[.3,.6,1.]]),up,r['root_height']+parent_delta@up)
+  self.assertAlmostEqual(float((child@up).item())-.1,r['support_plane_height']+.027)
  def test_reject_unsupported_hypotheses(self):
   for mode in ('moving','changing_contact','unlocked','missing_relation','parent_selected','bad_normal'):
    scene=fixture();selected={'object'}

@@ -91,7 +91,8 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
     world_scale=float(np.median(a["depth"]))
     w2c=f(np.linalg.inv(a["c2w"]));K=f(a["K"])
     from .support_contact import contact_constraints,project_translation
-    contacts=contact_constraints(scene,selected) if enforce_support_contacts else {}
+    contact_ids={r['subject'] for r in scene.get('relations',[]) if r.get('relation')=='supported_by' and r['subject'] in selected}
+    contacts=contact_constraints(scene,contact_ids,optimized=selected) if enforce_support_contacts else {}
     params=[];nodes=[]
     for e in scene["entities"]:
         pose=np.asarray(e["entity_to_world"])
@@ -149,12 +150,19 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
             "renderable":f(e["renderable"]),"mask_available":f(sampled[ids.index(e["id"])].any(-1))})
     from .pose_seed_v19 import seed_pose
     pose_seeds=seed_pose(nodes,K,w2c,H,W,uu,vv)
+    nodes_by_id={node["entity"]["id"]:node for node in nodes}
     def transform(node):
         y=node["yaw"];c=torch.cos(y);s=torch.sin(y);z=torch.zeros_like(y);one=torch.ones_like(y)
         ry=torch.stack([c,z,s,z,one,z,-s,z,c],dim=-1).reshape(-1,3,3)
         R=node["base"]@ry;C=node["center"]
+        if node['entity'].get('fit_constraints',{}).get('root_translation_mode')=='support_normal':
+            normal=f(scene['ground_normal']);delta=C-node['center0']
+            C=node['center0']+(delta*normal).sum(-1,keepdim=True)*normal
         contact=contacts.get(node["entity"]["id"])
-        if contact is not None:C=project_translation(C,f(contact["normal"]),contact["root_height"])
+        if contact is not None:
+            normal=f(contact['normal']);parent=nodes_by_id[contact['parent']]
+            parent_height_delta=((parent['center']-parent['center0'])*normal).sum(-1)
+            C=project_translation(C,normal,contact["root_height"]+parent_height_delta)
         if len(C)==1:R=R.expand(n,-1,-1);C=C.expand(n,-1)
         scale=torch.exp(node["logscale"]*node["scale_free"])
         return R,C,scale

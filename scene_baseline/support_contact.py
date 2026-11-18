@@ -28,8 +28,9 @@ def _height_extrema(entity, up, pose):
     return heights.min((1, 2)), heights.max((1, 2))
 
 
-def contact_constraints(scene, selected):
+def contact_constraints(scene, selected, optimized=None):
     """Return shared root-height targets, only for explicit supported_by relations."""
+    optimized=set(selected) if optimized is None else set(optimized)
     up = np.asarray(scene['ground_normal'], dtype=float)
     if not np.isfinite(up).all() or not np.isclose(np.linalg.norm(up), 1, atol=1e-5):
         raise SupportConstraintError('Invalid support normal')
@@ -42,8 +43,10 @@ def contact_constraints(scene, selected):
         if len(relations) != 1:
             raise SupportConstraintError('Need one explicit support for each calibrated assembly')
         parent = entities[relations[0]['object']]
-        if parent['id'] in selected:
-            raise SupportConstraintError('The support must remain frozen during contact calibration')
+        if parent['id'] in optimized:
+            locks=parent.get('fit_constraints',{})
+            if locks.get('root_translation_mode')!='support_normal' or not all(locks.get(k) for k in ('lock_shape','lock_yaw')):
+                raise SupportConstraintError('A selected support may only translate along its frozen normal')
         if parent.get('initialization', {}).get('representation') != 'horizontal_surface':
             raise SupportConstraintError('Contact requires an observed horizontal support surface')
         cp, pp = _stationary_pose(child), _stationary_pose(parent)
