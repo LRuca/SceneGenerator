@@ -5,6 +5,7 @@ from PIL import Image,ImageDraw
 from .scene import load_scene
 from .geometry import scene_parts,render_parts,mesh_preview
 from .storage import new_run,reference,verify,read_json,write_json
+from .ownership_evidence import ownership_evidence
 
 
 def evaluate(scene_path,width=160,frames=None):
@@ -22,10 +23,12 @@ def evaluate(scene_path,width=160,frames=None):
             target=truth[j]&unambiguous;pred=owner==j
             if target.sum():
                 rows.append(dict(frame=int(t),entity=eid,coverage=float((target&pred).sum()/target.sum()),iou=float((target&pred).sum()/max((target|pred).sum(),1)),area_ratio=float(pred.sum()/target.sum()),source_pixels=int(target.sum()),proxy_pixels=int(pred.sum())))
+            _,own_labels=render_parts([part for part in parts if part['entity_id']==eid],A@a['K'][t],a['c2w'][t],h,width)
+            own_amodal=own_labels>=0
             for k,other in enumerate(ids):
                 if k==j:continue
-                occupied=target&(owner==k)
-                if target.sum():pairs.append(dict(frame=int(t),visible_owner=eid,wrong_front_entity=other,fraction=float(occupied.sum()/target.sum()),pixels=int(occupied.sum())))
+                evidence=ownership_evidence(target,own_amodal,owner==k)
+                if target.sum():pairs.append(dict(frame=int(t),visible_owner=eid,wrong_front_entity=other,**evidence))
         if t in np.linspace(0,n-1,7).round().astype(int):
             rgb=Image.fromarray((a['rgb'][t]*255).astype('uint8')).resize((width,h))
             white=Image.fromarray(mesh_preview(parts,A@a['K'][t],a['c2w'][t],width,h))
@@ -36,7 +39,7 @@ def evaluate(scene_path,width=160,frames=None):
             for j,(im,label) in enumerate([(rgb,'source'),(white,'geometry'),(Image.fromarray(inst),'instance ownership')]):b.paste(im,(j*width,22));d.text((j*width+3,3),f'{label} f{t}',fill='white')
             panels.append(np.asarray(b))
     means={eid:{key:float(np.mean([r[key] for r in rows if r['entity']==eid])) for key in ['coverage','iou','area_ratio']} for eid in ids if any(r['entity']==eid for r in rows)}
-    return dict(scene=reference(scene_path),per_entity=means,frames=rows,pixel_ownership_errors=pairs,scope='Same-source predicted masks, not independent truth; human full-mask coverage includes intentionally omitted limbs.'),panels
+    return dict(scene=reference(scene_path),per_entity=means,frames=rows,pixel_ownership_errors=pairs,scope='Same-source predicted masks, not independent truth. Ownership is checked only where the owner has amodal proxy support; full-mask coverage and omitted geometry remain separate evidence.'),panels
 
 
 def review(before,after,out,width=160):
@@ -54,8 +57,8 @@ def review(before,after,out,width=160):
     # Visible foreground stolen by another entity is a spatial error, not a limb-size error.
     for eid in c['per_entity']:
         for other in c['per_entity']:
-            vals=[r['fraction'] for r in c['pixel_ownership_errors'] if r['visible_owner']==eid and r['wrong_front_entity']==other]
-            oldvals=[r['fraction'] for r in b['pixel_ownership_errors'] if r['visible_owner']==eid and r['wrong_front_entity']==other]
+            vals=[r['fraction'] for r in c['pixel_ownership_errors'] if r['visible_owner']==eid and r['wrong_front_entity']==other and r.get('known',True)]
+            oldvals=[r['fraction'] for r in b['pixel_ownership_errors'] if r['visible_owner']==eid and r['wrong_front_entity']==other and r.get('known',True)]
             if vals and max(vals)>.12:issues.append(dict(entity=eid,other=other,issue='observed_foreground_occluded',max_fraction=max(vals),preexisting_max_fraction=max(oldvals) if oldvals else None))
     report=dict(schema='scene_baseline.review.v16',before=b,after=c,issues=issues,status='agent_revision_required' if issues else 'visual_review_required',automatic_acceptance=False)
     write_json(p/'review.json',report)
