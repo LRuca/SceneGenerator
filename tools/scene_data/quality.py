@@ -21,11 +21,15 @@ def motion_contract(angles_deg,expected,closed_max=20.,open_min=45.,max_step=30.
     if expected=='open_hold':
         if start>closed_max:issues.append('source_not_initially_closed')
         if end<open_min:issues.append('source_not_terminally_open')
-        if max(a)-end>25:issues.append('source_recloses_after_opening')
+        peak=a[0];drawdown=0.
+        for value in a:peak=max(peak,value);drawdown=max(drawdown,peak-value)
+        if drawdown>25:issues.append('source_recloses_after_opening')
     elif expected=='close_hold':
         if start<open_min:issues.append('source_not_initially_open')
         if end>closed_max:issues.append('source_not_terminally_closed')
-        if end-min(a)>25:issues.append('source_reopens_after_closing')
+        trough=a[0];rise=0.
+        for value in a:trough=min(trough,value);rise=max(rise,value-trough)
+        if rise>25:issues.append('source_reopens_after_closing')
     elif expected=='open_close':
         if start>closed_max or end>closed_max or max(a)<open_min:issues.append('source_missing_open_close_cycle')
     else:raise ValueError('Unknown action contract')
@@ -66,3 +70,13 @@ def component_contract(summary):
             issues.append({'component':name,'reason':'insufficient_hard_render_agreement','iou':metrics.get('iou'),'coverage':metrics.get('coverage')})
     if not summary:issues.append({'reason':'missing_component_evidence'})
     return {'passed':not issues,'issues':issues,'scope':'fixed semantic thresholds; visual source topology/action review still required'}
+
+
+def observed_action_candidate(angles_deg):
+    """Suggest a separately labelled dataset candidate; never override a prompt test.
+
+    Geometric labels need independent topology/visibility checks before use. This
+    records reuse potential without falsely passing the original generation prompt.
+    """
+    matches=[action for action in ('open_hold','close_hold','open_close') if motion_contract(angles_deg,action)['passed']]
+    return {'status':'candidate_needs_visual_and_topology_review' if len(matches)==1 else 'unresolved','action':matches[0] if len(matches)==1 else None,'original_prompt_fidelity_overridden':False,'training_accepted':False}

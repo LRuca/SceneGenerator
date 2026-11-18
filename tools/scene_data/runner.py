@@ -6,7 +6,7 @@ semantic topology/action only. Outputs are immutable and bound to recipe/code.
 from __future__ import annotations
 import argparse,copy,hashlib,json,os,subprocess,sys,uuid
 from pathlib import Path
-from quality import motion_contract,component_contract
+from quality import motion_contract,component_contract,observed_action_candidate
 
 ROOT=Path(__file__).resolve().parent
 GAFU=Path(os.environ.get('SCENE_DATA_WORKSPACE','/home/tione/notebook/home/keithanwang/vlm-vla/gafu'))
@@ -98,7 +98,7 @@ def main():
   s,_,_=load_scene(source);checks=[]
   for entity in s['entities']:
    if entity.get('deformation',{}).get('joint_names')==['lid_hinge']:
-    report=entity['initialization']['hinge_sequence'];q=motion_contract(report['angles_deg'],recipe['expected_action']);q['entity']=entity['id'];q['hinge_score_margin']=report['score_margin'];checks.append(q)
+    report=entity['initialization']['hinge_sequence'];q=motion_contract(report['angles_deg'],recipe['expected_action']);q['observed_action_candidate']=observed_action_candidate(report['angles_deg']);q['entity']=entity['id'];q['hinge_score_margin']=report['score_margin'];checks.append(q)
   write(out/'source_action_quality.json',checks)
   if not checks or not all(x['passed'] for x in checks):
    write(out/'result.json',{'status':'rejected_source_action','quality':checks,'seedance_submission_allowed':False});print('REJECTED SOURCE ACTION',checks);return

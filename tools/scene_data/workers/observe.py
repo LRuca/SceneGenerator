@@ -1,6 +1,7 @@
 """Exercise existing SceneGenerator observation modules, retaining all SAM candidates."""
-import argparse,gc,json,time,traceback
+import argparse,gc,json,time,traceback,sys
 from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import numpy as np
 from PIL import Image,ImageDraw
 
@@ -49,7 +50,7 @@ def main():
                 entities=[]
                 for e in c['entities']:
                     query={'woman':'woman','man':'man','railing':'railing','ground':'floor'}.get(e['id'],e['query']) if a.generic_queries else e['query']
-                    entities.append(dict(id=e['id'],label=e['label'],motion='static' if e['motion']=='static' else 'rigid',target_motion=e['motion'],segmentation_prompt=query,confidence=.5,query_frame=e.get('query_frame',0),parts=[dict(id=e['id']+'_proxy',kind=e['kind'],role=e['role'])]))
+                    entities.append(dict(id=e['id'],label=e['label'],motion='static' if e['motion']=='static' else 'rigid',target_motion=e['motion'],segmentation_prompt=query,confidence=.5,query_frame=e.get('query_frame',0),query_frame_policy=e.get('query_frame_policy','fixed'),query_parent=e.get('query_parent'),parts=[dict(id=e['id']+'_proxy',kind=e['kind'],role=e['role'])]))
                 hyp=dict(schema='scene_baseline.hypothesis.v1',actor='current_chat_codex; predeclared film-derived vocabulary; not proof of observed presence',geometry_manifest_sha256=reference(run/'geometry/manifest.json')['sha256'],entities=entities,relations=[],tool_requests=[])
                 write_json(p/'hypothesis.json',hyp)
                 predictor=build_sam3_video_predictor(checkpoint_path='/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/baseline/weights/facebook/sam3/sam3.pt',gpus_to_use=[0],compile=False)
@@ -57,6 +58,14 @@ def main():
                 for ent in entities:
                     session=None;instances={};dest=p/ent['id'];dest.mkdir()
                     try:
+                        frame_selection={'policy':'fixed','selected_frame':ent['query_frame']}
+                        if ent['query_frame_policy']=='parent_max_visible_area':
+                            from observation_policy import parent_visibility_frame
+                            parent=p/ent['query_parent'];meta=json.loads((parent/'manifest.json').read_text())
+                            if len(meta['candidate_ids'])!=1:raise ValueError('Query parent identity ambiguous')
+                            with np.load(parent/'masks.npz') as raw:parent_mask=raw['masks'][0]
+                            ent['query_frame'],frame_selection=parent_visibility_frame(parent_mask)
+                        elif ent['query_frame_policy']!='fixed':raise ValueError('Unsupported query frame policy')
                         session=predictor.handle_request(dict(type='start_session',resource_path=str(frames)))['session_id']
                         predictor.handle_request(dict(type='add_prompt',session_id=session,frame_index=ent['query_frame'],text=ent['segmentation_prompt']))
                         for resp in predictor.handle_stream_request(dict(type='propagate_in_video',session_id=session,propagation_direction='both',start_frame_index=ent['query_frame'])):
@@ -66,7 +75,7 @@ def main():
                         keys=sorted(instances);ids=[ent['id']+':candidate_'+str(k) for k in keys]
                         masks=np.stack([instances[k] for k in keys]) if keys else np.empty((0,*z['depth'].shape),bool)
                         np.savez_compressed(dest/'masks.npz',masks=masks,ids=np.array(ids,dtype='U100'))
-                        report=dict(entity=ent['id'],query=ent['segmentation_prompt'],candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(dest/'masks.npz'),status='pending_current_chat_visual_identity_review')
+                        report=dict(entity=ent['id'],query=ent['segmentation_prompt'],query_frame_selection=frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(dest/'masks.npz'),status='pending_current_chat_visual_identity_review')
                         write_json(dest/'manifest.json',report);summary.append(report)
                         for k,eid in enumerate(ids):allrows.append((eid,masks[k]))
                         print(c['id'],ent['id'],report['candidate_ids'],report['visible_frames'],flush=True)
