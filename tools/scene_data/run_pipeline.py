@@ -12,7 +12,10 @@ def main():
  recipe=json.loads(Path(a.recipe).read_text());out=Path(a.out).resolve()
  from runner import GAFU
  if not out.is_relative_to(GAFU):raise ValueError('Output outside workspace')
- out.mkdir(parents=True,exist_ok=True);logs=out/'logs';logs.mkdir(exist_ok=True)
+ out.mkdir(parents=True,exist_ok=True)
+ frozen=out/'recipe.json'
+ if frozen.exists() and json.loads(frozen.read_text())!=recipe:raise ValueError('Recipe changed; choose a new output revision')
+ logs=out/'logs';logs.mkdir(exist_ok=True)
  run=out/(recipe['id']+'_n50')
  artifacts={'source':run/'run.json','geometry':run/'geometry/manifest.json','masks':run/'sam/summary.json','model':out/'result.json'}
  for stage,artifact in artifacts.items():
