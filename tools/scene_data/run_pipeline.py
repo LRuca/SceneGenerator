@@ -25,9 +25,14 @@ def main():
   command=[sys.executable,str(ROOT/'runner.py'),'--recipe',a.recipe,'--out',str(out),'--stage',stage]
   if stage=='source' and a.reuse_source:command+=['--reuse-source',a.reuse_source]
   if stage=='source' and a.reuse_observations:command+=['--reuse-observations']
-  with (logs/(stage+'.log')).open('x') as log:
-   print('RUN',stage,flush=True);subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,check=True)
-  if not artifact.exists():raise RuntimeError('Missing stage artifact: '+stage)
+  try:
+   with (logs/(stage+'.log')).open('x') as log:
+    print('RUN',stage,flush=True);subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,check=True)
+   if not artifact.exists():raise RuntimeError('Missing stage artifact: '+stage)
+  except (subprocess.CalledProcessError,RuntimeError) as exc:
+   with (out/'pipeline_failure.json').open('x') as failure:
+    json.dump({'status':'failed_stage','stage':stage,'error_type':type(exc).__name__,'reason':str(exc),'returncode':getattr(exc,'returncode',None),'log':str(logs/(stage+'.log')),'seedance_submission_allowed':False},failure,indent=2)
+   raise
  result=json.loads((out/'result.json').read_text())
  print('PIPELINE RESULT',result['status'],'visual acceptance and downstream checks remain separate',flush=True)
 

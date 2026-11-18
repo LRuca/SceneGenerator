@@ -2,6 +2,7 @@
 import argparse,gc,json,time,traceback,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from observation_evidence import ObservationEvidenceError,unique_parent_manifest
 import numpy as np
 from PIL import Image,ImageDraw
 
@@ -56,13 +57,13 @@ def main():
                 predictor=build_sam3_video_predictor(checkpoint_path='/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/baseline/weights/facebook/sam3/sam3.pt',gpus_to_use=[0],compile=False)
                 allrows=[];summary=[];start=time.perf_counter()
                 for ent in entities:
-                    session=None;instances={};dest=p/ent['id'];dest.mkdir()
+                    session=None;instances={};dest=p/ent['id'];dest.mkdir();report=None
+                    masks=np.empty((0,*z['depth'].shape),bool);ids=[]
                     try:
                         frame_selection={'policy':'fixed','selected_frame':ent['query_frame']}
                         if ent['query_frame_policy']=='parent_max_visible_area':
                             from observation_policy import parent_visibility_frame
-                            parent=p/ent['query_parent'];meta=json.loads((parent/'manifest.json').read_text())
-                            if len(meta['candidate_ids'])!=1:raise ValueError('Query parent identity ambiguous')
+                            parent=p/ent['query_parent'];meta=unique_parent_manifest(parent/'manifest.json')
                             with np.load(parent/'masks.npz') as raw:parent_mask=raw['masks'][0]
                             ent['query_frame'],frame_selection=parent_visibility_frame(parent_mask)
                         elif ent['query_frame_policy']!='fixed':raise ValueError('Unsupported query frame policy')
@@ -78,8 +79,7 @@ def main():
                         report=dict(entity=ent['id'],query=ent['segmentation_prompt'],query_frame_selection=frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(dest/'masks.npz'),status='pending_current_chat_visual_identity_review')
                         if ent['candidate_association']=='temporal_fragments_in_parent' and len(ids)>1:
                             from track_association import stitch_fragments
-                            parent=p/ent['query_parent'];meta=json.loads((parent/'manifest.json').read_text())
-                            if len(meta['candidate_ids'])!=1:raise ValueError('Association parent ambiguous')
+                            parent=p/ent['query_parent'];meta=unique_parent_manifest(parent/'manifest.json')
                             with np.load(parent/'masks.npz') as raw:parent_mask=raw['masks'][0]
                             merged,association=stitch_fragments(masks,parent_mask);report['association']=association
                             if merged is not None:
@@ -88,11 +88,18 @@ def main():
                                 resolved={'data':reference(dest/'associated_masks.npz'),'candidate_ids':[resolved_id],'visible_frames':[int(merged.any((1,2)).sum())],'parent_manifest':reference(parent/'manifest.json'),'association':association,'raw_observation':{'data':report['data'],'candidate_ids':ids,'query':report['query']},'geometry_manifest':report['geometry_manifest']}
                                 write_json(dest/'associated_manifest.json',resolved)
                                 report['resolved_observation']={**resolved,'manifest':reference(dest/'associated_manifest.json')}
-                        write_json(dest/'manifest.json',report);summary.append(report)
-                        for k,eid in enumerate(ids):allrows.append((eid,masks[k]))
-                        print(c['id'],ent['id'],report['candidate_ids'],report['visible_frames'],flush=True)
+                    except ObservationEvidenceError as exc:
+                        # Preserve raw child tracks if already queried; otherwise record
+                        # an explicitly blocked empty observation, never a guessed mask.
+                        if report is None:
+                            np.savez_compressed(dest/'masks.npz',masks=masks,ids=np.array(ids,dtype='U100'))
+                            report=dict(entity=ent['id'],query=ent['segmentation_prompt'],query_frame_selection=frame_selection,candidate_ids=ids,visible_frames=[],geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(dest/'masks.npz'))
+                        report.update(status='blocked_observation_evidence',evidence_issue=exc.evidence)
                     finally:
                         if session is not None:predictor.handle_request(dict(type='close_session',session_id=session))
+                    write_json(dest/'manifest.json',report);summary.append(report)
+                    for k,eid in enumerate(ids):allrows.append((eid,masks[k]))
+                    print(c['id'],ent['id'],report['candidate_ids'],report['visible_frames'],report['status'],flush=True)
                 if hasattr(predictor,'shutdown'):predictor.shutdown()
                 contact(z['rgb'],allrows,p/'candidate_contact.jpg')
                 write_json(p/'summary.json',dict(entities=summary,seconds=time.perf_counter()-start,status='candidates_only_not_accepted'))
