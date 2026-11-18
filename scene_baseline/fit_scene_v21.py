@@ -92,7 +92,8 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
     w2c=f(np.linalg.inv(a["c2w"]));K=f(a["K"])
     from .support_contact import contact_constraints,project_translation
     contact_ids={r['subject'] for r in scene.get('relations',[]) if r.get('relation')=='supported_by' and r['subject'] in selected}
-    contacts=contact_constraints(scene,contact_ids,optimized=selected) if enforce_support_contacts else {}
+    tangent_support=scene.get('support_contact_policy',{}).get('kind')=='continuous_rigid_contact'
+    contacts=contact_constraints(scene,contact_ids,optimized=selected,allow_rigid_tangent_motion=tangent_support) if enforce_support_contacts else {}
     params=[];nodes=[]
     for e in scene["entities"]:
         pose=np.asarray(e["entity_to_world"])

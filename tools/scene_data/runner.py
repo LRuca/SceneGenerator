@@ -145,7 +145,12 @@ def main():
    except CalibrationRejected as exc:
     write(out/'result.json',{'status':'rejected_calibration_quality','reason':str(exc),'seedance_submission_allowed':False,'source_prompt_fidelity':source_fidelity});print('REJECTED CALIBRATION',str(exc));return
   selected=[e['id'] for e in s['entities'] if e['initialization']['representation']=='two_hinge_human' or (e['motion']!='static' and e['initialization']['representation']=='box')]
-  fit(source,out/'fit',steps=1000,resolution=96,device='cuda',lr=.002,entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.})
+  from scene_baseline.rigid_support import eligible as rigid_support_eligible,prepare as prepare_rigid_support
+  support_scene,_,_=load_scene(source);enforce_rigid_support=rigid_support_eligible(support_scene)
+  if enforce_rigid_support:
+   source,contact_entities=prepare_rigid_support(source,out/'rigid_support')
+   selected=sorted(set(selected)|set(contact_entities))
+  fit(source,out/'fit',steps=1000,resolution=96,device='cuda',lr=.002,entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.},enforce_support_contacts=enforce_rigid_support)
   review(out/'initial/scene.json',out/'fit/scene.json',out/'review');component=evaluate(out/'fit/scene.json',out/'components.json')
   run(GF,'-m','scene_baseline.render_proxy','--scene',out/'fit/scene.json','--out',out/'render','--width',256)
   independent_review=json.loads((out/'review/review.json').read_text())

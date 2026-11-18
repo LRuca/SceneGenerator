@@ -28,7 +28,7 @@ def _height_extrema(entity, up, pose):
     return heights.min((1, 2)), heights.max((1, 2))
 
 
-def contact_constraints(scene, selected, optimized=None):
+def contact_constraints(scene, selected, optimized=None, allow_rigid_tangent_motion=False):
     """Return shared root-height targets, only for explicit supported_by relations."""
     optimized=set(selected) if optimized is None else set(optimized)
     up = np.asarray(scene['ground_normal'], dtype=float)
@@ -49,7 +49,14 @@ def contact_constraints(scene, selected, optimized=None):
                 raise SupportConstraintError('A selected support may only translate along its frozen normal')
         if parent.get('initialization', {}).get('representation') != 'horizontal_surface':
             raise SupportConstraintError('Contact requires an observed horizontal support surface')
-        cp, pp = _stationary_pose(child), _stationary_pose(parent)
+        tangent_motion=allow_rigid_tangent_motion and child.get('motion') in ('static','rigid') and not child.get('deformation')
+        if tangent_motion:
+            poses=np.asarray(child['entity_to_world'],dtype=float)
+            if not np.allclose(poses[:,:3,:3],poses[0,:3,:3],atol=1e-7,rtol=0):
+                raise SupportConstraintError('Tangent contact requires fixed rigid orientation')
+            cp=poses[0]
+        else:cp=_stationary_pose(child)
+        pp=_stationary_pose(parent)
         if not np.isclose(abs(pp[:3, 1] @ up), 1, atol=1e-5):
             raise SupportConstraintError('Support frame disagrees with its plane normal')
         locks = child['fit_constraints']
@@ -65,7 +72,7 @@ def contact_constraints(scene, selected, optimized=None):
             'root_height': target, 'support_plane_height': plane_height,
             'local_bottom_height': float(bottom[0]),
             'initial_contact_gap': float(cp[:3, 3] @ up - target),
-            'policy': 'exact support contact; shared translation in the tangent plane'}
+            'policy': 'exact support contact; rigid tangent trajectory' if tangent_motion else 'exact support contact; shared translation in the tangent plane'}
     return constraints
 
 
