@@ -84,6 +84,7 @@ def main():
    if not origin.is_relative_to(GAFU):raise ValueError('Source outside workspace')
    meta=json.loads((origin/'run.json').read_text())
    if meta['seed']!=recipe['seed'] or meta['prompt']!=recipe['source_prompt']:raise ValueError('Reused source does not match recipe')
+   if meta['model']!=recipe.get('source_model','Wan2.1-T2V-1.3B'):raise ValueError('Reused source model differs from recipe')
    run_dir.mkdir(exist_ok=False)
    files=['rgb.npy','run.json','rgb.mp4','rgb_contact.jpg']
    for name in files:(run_dir/name).symlink_to(origin/name)
@@ -95,7 +96,7 @@ def main():
     write(out/'observation_reuse.json',{'origin':str(origin),'geometry':ref(origin/'geometry/manifest.json'),'segmentation':ref(origin/'sam/summary.json'),'source_recipe':ref(origin.parent/'recipe.json'),'scope':'immutable parser output reuse; no scene, pose or fitted coordinates inherited'})
   else:
    if a.reuse_observations:raise ValueError('Observation reuse requires explicit source reuse')
-   run(GF,ROOT/'workers/generate_sources.py','--root',out,'--steps',50,'--cfg',5)
+   run(GF,ROOT/'workers/generate_sources.py','--root',out,'--steps',50,'--cfg',5,'--model',recipe.get('source_model','Wan2.1-T2V-1.3B'))
   if not (run_dir/'run.json').exists():raise RuntimeError('Source worker did not produce successful artifact')
   return
  if a.stage in ['geometry','masks']:

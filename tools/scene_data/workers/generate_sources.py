@@ -27,10 +27,16 @@ def sdpa(q,k,v,q_lens=None,k_lens=None,dropout_p=0.,softmax_scale=None,q_scale=N
     return result
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--root',required=True);ap.add_argument('--steps',type=int,required=True);ap.add_argument('--cfg',type=float,required=True);ap.add_argument('--only');a=ap.parse_args()
+    models={'Wan2.1-T2V-1.3B':'t2v-1.3B','Wan2.1-T2V-14B':'t2v-14B'}
+    ap=argparse.ArgumentParser();ap.add_argument('--root',required=True);ap.add_argument('--steps',type=int,required=True);ap.add_argument('--cfg',type=float,required=True);ap.add_argument('--only');ap.add_argument('--model',choices=list(models),default='Wan2.1-T2V-1.3B');a=ap.parse_args()
     outroot=Path(a.root); cases=json.loads((outroot/'cases.json').read_text())['cases']
     torch.set_num_threads(8);wm.flash_attention=sdpa
-    pipe=wan.WanT2V(config=WAN_CONFIGS['t2v-1.3B'],checkpoint_dir=str(P/'weights/Wan-AI/Wan2.1-T2V-1.3B'),device_id=0)
+    checkpoint=P/'weights/Wan-AI'/a.model;receipt=checkpoint/'install_manifest.json'
+    if a.model=='Wan2.1-T2V-14B':
+        if not receipt.exists():raise ValueError('Pinned source model installation has not completed')
+        installed=json.loads(receipt.read_text())
+        if installed['repo']!='Wan-AI/'+a.model or not installed['all_file_hashes_verified']:raise ValueError('Source model installation receipt is invalid')
+    pipe=wan.WanT2V(config=WAN_CONFIGS[models[a.model]],checkpoint_dir=str(checkpoint),device_id=0)
     for j,c in enumerate(cases):
         if a.only and c['id']!=a.only:continue
         dest=outroot/f"{c['id']}_n{a.steps:02d}";dest.mkdir(exist_ok=False)
@@ -45,7 +51,7 @@ def main():
             sheet.paste(Image.fromarray((arr[t]*255).astype('uint8')).resize((240,240)),(k*240,25))
             d.text((k*240+5,5),f"{c['id']} N{a.steps} f{t}",fill='white')
         sheet.save(dest/'rgb_contact.jpg')
-        meta=dict(model='Wan2.1-T2V-1.3B',case=c['id'],film=c['film'],source_url=c['source_url'],prompt=c['prompt'],seed=seed,frames=49,fps=16,size=[480,480],steps=a.steps,cfg=a.cfg,shift=5,solver='unipc',artifact='final clean-endpoint output after full declared schedule; not an early x0 preview',seconds=seconds,peak_gpu_GiB=torch.cuda.max_memory_allocated()/2**30,rgb_sha256=hashlib.sha256((dest/'rgb.npy').read_bytes()).hexdigest())
+        meta=dict(model=a.model,model_installation={'path':str(receipt),'sha256':hashlib.sha256(receipt.read_bytes()).hexdigest()} if receipt.exists() else None,case=c['id'],film=c['film'],source_url=c['source_url'],prompt=c['prompt'],seed=seed,frames=49,fps=16,size=[480,480],steps=a.steps,cfg=a.cfg,shift=5,solver='unipc',artifact='final clean-endpoint output after full declared schedule; not an early x0 preview',seconds=seconds,peak_gpu_GiB=torch.cuda.max_memory_allocated()/2**30,rgb_sha256=hashlib.sha256((dest/'rgb.npy').read_bytes()).hexdigest())
         (dest/'run.json').write_text(json.dumps(meta,indent=2))
         print(json.dumps(meta),flush=True)
         del rgb,arr;torch.cuda.empty_cache()
