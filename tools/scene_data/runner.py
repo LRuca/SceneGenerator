@@ -165,6 +165,9 @@ def main():
   review(out/'initial/scene.json',out/'fit/scene.json',out/'review');component=evaluate(out/'fit/scene.json',out/'components.json')
   run(GF,'-m','scene_baseline.render_proxy','--scene',out/'fit/scene.json','--out',out/'render','--width',256)
   independent_review=json.loads((out/'review/review.json').read_text())
+  from action_preservation import audit as audit_actions
+  action_preservation=audit_actions(out,recipe,action_label)
+  write(out/'action_preservation.json',action_preservation)
   expected_components=[e['id']+'/'+part for e in s['entities'] for part in e.get('component_observations',{})]
   geometry_quality=geometry_contract(component['summary'],independent_review['issues'],independent_review['after']['per_entity'],expected_components)
   if not expected_components:
@@ -173,12 +176,15 @@ def main():
    geometry_quality['source_proxy_projection']=ref(out/'projection_quality.json')
    geometry_quality['passed']=geometry_quality['passed'] and projection['passed']
    if not projection['passed']:geometry_quality['issues'].append({'reason':'source_proxy_spatial_mismatch'})
-  write(out/'result.json',{'status':'visual_review_required' if geometry_quality['passed'] else 'rejected_geometry_quality','geometry_quality':geometry_quality,'expected_components':expected_components,'whole_entities':independent_review['after']['per_entity'],'scene':ref(out/'fit/scene.json'),'recipe':ref(record),'source_action':checks,'source_prompt_fidelity':source_fidelity,'action_label':action_label,'components':component['summary'],'seedance_submission_allowed':False,'reason':'Execution and metric success do not imply training acceptance'})
-  print('READY FOR VISUAL REVIEW' if geometry_quality['passed'] else 'REJECTED GEOMETRY QUALITY',out);return
+  status='rejected_proxy_action' if not action_preservation['passed'] else 'visual_review_required' if geometry_quality['passed'] else 'rejected_geometry_quality'
+  write(out/'result.json',{'status':status,'geometry_quality':geometry_quality,'action_preservation':ref(out/'action_preservation.json'),'expected_components':expected_components,'whole_entities':independent_review['after']['per_entity'],'scene':ref(out/'fit/scene.json'),'recipe':ref(record),'source_action':checks,'source_prompt_fidelity':source_fidelity,'action_label':action_label,'components':component['summary'],'seedance_submission_allowed':False,'reason':'Execution and metric success do not imply training acceptance'})
+  print(status.upper(),out);return
  if a.stage=='package':
   result=json.loads((out/'result.json').read_text())
   if result['status']!='visual_review_required':raise ValueError('Upstream quality gate not passed')
   if result['scene']!=ref(out/'fit/scene.json'):raise ValueError('Scene changed since quality evaluation')
+  from action_preservation import validate_gate
+  action_gate=validate_gate(out,result)
   current_review=json.loads((out/'review/review.json').read_text())
   if not geometry_contract(result['components'],current_review['issues'],current_review['after']['per_entity'],result.get('expected_components'))['passed']:raise ValueError('Component or joint ownership quality not passed')
   if result.get('expected_components')==[]:
@@ -198,7 +204,7 @@ def main():
     from prompt_label import observed_control_prompt
     check=result['source_action'][0]
     prompt=observed_control_prompt(label['action'],check['start_deg'],check['end_deg'])
-  write(out/'conditioning_spec.json',{'references':recipe['appearance'],'prompt':prompt,'label_provenance':label,'state_summary':result['source_action']})
+  write(out/'conditioning_spec.json',{'references':recipe['appearance'],'prompt':prompt,'label_provenance':label,'state_summary':result['source_action'],'action_preservation':result['action_preservation']})
   run(GF,'-m','scene_baseline.package_conditioning','--scene',out/'fit/scene.json','--run',run_dir,'--render',out/'render','--spec',out/'conditioning_spec.json','--out',out/'conditioning')
   # Shared submission client requires a package-local gate bound to this scene.
   write(out/'conditioning/acceptance.json',{**approval,'scene':ref(out/'fit/scene.json'),'recipe':ref(record)})

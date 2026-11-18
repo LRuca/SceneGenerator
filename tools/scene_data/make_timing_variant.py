@@ -8,7 +8,7 @@ No spatial state, text, appearance reference, seed or legal provider option chan
 import argparse,copy,json,shutil
 from pathlib import Path
 import numpy as np
-from seedance_client import validate_package,digest
+from seedance_client import validate_package,digest,copy_action_evidence
 
 
 def endpoint_timeline(duration,fps,source_frames):
@@ -37,6 +37,7 @@ def create_variant(parent,out):
     for name in ['prompt.txt']+['references/'+Path(r['file']['path']).name for r in original['references']]:shutil.copyfile(parent/name,out/name)
     io.mimwrite(out/'white_model_reference.mp4',frames,fps=original['fps'],codec='libx264',macro_block_size=1,quality=8)
     manifest=copy.deepcopy(original);manifest.update(prompt=ref(out/'prompt.txt'),reference_video=ref(out/'white_model_reference.mp4'))
+    copy_action_evidence(parent,out,manifest)
     for item in manifest['references']:item['file']=ref(out/'references'/Path(item['file']['path']).name)
     native=np.asarray(original['timing_adapter']['source_indices'])
     manifest['timing_adapter'].update(output_frames=len(idx),source_indices=native[idx].tolist(),

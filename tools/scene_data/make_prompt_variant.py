@@ -5,7 +5,7 @@ All spatial inputs and appearance assets must match the original package hashes.
 """
 import argparse,hashlib,json,shutil
 from pathlib import Path
-from seedance_client import validate_package
+from seedance_client import validate_package,copy_action_evidence
 
 
 def ref(path):
@@ -31,6 +31,7 @@ def create_variant(parent,out,addition):
     if (parent/'appearance_contact.jpg').exists():shutil.copyfile(parent/'appearance_contact.jpg',out/'appearance_contact.jpg')
     (out/'prompt.txt').write_text((parent/'prompt.txt').read_text().rstrip()+'\n\n'+addition.strip()+'\n')
     manifest={**original,'reference_video':ref(out/'white_model_reference.mp4'),'prompt':ref(out/'prompt.txt')}
+    copy_action_evidence(parent,out,manifest)
     manifest['references']=[{**r,'file':ref(out/'references'/Path(r['file']['path']).name)} for r in original['references']]
     manifest['conditioning_ablation']={'variable':'prompt_only','parent_manifest':ref(parent/'manifest.json'),'parent_acceptance':ref(parent/'acceptance.json'),'parent_prompt':original['prompt'],'added_instruction':addition.strip(),'spatial_assets_unchanged':True,'training_accepted':False}
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')

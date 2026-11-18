@@ -34,8 +34,12 @@ def validate_package(root):
     approval = json.loads((root / 'acceptance.json').read_text())
     if approval.get('status') != 'accepted_for_downstream_control_test' or approval.get('scene') != manifest['scene']:
         raise ValueError('Package lacks visual acceptance bound to the same scene')
+    if manifest.get('schema')=='scene_baseline.seedance_package.v16' and 'action_preservation' not in manifest:
+        raise ValueError('Package lacks final-proxy action evidence')
     assets = [(root / 'prompt.txt', manifest['prompt']),
               (root / 'white_model_reference.mp4', manifest['reference_video'])]
+    if 'action_preservation' in manifest:
+        assets.append((root/'action_preservation.json',manifest['action_preservation']))
     names = []
     for item in manifest['references']:
         name = Path(item['file']['path']).name
@@ -48,7 +52,20 @@ def validate_package(root):
     for path, binding in assets:
         if digest(path) != binding['sha256']:
             raise ValueError('Package asset hash mismatch: ' + path.name)
+    if 'action_preservation' in manifest:
+        gate=json.loads((root/'action_preservation.json').read_text())
+        if not gate['passed'] or gate['scenes']['fit']!=manifest['scene']:
+            raise ValueError('Package final-proxy action evidence failed or belongs to another scene')
     return manifest
+
+
+def copy_action_evidence(parent,out,manifest):
+    """Keep source/scene action evidence when copying a package experiment."""
+    if 'action_preservation' not in manifest:return
+    import shutil
+    target=Path(out)/'action_preservation.json'
+    shutil.copyfile(Path(parent)/'action_preservation.json',target)
+    manifest['action_preservation']={'path':str(target.resolve()),'sha256':digest(target)}
 
 
 class Venus:

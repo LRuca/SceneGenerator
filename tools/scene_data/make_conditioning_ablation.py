@@ -12,6 +12,7 @@ from PIL import Image,ImageDraw
 from scipy.ndimage import binary_dilation,distance_transform_edt
 from scene_baseline.storage import new_run,reference,verify,read_json,write_json
 from scene_baseline.scene import load_scene
+from seedance_client import validate_package,copy_action_evidence
 from scene_baseline.geometry import scene_parts,render_parts,rays
 from scene_baseline.lighting_proxy import render as lit_render
 
@@ -63,7 +64,7 @@ def encode_video(raw,out,original):
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--parent',required=True);ap.add_argument('--render',required=True);ap.add_argument('--mode',choices=MODES,required=True);ap.add_argument('--out',required=True);a=ap.parse_args()
-    parent=Path(a.parent).resolve();original=read_json(parent/'manifest.json');approval=read_json(parent/'acceptance.json')
+    parent=Path(a.parent).resolve();original=validate_package(parent);approval=read_json(parent/'acceptance.json')
     if approval.get('status')!='accepted_for_downstream_control_test' or approval['scene']!=original['scene']:raise ValueError('Parent lacks bound visual acceptance')
     # Verify copied local package assets even when its original manifest uses remote paths.
     assets=[('prompt.txt',original['prompt']),('white_model_reference.mp4',original['reference_video'])]
@@ -75,7 +76,7 @@ def main():
     if render_review['scene']!=original['scene']:raise ValueError('Render belongs to a different scene')
     out=new_run(a.out);(out/'references').mkdir()
     for name,_ in assets:shutil.copyfile(parent/name,out/name)
-    manifest=copy.deepcopy(original);details={'variable':a.mode,'parent_manifest':reference(parent/'manifest.json'),'parent_acceptance':reference(parent/'acceptance.json'),'source_scene':original['scene'],'source_render':reference(render/'render_review.json'),'code':reference(__file__),'prompt_unchanged':True,'provider_params_unchanged':True,'geometry_unchanged':True,'training_accepted':False}
+    manifest=copy.deepcopy(original);copy_action_evidence(parent,out,manifest);details={'variable':a.mode,'parent_manifest':reference(parent/'manifest.json'),'parent_acceptance':reference(parent/'acceptance.json'),'source_scene':original['scene'],'source_render':reference(render/'render_review.json'),'code':reference(__file__),'prompt_unchanged':True,'provider_params_unchanged':True,'geometry_unchanged':True,'training_accepted':False}
     if a.mode in ('neutral_color','visible_edges'):
         import imageio.v2 as io
         metadata=io.get_reader(render/'identity.mp4').get_meta_data();w,h=metadata['size'];n,H,W=bundle['depth'].shape

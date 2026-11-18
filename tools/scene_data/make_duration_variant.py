@@ -1,7 +1,7 @@
 """Bind provider duration to the existing conditioning contract, changing no media."""
 import argparse,copy,json,shutil
 from pathlib import Path
-from seedance_client import validate_package,digest
+from seedance_client import validate_package,digest,copy_action_evidence
 
 
 def ref(path):
@@ -18,6 +18,7 @@ def create_variant(parent,out):
     names=['prompt.txt','white_model_reference.mp4']+['references/'+Path(r['file']['path']).name for r in original['references']]
     for name in names:shutil.copyfile(parent/name,out/name)
     manifest=copy.deepcopy(original);manifest['provider_params']['duration']=int(duration)
+    copy_action_evidence(parent,out,manifest)
     manifest.update(prompt=ref(out/'prompt.txt'),reference_video=ref(out/'white_model_reference.mp4'))
     for item in manifest['references']:item['file']=ref(out/'references'/Path(item['file']['path']).name)
     detail=dict(variable='provider_duration_only',parent_manifest=ref(parent/'manifest.json'),

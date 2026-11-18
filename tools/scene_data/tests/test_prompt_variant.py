@@ -2,6 +2,7 @@ import json,sys,tempfile,unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from make_prompt_variant import create_variant,ref
+from seedance_client import validate_package
 
 
 class PromptVariantTests(unittest.TestCase):
@@ -39,6 +40,17 @@ class PromptVariantTests(unittest.TestCase):
             (parent/'acceptance.json').write_text(json.dumps({'status':'accepted_for_downstream_control_test','scene':{'sha256':'other-scene'}}))
             with self.assertRaisesRegex(ValueError,'same scene'):create_variant(parent,out,'Instruction.')
             self.assertFalse(out.exists())
+
+    def test_action_evidence_is_copied_and_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);parent=self.package(root);out=root/'variant'
+            m=json.loads((parent/'manifest.json').read_text());m['schema']='scene_baseline.seedance_package.v16'
+            p=parent/'action_preservation.json';p.write_text(json.dumps({'passed':True,'scenes':{'fit':m['scene']}}))
+            m['action_preservation']=ref(p);(parent/'manifest.json').write_text(json.dumps(m))
+            create_variant(parent,out,'Instruction.')
+            self.assertEqual(validate_package(out)['action_preservation']['sha256'],ref(p)['sha256'])
+            (out/'action_preservation.json').write_text('{}')
+            with self.assertRaisesRegex(ValueError,'hash mismatch'):validate_package(out)
 
 
 if __name__=='__main__':unittest.main()

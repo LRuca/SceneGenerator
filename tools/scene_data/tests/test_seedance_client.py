@@ -1,7 +1,7 @@
 import hashlib,json,sys,tempfile,unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from seedance_client import submit,validate_package,query
+from seedance_client import submit,validate_package,query,digest
 
 class Client:
  def __init__(self,fail=False):self.calls=[];self.fail=fail
@@ -45,5 +45,18 @@ class ProviderTests(unittest.TestCase):
    query(r,c);query(r,c)
    self.assertEqual(len(list((r/'provider_history').glob('*.json'))),2)
    self.assertFalse((r/'submission_attempt.json').exists());self.assertTrue(all('query?' in x for x in c.calls))
+ def test_current_package_requires_scene_bound_action_evidence_before_network(self):
+  with tempfile.TemporaryDirectory() as folder:
+   r=Path(folder);self.fixture(r);c=Client();m=json.loads((r/'manifest.json').read_text());m['schema']='scene_baseline.seedance_package.v16'
+   (r/'manifest.json').write_text(json.dumps(m))
+   with self.assertRaisesRegex(ValueError,'action evidence'):submit(r,c)
+   self.assertEqual(c.calls,[])
+   p=r/'action_preservation.json';p.write_text(json.dumps({'passed':False,'scenes':{'fit':m['scene']}}))
+   m['action_preservation']={'path':'/remote/action_preservation.json','sha256':digest(p)};(r/'manifest.json').write_text(json.dumps(m))
+   with self.assertRaisesRegex(ValueError,'action evidence failed'):submit(r,c)
+   self.assertEqual(c.calls,[]);self.assertFalse((r/'submission_attempt.json').exists())
+   p.write_text(json.dumps({'passed':True,'scenes':{'fit':{'sha256':'other-scene'}}}));m['action_preservation']['sha256']=digest(p);(r/'manifest.json').write_text(json.dumps(m))
+   with self.assertRaisesRegex(ValueError,'another scene'):submit(r,c)
+   self.assertEqual(c.calls,[])
 
 if __name__=='__main__':unittest.main()
