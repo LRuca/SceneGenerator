@@ -40,3 +40,11 @@ def may_try_fallback(candidate_ids):
     # Existing ambiguous, sparse or co-visible detections cannot be erased by
     # asking a broader noun. Fragment association remains a separate policy.
     return len(candidate_ids) == 0
+
+
+def query_attempt_schedule(primary, fallbacks, frame, frame_count):
+    """Bounded semantic/time anchors after complete absence, not pixel search."""
+    attempts = [(q, frame) for q in query_sequence(primary, fallbacks)]
+    if fallbacks:
+        attempts += [(fallbacks[0], t) for t in (frame_count // 2, frame_count - 1)]
+    return list(dict.fromkeys(attempts))

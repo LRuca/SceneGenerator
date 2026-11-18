@@ -3,11 +3,14 @@ import contextlib,io,json,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from observation_evidence import ObservationEvidenceError,unique_parent_manifest,canonical_fallbacks,query_sequence,may_try_fallback
+from observation_evidence import ObservationEvidenceError,unique_parent_manifest,canonical_fallbacks,query_sequence,may_try_fallback,query_attempt_schedule
 import run_pipeline,runner
 
 class EvidenceFailures(unittest.TestCase):
  def test_fallback_never_hides_ambiguity(self):
+  self.assertEqual(query_attempt_schedule('black case',['box'],0,49),[('black case',0),('box',0),('box',24),('box',48)])
+  self.assertEqual(query_attempt_schedule('box',['box'],24,49),[('box',24),('box',48)])
+  self.assertEqual(query_attempt_schedule('human face',[],0,49),[('human face',0)])
   self.assertTrue(may_try_fallback([]))
   self.assertFalse(may_try_fallback(['a']))
   self.assertFalse(may_try_fallback(['a','b']))
