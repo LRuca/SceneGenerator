@@ -60,7 +60,7 @@ def main():
                     session=None;instances={};dest=p/ent['id'];dest.mkdir();report=None
                     masks=np.empty((0,*z['depth'].shape),bool);ids=[]
                     try:
-                        frame_selection={'policy':'fixed','selected_frame':ent['query_frame']}
+                        frame_selection={'policy':ent['query_frame_policy'],'requested_frame':ent['query_frame'],'selected_frame':ent['query_frame'] if ent['query_frame_policy']=='fixed' else None}
                         if ent['query_frame_policy']=='parent_max_visible_area':
                             from observation_policy import parent_visibility_frame
                             parent=p/ent['query_parent'];meta=unique_parent_manifest(parent/'manifest.json')
