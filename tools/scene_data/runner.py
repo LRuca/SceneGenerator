@@ -174,7 +174,7 @@ def main():
    projection_binding=result['geometry_quality'].get('source_proxy_projection')
    if not projection_binding or projection_binding!=ref(out/'projection_quality.json'):raise ValueError('Missing or changed source-proxy projection gate; create a new revision')
    projection=json.loads((out/'projection_quality.json').read_text())
-   if projection['scene']!=result['scene'] or not projection['passed']:raise ValueError('Source-proxy projection gate failed')
+   if projection['scene']!=result['scene'] or projection['plan']!=ref(out/'plan.json') or not projection['passed']:raise ValueError('Source-proxy projection gate failed')
   if not result.get('source_prompt_fidelity',all(q['passed'] for q in result['source_action'])) and not result.get('action_label'):raise ValueError('Source action quality not passed')
   approval=json.loads((out/'acceptance.json').read_text())
   if approval.get('status')!='accepted_for_downstream_control_test':raise ValueError('Visual gate not passed')
