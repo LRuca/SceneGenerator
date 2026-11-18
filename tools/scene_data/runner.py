@@ -156,6 +156,12 @@ def main():
   independent_review=json.loads((out/'review/review.json').read_text())
   expected_components=[e['id']+'/'+part for e in s['entities'] for part in e.get('component_observations',{})]
   geometry_quality=geometry_contract(component['summary'],independent_review['issues'],independent_review['after']['per_entity'],expected_components)
+  if not expected_components:
+   from audit_projection import audit
+   projection=audit(out/'fit/scene.json',out/'plan.json');write(out/'projection_quality.json',projection)
+   geometry_quality['source_proxy_projection']=ref(out/'projection_quality.json')
+   geometry_quality['passed']=geometry_quality['passed'] and projection['passed']
+   if not projection['passed']:geometry_quality['issues'].append({'reason':'source_proxy_spatial_mismatch'})
   write(out/'result.json',{'status':'visual_review_required' if geometry_quality['passed'] else 'rejected_geometry_quality','geometry_quality':geometry_quality,'expected_components':expected_components,'whole_entities':independent_review['after']['per_entity'],'scene':ref(out/'fit/scene.json'),'recipe':ref(record),'source_action':checks,'source_prompt_fidelity':source_fidelity,'action_label':action_label,'components':component['summary'],'seedance_submission_allowed':False,'reason':'Execution and metric success do not imply training acceptance'})
   print('READY FOR VISUAL REVIEW' if geometry_quality['passed'] else 'REJECTED GEOMETRY QUALITY',out);return
  if a.stage=='package':
@@ -164,6 +170,11 @@ def main():
   if result['scene']!=ref(out/'fit/scene.json'):raise ValueError('Scene changed since quality evaluation')
   current_review=json.loads((out/'review/review.json').read_text())
   if not geometry_contract(result['components'],current_review['issues'],current_review['after']['per_entity'],result.get('expected_components'))['passed']:raise ValueError('Component or joint ownership quality not passed')
+  if result.get('expected_components')==[]:
+   projection_binding=result['geometry_quality'].get('source_proxy_projection')
+   if not projection_binding or projection_binding!=ref(out/'projection_quality.json'):raise ValueError('Missing or changed source-proxy projection gate; create a new revision')
+   projection=json.loads((out/'projection_quality.json').read_text())
+   if projection['scene']!=result['scene'] or not projection['passed']:raise ValueError('Source-proxy projection gate failed')
   if not result.get('source_prompt_fidelity',all(q['passed'] for q in result['source_action'])) and not result.get('action_label'):raise ValueError('Source action quality not passed')
   approval=json.loads((out/'acceptance.json').read_text())
   if approval.get('status')!='accepted_for_downstream_control_test':raise ValueError('Visual gate not passed')

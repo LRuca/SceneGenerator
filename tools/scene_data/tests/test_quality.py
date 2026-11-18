@@ -65,3 +65,13 @@ def test_missing_state_evidence_cannot_label_interpolated_endpoint():
     assert not hinge_evidence_contract(angles,list(range(20,49)))['passed']
     assert not hinge_evidence_contract(angles,list(range(40)))['passed']
     assert hinge_evidence_contract(angles,list(range(49)))['passed']
+
+
+def test_clip_average_overlap_cannot_hide_early_projection_drift():
+    reference=[dict(frame=i,center=[.5,.35],visible_area=.2,known=True) for i in range(49)]
+    predicted=[{**r,'center':[.42,.35] if i<10 else [.5,.35]} for i,r in enumerate(reference)]
+    # A wide box shifted during only the opening can still have excellent mean IoU.
+    mean_iou=(10*((.55-.08)/(.55+.08))+39)/49
+    assert mean_iou>.94
+    result=spatial_contract(reference,predicted)
+    assert not result['passed'] and result['center_error_p90']>.06
