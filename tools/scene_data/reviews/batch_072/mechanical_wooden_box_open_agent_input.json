@@ -1,0 +1,22 @@
+{
+  "reviewer": "Codex actual every-frame contact-page inspection",
+  "decision": "accept",
+  "inspected": [
+    "source_video",
+    "comparison",
+    "render/comparison.mp4",
+    "render/semantic_legend.jpg"
+  ],
+  "analysis": "Viewed all49 synchronized source/white/colored frames, after.jpg and semantic legend. Box base stays on table; lid remains rear-attached, opens and stays open through end. Primary purple box and muted support separate consistently; lid and base deliberately share entity identity color. Broad wood cue remains subtle. Geometry, opening/hold meaning and support relationship are useful for coarse control. No repair indicated.",
+  "source_prompt_assessment": "Source realizes closed→rear-hinge-open→hold. Existing slight proxy timing lead during opening is tolerated and recorded; no terminal reclose.",
+  "observations": [
+    "f0–15 mostly closed with small initial angle fluctuation.",
+    "f16–27 rear lid rises; proxy becomes upright slightly earlier than source.",
+    "f28–48 open hold; base stays fixed."
+  ],
+  "uncertainties": [
+    "Hidden depth and exact hinge angle approximate.",
+    "Every-frame contact pages, not real-time playback; no color-only causal comparison."
+  ],
+  "control_prompt": "生成一个连续4秒的写实产品展示镜头：一只橡木收纳盒放在木桌上，盒盖由隐藏电机缓慢抬起，露出空的深色内部，随后保持打开直到结束。视频1是场面调度草图：带活动盖板的盒体代表同一只收纳盒，平面代表桌面；沿用其构图、相对大小、支撑关系和盒盖运动，盒底保持静止，盒盖始终连接后侧铰链。图片1给出木盒的真实外形与木纹，图片2只给出桌面材质；图片独立提供外观，不提供空间摆放。还原有厚度的木板、盒内空间和自然光影，避免把盒体理解成实心色块。固定相机，无人物、手、额外物体、文字、水印或音频。最终画面不保留代理颜色或草图背景。 代理色是实体身份和主次编码，不是目标物体的真实颜色；弱高光只表示粗材质类别，最终颜色、外形和纹理由外观图片与文字决定。"
+}

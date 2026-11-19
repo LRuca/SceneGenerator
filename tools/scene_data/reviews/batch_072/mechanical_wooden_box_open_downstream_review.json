@@ -1,0 +1,26 @@
+{
+  "case": "mechanical_wooden_box_open",
+  "task_id": 8183847,
+  "provider_status": "succeed",
+  "generated_sha256": "8e5755e6edacf0f740a3cbcf79d2ee7016a6b58b92d3c271ab0fafc6c82bb684",
+  "reviewer": "Codex actual every-frame contact-page inspection",
+  "decoded_frames": 97,
+  "size": [
+    960,
+    960
+  ],
+  "semantic_control_usable": true,
+  "observations": [
+    "f0–24 lid remains closed; f25–45 progressively opens at rear hinge.",
+    "f46–96 stays open, empty internal cavity visible, base supported and stable; no terminal reclose.",
+    "Wood boards/thickness, woodgrain and fittings restored from appearance; purple proxy color does not leak into final object.",
+    "Square framing, gray wall and tabletop retained approximately."
+  ],
+  "limitations": [
+    "Opening timing and exact perspective/size remain approximate.",
+    "Slight final lid-angle change does not close the box.",
+    "No same-geometry color-only ablation; causal improvement over071 not established.",
+    "Reviewed every decoded frame via contact pages, not realtime playback."
+  ],
+  "training_accepted": false
+}

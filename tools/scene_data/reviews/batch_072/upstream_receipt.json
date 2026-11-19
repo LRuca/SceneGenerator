@@ -1,0 +1,1153 @@
+{
+  "adult_sit_on_bench": {
+    "source_sha256": "852968a0e7478f7ecfcd9e47d2c120af53d6247110d44b97bdb9faf8ed5b3025",
+    "source_metadata": {
+      "model": "Wan2.1-T2V-14B",
+      "model_installation": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/weights/Wan-AI/Wan2.1-T2V-14B/install_manifest.json",
+        "sha256": "1957f8c82a57f12ca6c56befc6e9436507674b5a9409b6a4d9bd153b5d73453d"
+      },
+      "runtime": {
+        "negative_prompt": "\u8272\u8c03\u8273\u4e3d\uff0c\u8fc7\u66dd\uff0c\u9759\u6001\uff0c\u7ec6\u8282\u6a21\u7cca\u4e0d\u6e05\uff0c\u5b57\u5e55\uff0c\u98ce\u683c\uff0c\u4f5c\u54c1\uff0c\u753b\u4f5c\uff0c\u753b\u9762\uff0c\u9759\u6b62\uff0c\u6574\u4f53\u53d1\u7070\uff0c\u6700\u5dee\u8d28\u91cf\uff0c\u4f4e\u8d28\u91cf\uff0cJPEG\u538b\u7f29\u6b8b\u7559\uff0c\u4e11\u964b\u7684\uff0c\u6b8b\u7f3a\u7684\uff0c\u591a\u4f59\u7684\u624b\u6307\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u624b\u90e8\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u8138\u90e8\uff0c\u7578\u5f62\u7684\uff0c\u6bc1\u5bb9\u7684\uff0c\u5f62\u6001\u7578\u5f62\u7684\u80a2\u4f53\uff0c\u624b\u6307\u878d\u5408\uff0c\u9759\u6b62\u4e0d\u52a8\u7684\u753b\u9762\uff0c\u6742\u4e71\u7684\u80cc\u666f\uff0c\u4e09\u6761\u817f\uff0c\u80cc\u666f\u4eba\u5f88\u591a\uff0c\u5012\u7740\u8d70",
+        "negative_prompt_policy": "unchanged_model_default",
+        "config_name": "Config: Wan T2V 14B",
+        "text_len": 512,
+        "num_train_timesteps": 1000,
+        "param_dtype": "torch.bfloat16",
+        "implementation_files": [
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/__init__.py",
+            "sha256": "0af8a5a3374058b1b21f0b2408fc109062c55589e4441bcae25fcfa005d3c9d0"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/shared_config.py",
+            "sha256": "a942b6f0a1d1a4ec9a7893c17a6218651ce272953b90d012ce5cdd19d15e45f7"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_i2v_14B.py",
+            "sha256": "86704d4a08fd3b7e71b8256a001cca4fa8c065abd189c67f9f19eb348606ab88"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_t2v_14B.py",
+            "sha256": "99aadb67eec94e28c2a02db45c178c07f7488b7e1b3c148aae1e23e908fe580f"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_t2v_1_3B.py",
+            "sha256": "6976ec4c03f737b69ae17afe13339b32905739205d4c19f16c8b329f9f06e986"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/model.py",
+            "sha256": "c1572ade3bf7345bd4c00d4a19535788fab62f9c08b5aeb15f6d01f4435bb47a"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/t5.py",
+            "sha256": "8b0cebf3192c542f92a344255a06c203df3ba24160715899a055cc8de0cd930f"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/vae.py",
+            "sha256": "4912ffd7a9fbb17ceef9a17d4a9c4b8aee36ec37c32594f54e57693b29909498"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/text2video.py",
+            "sha256": "169f0929b273b27a7bc0e094d15a01d48183adc529a1dbce626b179dced29fe8"
+          }
+        ],
+        "scope": "Conditioning and selected installed implementation files observed at generator setup; external dependencies are not a frozen environment."
+      },
+      "case": "adult_sit_on_bench",
+      "film": "Independent adult sitting on a bench; fresh synthetic source, not film footage",
+      "source_url": "",
+      "prompt": "One continuous realistic full-body side-view shot, fixed wide camera at adult waist height. One adult wearing a plain green work shirt and dark trousers stands just in front of a low wooden bench, facing to the right. The adult slowly bends their knees and hips and sits down naturally on the bench, then remains seated for the final third of the shot, feet staying on the floor. Show the entire head, torso, legs, feet and bench throughout with generous margins. The bench has a flat wooden seat, no backrest, no armrests. Plain gray indoor studio floor and wall, soft natural light. Exactly one adult and one bench. No camera movement, cuts, extra people or furniture.",
+      "seed": 72101,
+      "frames": 49,
+      "fps": 16,
+      "size": [
+        480,
+        480
+      ],
+      "steps": 50,
+      "cfg": 5.0,
+      "shift": 5,
+      "solver": "unipc",
+      "artifact": "final clean-endpoint output after full declared schedule; not an early x0 preview",
+      "seconds": 432.47652751905844,
+      "peak_gpu_GiB": 64.57881546020508,
+      "rgb_sha256": "bbdfc215270061c8668268cf67e5aa5ecdb97ea88316fc736e82238bae762e27"
+    },
+    "source_reused": false,
+    "geometry_reused": false,
+    "result": {
+      "status": "agent_review_required",
+      "review_policy": "agent_review_v1",
+      "recipe": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/adult_sit_on_bench/recipe.json",
+        "sha256": "2513491c7172b5cf9a901ef05b26a02f5135b4ace60a2892774787629256ab6f"
+      },
+      "seedance_submission_allowed": false,
+      "training_accepted": false,
+      "execution_budget": {
+        "candidate_fits": 1,
+        "fit_steps": 160,
+        "fit_resolution": 64,
+        "max_repairs": 1
+      },
+      "metrics_role": "advisory_only",
+      "automatic_retry": false,
+      "reason": "Ambiguous or absent candidate for head; no automatic identity guessing",
+      "candidate_available": false,
+      "construction_issue": "observation_or_initialization"
+    },
+    "decision": {
+      "schema": "agent_review_v1",
+      "packet": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/adult_sit_on_bench/agent_review_packet.json",
+        "sha256": "d60c40714d392dc258b1b020f20b9d3cb0f454676e002e7cd7ac1cc3c8e47052"
+      },
+      "decision": "revise",
+      "reviewer": "Codex actual every-frame source inspection",
+      "analysis": "Viewed all49source frames. Adult sits naturally, but source is close/cropped rather than requested full-body side shot: head outside image first part, fully visible mainly mid-sit, clipped again later. Initial head query at frame0 produced two candidates and no scene. Need semantic query from genuinely visible head, not identity guessing or manual coordinates.",
+      "inspected": [
+        "source_video",
+        "result",
+        "observations/head/manifest.json",
+        "observations/face/manifest.json"
+      ],
+      "observations": [
+        "f0\u201312 head outside top.",
+        "f16\u201327 head enters and is clearest around20\u201324.",
+        "Final seated frames head again partly outside top; feet and bench visible."
+      ],
+      "uncertainties": [
+        "Boundary truncation may prevent reliable whole-shot head scale/pose even after query repair."
+      ],
+      "revision": "Start head/face text queries at a visibly supported mid-sit frame; retain same source and geometry, shared head/body prior and same two-joint structure. Then inspect whether sparse head evidence can support coarse pose; do not invent per-frame coordinates or angles.",
+      "source_prompt_assessment": "Sit and seated hold are present; full-body/head visibility and generous margins failed. Do not regenerate source or hide this failure.",
+      "control_prompt": null,
+      "repair_attempt": 0,
+      "training_accepted": false
+    },
+    "fit_report": null,
+    "frozen_producer_commit": "dc626edb046f200264225ac9a39b46a5f476521e",
+    "stage_timing_approx_seconds": {
+      "masks": 48.57,
+      "source": 511.66,
+      "geometry": 44.26,
+      "model": 1.17
+    },
+    "timing_method": "Execution record mtime to last stage log write, approximate; source_metadata contains measured diffusion timing."
+  },
+  "adult_sit_on_bench_repair1": {
+    "source_sha256": "852968a0e7478f7ecfcd9e47d2c120af53d6247110d44b97bdb9faf8ed5b3025",
+    "source_metadata": {
+      "model": "Wan2.1-T2V-14B",
+      "model_installation": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/weights/Wan-AI/Wan2.1-T2V-14B/install_manifest.json",
+        "sha256": "1957f8c82a57f12ca6c56befc6e9436507674b5a9409b6a4d9bd153b5d73453d"
+      },
+      "runtime": {
+        "negative_prompt": "\u8272\u8c03\u8273\u4e3d\uff0c\u8fc7\u66dd\uff0c\u9759\u6001\uff0c\u7ec6\u8282\u6a21\u7cca\u4e0d\u6e05\uff0c\u5b57\u5e55\uff0c\u98ce\u683c\uff0c\u4f5c\u54c1\uff0c\u753b\u4f5c\uff0c\u753b\u9762\uff0c\u9759\u6b62\uff0c\u6574\u4f53\u53d1\u7070\uff0c\u6700\u5dee\u8d28\u91cf\uff0c\u4f4e\u8d28\u91cf\uff0cJPEG\u538b\u7f29\u6b8b\u7559\uff0c\u4e11\u964b\u7684\uff0c\u6b8b\u7f3a\u7684\uff0c\u591a\u4f59\u7684\u624b\u6307\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u624b\u90e8\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u8138\u90e8\uff0c\u7578\u5f62\u7684\uff0c\u6bc1\u5bb9\u7684\uff0c\u5f62\u6001\u7578\u5f62\u7684\u80a2\u4f53\uff0c\u624b\u6307\u878d\u5408\uff0c\u9759\u6b62\u4e0d\u52a8\u7684\u753b\u9762\uff0c\u6742\u4e71\u7684\u80cc\u666f\uff0c\u4e09\u6761\u817f\uff0c\u80cc\u666f\u4eba\u5f88\u591a\uff0c\u5012\u7740\u8d70",
+        "negative_prompt_policy": "unchanged_model_default",
+        "config_name": "Config: Wan T2V 14B",
+        "text_len": 512,
+        "num_train_timesteps": 1000,
+        "param_dtype": "torch.bfloat16",
+        "implementation_files": [
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/__init__.py",
+            "sha256": "0af8a5a3374058b1b21f0b2408fc109062c55589e4441bcae25fcfa005d3c9d0"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/shared_config.py",
+            "sha256": "a942b6f0a1d1a4ec9a7893c17a6218651ce272953b90d012ce5cdd19d15e45f7"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_i2v_14B.py",
+            "sha256": "86704d4a08fd3b7e71b8256a001cca4fa8c065abd189c67f9f19eb348606ab88"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_t2v_14B.py",
+            "sha256": "99aadb67eec94e28c2a02db45c178c07f7488b7e1b3c148aae1e23e908fe580f"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_t2v_1_3B.py",
+            "sha256": "6976ec4c03f737b69ae17afe13339b32905739205d4c19f16c8b329f9f06e986"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/model.py",
+            "sha256": "c1572ade3bf7345bd4c00d4a19535788fab62f9c08b5aeb15f6d01f4435bb47a"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/t5.py",
+            "sha256": "8b0cebf3192c542f92a344255a06c203df3ba24160715899a055cc8de0cd930f"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/vae.py",
+            "sha256": "4912ffd7a9fbb17ceef9a17d4a9c4b8aee36ec37c32594f54e57693b29909498"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/text2video.py",
+            "sha256": "169f0929b273b27a7bc0e094d15a01d48183adc529a1dbce626b179dced29fe8"
+          }
+        ],
+        "scope": "Conditioning and selected installed implementation files observed at generator setup; external dependencies are not a frozen environment."
+      },
+      "case": "adult_sit_on_bench",
+      "film": "Independent adult sitting on a bench; fresh synthetic source, not film footage",
+      "source_url": "",
+      "prompt": "One continuous realistic full-body side-view shot, fixed wide camera at adult waist height. One adult wearing a plain green work shirt and dark trousers stands just in front of a low wooden bench, facing to the right. The adult slowly bends their knees and hips and sits down naturally on the bench, then remains seated for the final third of the shot, feet staying on the floor. Show the entire head, torso, legs, feet and bench throughout with generous margins. The bench has a flat wooden seat, no backrest, no armrests. Plain gray indoor studio floor and wall, soft natural light. Exactly one adult and one bench. No camera movement, cuts, extra people or furniture.",
+      "seed": 72101,
+      "frames": 49,
+      "fps": 16,
+      "size": [
+        480,
+        480
+      ],
+      "steps": 50,
+      "cfg": 5.0,
+      "shift": 5,
+      "solver": "unipc",
+      "artifact": "final clean-endpoint output after full declared schedule; not an early x0 preview",
+      "seconds": 432.47652751905844,
+      "peak_gpu_GiB": 64.57881546020508,
+      "rgb_sha256": "bbdfc215270061c8668268cf67e5aa5ecdb97ea88316fc736e82238bae762e27"
+    },
+    "source_reused": true,
+    "geometry_reused": true,
+    "result": {
+      "status": "agent_review_required",
+      "review_policy": "agent_review_v1",
+      "recipe": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/adult_sit_on_bench_repair1/recipe.json",
+        "sha256": "1d2bbba432ee675f92529b4c78a3a539a609b63141ada8013f5bb90b9539fc37"
+      },
+      "seedance_submission_allowed": false,
+      "training_accepted": false,
+      "execution_budget": {
+        "candidate_fits": 1,
+        "fit_steps": 160,
+        "fit_resolution": 64,
+        "max_repairs": 1
+      },
+      "metrics_role": "advisory_only",
+      "automatic_retry": false,
+      "reason": "Source envelope unresolved: insufficient reference frames without foreground contact",
+      "candidate_available": false,
+      "construction_issue": "observation_or_initialization"
+    },
+    "decision": {
+      "schema": "agent_review_v1",
+      "packet": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/adult_sit_on_bench_repair1/agent_review_packet.json",
+        "sha256": "1ec8260df365f9475f8116bd93d4c50b0b8db29c772bace4f57dbf9e3d389fd2"
+      },
+      "decision": "skip",
+      "reviewer": "Codex actual every-frame source and candidate mask inspection",
+      "analysis": "Same-source query at21 yielded unique head and face tracks, so identity repair succeeded. Reviewed every source frame and candidate mask board. Head mostly touches right boundary up to20, then top boundary from22 onward; around21 the full head is briefly measurable. Current shared-envelope initializer cannot establish its multi-frame untruncated reference and emits no render. This is a limitation of the current anchor evidence/model, not proof that a different whole-body/pose method could never recover this source. Do not silently bypass it with fabricated scale/coordinates or submit an unavailable proxy. One authorized repair used; retain as failed human-pose test.",
+      "inspected": [
+        "source_video",
+        "result",
+        "observations/candidate_contact.jpg"
+      ],
+      "observations": [
+        "Initial no-head query ambiguity resolved by querying actually visible middle frame.",
+        "Head masks are border-truncated in almost the entire sequence; one short fullhead interval is insufficient for current shared-envelope calibration.",
+        "No fit or Seedance call occurred for human."
+      ],
+      "uncertainties": [
+        "Whole-body silhouette, feet support or another learned pose prior may reduce dependence on untruncated head; not tested in072.",
+        "No human-proxy render means no conclusion about Seedance natural sitting capability."
+      ],
+      "revision": null,
+      "source_prompt_assessment": "Sit\u2192seated-hold visible; fullbody/head framing fails. Human two-joint motion/downstream usefulness remain untested because no candidate was produced.",
+      "control_prompt": null,
+      "repair_attempt": 1,
+      "training_accepted": false
+    },
+    "fit_report": null,
+    "frozen_producer_commit": "e2ae05bc6474f536676662e82c9bef760bd14cc9",
+    "stage_timing_approx_seconds": {
+      "masks": 47.8,
+      "source": 0,
+      "model": 2.89
+    },
+    "timing_method": "Execution record mtime to last stage log write, approximate; source_metadata contains measured diffusion timing."
+  },
+  "dog_walk_behind_crate": {
+    "source_sha256": "0448d4015bfb2b9163133ebe8eafab73f07c13403122a0485f2314ee9bebf405",
+    "source_metadata": {
+      "model": "Wan2.1-T2V-14B",
+      "model_installation": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/weights/Wan-AI/Wan2.1-T2V-14B/install_manifest.json",
+        "sha256": "1957f8c82a57f12ca6c56befc6e9436507674b5a9409b6a4d9bd153b5d73453d"
+      },
+      "runtime": {
+        "negative_prompt": "\u8272\u8c03\u8273\u4e3d\uff0c\u8fc7\u66dd\uff0c\u9759\u6001\uff0c\u7ec6\u8282\u6a21\u7cca\u4e0d\u6e05\uff0c\u5b57\u5e55\uff0c\u98ce\u683c\uff0c\u4f5c\u54c1\uff0c\u753b\u4f5c\uff0c\u753b\u9762\uff0c\u9759\u6b62\uff0c\u6574\u4f53\u53d1\u7070\uff0c\u6700\u5dee\u8d28\u91cf\uff0c\u4f4e\u8d28\u91cf\uff0cJPEG\u538b\u7f29\u6b8b\u7559\uff0c\u4e11\u964b\u7684\uff0c\u6b8b\u7f3a\u7684\uff0c\u591a\u4f59\u7684\u624b\u6307\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u624b\u90e8\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u8138\u90e8\uff0c\u7578\u5f62\u7684\uff0c\u6bc1\u5bb9\u7684\uff0c\u5f62\u6001\u7578\u5f62\u7684\u80a2\u4f53\uff0c\u624b\u6307\u878d\u5408\uff0c\u9759\u6b62\u4e0d\u52a8\u7684\u753b\u9762\uff0c\u6742\u4e71\u7684\u80cc\u666f\uff0c\u4e09\u6761\u817f\uff0c\u80cc\u666f\u4eba\u5f88\u591a\uff0c\u5012\u7740\u8d70",
+        "negative_prompt_policy": "unchanged_model_default",
+        "config_name": "Config: Wan T2V 14B",
+        "text_len": 512,
+        "num_train_timesteps": 1000,
+        "param_dtype": "torch.bfloat16",
+        "implementation_files": [
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/__init__.py",
+            "sha256": "0af8a5a3374058b1b21f0b2408fc109062c55589e4441bcae25fcfa005d3c9d0"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/shared_config.py",
+            "sha256": "a942b6f0a1d1a4ec9a7893c17a6218651ce272953b90d012ce5cdd19d15e45f7"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_i2v_14B.py",
+            "sha256": "86704d4a08fd3b7e71b8256a001cca4fa8c065abd189c67f9f19eb348606ab88"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_t2v_14B.py",
+            "sha256": "99aadb67eec94e28c2a02db45c178c07f7488b7e1b3c148aae1e23e908fe580f"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_t2v_1_3B.py",
+            "sha256": "6976ec4c03f737b69ae17afe13339b32905739205d4c19f16c8b329f9f06e986"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/model.py",
+            "sha256": "c1572ade3bf7345bd4c00d4a19535788fab62f9c08b5aeb15f6d01f4435bb47a"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/t5.py",
+            "sha256": "8b0cebf3192c542f92a344255a06c203df3ba24160715899a055cc8de0cd930f"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/vae.py",
+            "sha256": "4912ffd7a9fbb17ceef9a17d4a9c4b8aee36ec37c32594f54e57693b29909498"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/text2video.py",
+            "sha256": "169f0929b273b27a7bc0e094d15a01d48183adc529a1dbce626b179dced29fe8"
+          }
+        ],
+        "scope": "Conditioning and selected installed implementation files observed at generator setup; external dependencies are not a frozen environment."
+      },
+      "case": "dog_walk_behind_crate",
+      "film": "Independent dog walking behind a low crate; fresh synthetic source, not film footage",
+      "source_url": "",
+      "prompt": "One continuous realistic wide side-view shot, fixed camera. One medium golden brown dog stands fully visible at the left side of a gray indoor studio floor, facing right. A low blue rectangular crate is stationary closer to the camera near the middle. The dog walks slowly a short distance to the right behind the crate, so the crate briefly hides part of the legs and lower torso while the head and upper back remain visible. The dog then stops to the right of the crate and stands still during the final third of the shot. Natural four-legged gait and fur, constant identity and scale, all endpoints inside the frame with generous margins. One dog, one low crate, plain gray background, soft indoor light. No humans, hands, leash, extra animals, camera motion, cuts or zoom.",
+      "seed": 72102,
+      "frames": 49,
+      "fps": 16,
+      "size": [
+        480,
+        480
+      ],
+      "steps": 50,
+      "cfg": 5.0,
+      "shift": 5,
+      "solver": "unipc",
+      "artifact": "final clean-endpoint output after full declared schedule; not an early x0 preview",
+      "seconds": 429.67161534004845,
+      "peak_gpu_GiB": 64.57881546020508,
+      "rgb_sha256": "10672a1f8d524a87410d5927f1e765cb76003ae146cedf7671beb5e529361f0b"
+    },
+    "source_reused": false,
+    "geometry_reused": false,
+    "result": {
+      "status": "agent_review_required",
+      "review_policy": "agent_review_v1",
+      "recipe": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/dog_walk_behind_crate/recipe.json",
+        "sha256": "0c3592fd6771865cf8bde96c465c615d23ffe326a4073975309a5f4b1dddeb98"
+      },
+      "seedance_submission_allowed": false,
+      "training_accepted": false,
+      "execution_budget": {
+        "candidate_fits": 1,
+        "fit_steps": 160,
+        "fit_resolution": 64,
+        "max_repairs": 1
+      },
+      "metrics_role": "advisory_only",
+      "automatic_retry": false,
+      "scene": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/dog_walk_behind_crate/fit/scene.json",
+        "sha256": "969b055d58d0ba0ce53de8d93fc44070d5d6a959cfeb115ae48edda2b0bbc2cd"
+      },
+      "candidate_available": true,
+      "diagnostics": {
+        "whole_scene": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/dog_walk_behind_crate/review/review.json",
+          "sha256": "938217c5454f8b3dfc42d35bd3e5d2759a104db8d06a3df9022b8569f7760887"
+        },
+        "components": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/dog_walk_behind_crate/components.json",
+          "sha256": "0e1d4655424036c2d5ada2acabcaffdbc949342b6c7c97a1a87fb87255c8b7d8"
+        },
+        "source_action": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/dog_walk_behind_crate/source_action_quality.json",
+          "sha256": "5e7351477679e492cea45b1667e7804e445fa902ec71bde05a7d3b54f4f70ac0"
+        }
+      },
+      "reason": "Agent judges coarse control usefulness from source/proxy imagery and time sequence; numeric failures do not reject this candidate"
+    },
+    "decision": {
+      "schema": "agent_review_v1",
+      "packet": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/dog_walk_behind_crate/agent_review_packet.json",
+        "sha256": "b3dcb97b1406744e3aa8e75d940bee1a7f7f39e642d05d73a9127e45b1e5e75d"
+      },
+      "decision": "skip",
+      "reviewer": "Codex actual every-frame source and proxy inspection",
+      "analysis": "Viewed all49 synchronized source/white/colored frames. Source actually shows dog walking in FRONT of a tall carrier, body entering from left, not behind a low crate. Dog continues walking through final frame and static carrier drifts left in image. Proxy first10frames is elevated vertical occupancy by carrier, then jumps downward around11 as legs/body appear. Whole-box center estimated from visible head fragment is not complete-body center; fixed shared dimensions alone do not infer its hidden offset. Later box lacks credible ground contact. Color is stable but cannot repair these geometric/semantic failures. This candidate would mislead downstream control; no provider submission.",
+      "inspected": [
+        "source_video",
+        "comparison",
+        "render/comparison.mp4",
+        "plan"
+      ],
+      "observations": [
+        "f0\u201310 only dog head/neck entering left; proxy uses tall raised box.",
+        "Around11 proxy center drops when leg/body evidence appears.",
+        "f12\u201348 actual dog is foreground, carrier behind; no terminal stop."
+      ],
+      "uncertainties": [
+        "Single-view camera/dynamic geometry attribution not uniquely identifiable.",
+        "Root correction needs generic anchor-to-whole-body offset from reliable fullvisibility, rather than another query or manual center shift."
+      ],
+      "revision": null,
+      "source_prompt_assessment": "Failed behind-crate relation, low-crate size, initial fullvisibility, static framing and terminal stop. Retain requested prompt as failed source intent. Declared crate-occludes-dog relation contradicts actual source.",
+      "control_prompt": null,
+      "repair_attempt": 0,
+      "training_accepted": false
+    },
+    "fit_report": {
+      "surface_mode": "first_hit",
+      "visibility_capability": "shared per-frame primitive state; first-hit scene depth and soft observed pixel ownership; not a guarantee of true hidden geometry",
+      "joint_visibility": true,
+      "support_contacts": {},
+      "term_weights": {
+        "depth_order": 20.0
+      },
+      "history": [
+        {
+          "step": 0,
+          "loss": 7.863493919372559,
+          "joint_visibility": 1.3869119882583618,
+          "surface": 0.26395756006240845,
+          "depth": 0.10512934625148773,
+          "silhouette": 0.115412138402462,
+          "free_space": 0.04934796318411827,
+          "shape_prior": 0.0,
+          "motion": 0.004622124135494232,
+          "support": 0.0,
+          "landmark": 0.0,
+          "ownership": 0.9413553476333618,
+          "joint_prior": 0.0,
+          "coverage": 0.1321750283241272,
+          "depth_order": 0.13199979066848755,
+          "components": 0.0
+        },
+        {
+          "step": 20,
+          "loss": 5.95161247253418,
+          "joint_visibility": 1.0196077823638916,
+          "surface": 0.3307327628135681,
+          "depth": 0.09355894476175308,
+          "silhouette": 0.10198764503002167,
+          "free_space": 0.020171478390693665,
+          "shape_prior": 0.0,
+          "motion": 0.018019521608948708,
+          "support": 0.0,
+          "landmark": 0.0,
+          "ownership": 0.5111844539642334,
+          "joint_prior": 0.0,
+          "coverage": 0.1308763176202774,
+          "depth_order": 0.09214954078197479,
+          "components": 0.0
+        },
+        {
+          "step": 40,
+          "loss": 4.686893463134766,
+          "joint_visibility": 0.8480555415153503,
+          "surface": 0.40636172890663147,
+          "depth": 0.10328830033540726,
+          "silhouette": 0.10424724966287613,
+          "free_space": 0.006227036938071251,
+          "shape_prior": 0.0,
+          "motion": 0.027424784377217293,
+          "support": 0.0,
+          "landmark": 0.0,
+          "ownership": 0.26673978567123413,
+          "joint_prior": 0.0,
+          "coverage": 0.1321893334388733,
+          "depth_order": 0.05164150893688202,
+          "components": 0.0
+        },
+        {
+          "step": 60,
+          "loss": 3.828244686126709,
+          "joint_visibility": 0.7897713780403137,
+          "surface": 0.44717228412628174,
+          "depth": 0.11199493706226349,
+          "silhouette": 0.08969608694314957,
+          "free_space": 0.0018566395156085491,
+          "shape_prior": 0.0,
+          "motion": 0.026108691468834877,
+          "support": 0.0,
+          "landmark": 0.0,
+          "ownership": 0.2585236728191376,
+          "joint_prior": 0.0,
+          "coverage": 0.13035908341407776,
+          "depth_order": 0.015783259645104408,
+          "components": 0.0
+        },
+        {
+          "step": 80,
+          "loss": 3.612197160720825,
+          "joint_visibility": 0.7167614698410034,
+          "surface": 0.45524317026138306,
+          "depth": 0.11182177811861038,
+          "silhouette": 0.07615475356578827,
+          "free_space": 0.001686497125774622,
+          "shape_prior": 0.0,
+          "motion": 0.025808151811361313,
+          "support": 0.0,
+          "landmark": 0.0,
+          "ownership": 0.23616746068000793,
+          "joint_prior": 0.0,
+          "coverage": 0.1305723935365677,
+          "depth_order": 0.015881692990660667,
+          "components": 0.0
+        },
+        {
+          "step": 100,
+          "loss": 3.6023108959198,
+          "joint_visibility": 0.7210033535957336,
+          "surface": 0.46859031915664673,
+          "depth": 0.11215093731880188,
+          "silhouette": 0.07283203303813934,
+          "free_space": 0.0015640072524547577,
+          "shape_prior": 0.0,
+          "motion": 0.028678324073553085,
+          "support": 0.0,
+          "landmark": 0.0,
+          "ownership": 0.2427157610654831,
+          "joint_prior": 0.0,
+          "coverage": 0.13078713417053223,
+          "depth_order": 0.014061089605093002,
+          "components": 0.0
+        },
+        {
+          "step": 120,
+          "loss": 3.5820860862731934,
+          "joint_visibility": 0.7163802981376648,
+          "surface": 0.4678979516029358,
+          "depth": 0.11219462007284164,
+          "silhouette": 0.07191754877567291,
+          "free_space": 0.001553514157421887,
+          "shape_prior": 0.0,
+          "motion": 0.03525892645120621,
+          "support": 0.0,
+          "landmark": 0.0,
+          "ownership": 0.24194937944412231,
+          "joint_prior": 0.0,
+          "coverage": 0.1308182179927826,
+          "depth_order": 0.013791869394481182,
+          "components": 0.0
+        },
+        {
+          "step": 140,
+          "loss": 3.5745620727539062,
+          "joint_visibility": 0.715630292892456,
+          "surface": 0.4671573042869568,
+          "depth": 0.11218371987342834,
+          "silhouette": 0.07227429002523422,
+          "free_space": 0.0015485157491639256,
+          "shape_prior": 0.0,
+          "motion": 0.034516096115112305,
+          "support": 0.0,
+          "landmark": 0.0,
+          "ownership": 0.2423524707555771,
+          "joint_prior": 0.0,
+          "coverage": 0.1308123767375946,
+          "depth_order": 0.013557907193899155,
+          "components": 0.0
+        },
+        {
+          "step": 160,
+          "loss": 3.5737686157226562,
+          "joint_visibility": 0.7154452800750732,
+          "surface": 0.4671984016895294,
+          "depth": 0.11223942786455154,
+          "silhouette": 0.07219776511192322,
+          "free_space": 0.0015477509004995227,
+          "shape_prior": 0.0,
+          "motion": 0.03408362343907356,
+          "support": 0.0,
+          "landmark": 0.0,
+          "ownership": 0.24260635673999786,
+          "joint_prior": 0.0,
+          "coverage": 0.13080501556396484,
+          "depth_order": 0.013542908243834972,
+          "components": 0.0
+        }
+      ],
+      "best_loss": 3.573756694793701,
+      "steps": 160,
+      "resolution_hw": [
+        64,
+        64
+      ],
+      "device": "cuda",
+      "anchor_ray_priors": {},
+      "optimized_entities": [
+        "dog"
+      ],
+      "frozen_entities": [
+        "crate",
+        "floor"
+      ],
+      "seconds": 3.153245643945411,
+      "known_pixel_fraction": 0.4521583914756775,
+      "camera_optimized": false,
+      "train_protocol": "all selected times; independent heldout evaluation not implemented",
+      "inputs": {
+        "scene": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/dog_walk_behind_crate/initial/scene.json",
+          "sha256": "a4aa903f2f13f4c5f1b5cd609bbdf9b262f0bacda355f1b1b1f057296af9843b"
+        },
+        "geometry": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/dog_walk_behind_crate/dog_walk_behind_crate_n50/geometry/manifest.json",
+          "sha256": "ce7ea55367b81264b57b10ee1d42864642a0e82b3f44b007adec46fa58c16a9c"
+        },
+        "masks": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/dog_walk_behind_crate/initial/masks/manifest.json",
+          "sha256": "b05d5bcd59792807dde45fae388006233a4470e4c817f748869ddb5f48469c1c"
+        }
+      }
+    },
+    "frozen_producer_commit": "dc626edb046f200264225ac9a39b46a5f476521e",
+    "stage_timing_approx_seconds": {
+      "masks": 35.2,
+      "source": 503.87,
+      "geometry": 47.01,
+      "model": 25.95
+    },
+    "timing_method": "Execution record mtime to last stage log write, approximate; source_metadata contains measured diffusion timing."
+  },
+  "mechanical_wooden_box_open": {
+    "source_sha256": "7a028ec17a6126d0b191d398044210bafe4589d4f35a72d6aa38ac9a0525666e",
+    "source_metadata": {
+      "model": "Wan2.1-T2V-14B",
+      "model_installation": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/weights/Wan-AI/Wan2.1-T2V-14B/install_manifest.json",
+        "sha256": "1957f8c82a57f12ca6c56befc6e9436507674b5a9409b6a4d9bd153b5d73453d"
+      },
+      "runtime": {
+        "negative_prompt": "\u8272\u8c03\u8273\u4e3d\uff0c\u8fc7\u66dd\uff0c\u9759\u6001\uff0c\u7ec6\u8282\u6a21\u7cca\u4e0d\u6e05\uff0c\u5b57\u5e55\uff0c\u98ce\u683c\uff0c\u4f5c\u54c1\uff0c\u753b\u4f5c\uff0c\u753b\u9762\uff0c\u9759\u6b62\uff0c\u6574\u4f53\u53d1\u7070\uff0c\u6700\u5dee\u8d28\u91cf\uff0c\u4f4e\u8d28\u91cf\uff0cJPEG\u538b\u7f29\u6b8b\u7559\uff0c\u4e11\u964b\u7684\uff0c\u6b8b\u7f3a\u7684\uff0c\u591a\u4f59\u7684\u624b\u6307\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u624b\u90e8\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u8138\u90e8\uff0c\u7578\u5f62\u7684\uff0c\u6bc1\u5bb9\u7684\uff0c\u5f62\u6001\u7578\u5f62\u7684\u80a2\u4f53\uff0c\u624b\u6307\u878d\u5408\uff0c\u9759\u6b62\u4e0d\u52a8\u7684\u753b\u9762\uff0c\u6742\u4e71\u7684\u80cc\u666f\uff0c\u4e09\u6761\u817f\uff0c\u80cc\u666f\u4eba\u5f88\u591a\uff0c\u5012\u7740\u8d70",
+        "negative_prompt_policy": "unchanged_model_default",
+        "config_name": "Config: Wan T2V 14B",
+        "text_len": 512,
+        "num_train_timesteps": 1000,
+        "param_dtype": "torch.bfloat16",
+        "implementation_files": [
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/__init__.py",
+            "sha256": "0af8a5a3374058b1b21f0b2408fc109062c55589e4441bcae25fcfa005d3c9d0"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/shared_config.py",
+            "sha256": "a942b6f0a1d1a4ec9a7893c17a6218651ce272953b90d012ce5cdd19d15e45f7"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_i2v_14B.py",
+            "sha256": "86704d4a08fd3b7e71b8256a001cca4fa8c065abd189c67f9f19eb348606ab88"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_t2v_14B.py",
+            "sha256": "99aadb67eec94e28c2a02db45c178c07f7488b7e1b3c148aae1e23e908fe580f"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_t2v_1_3B.py",
+            "sha256": "6976ec4c03f737b69ae17afe13339b32905739205d4c19f16c8b329f9f06e986"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/model.py",
+            "sha256": "c1572ade3bf7345bd4c00d4a19535788fab62f9c08b5aeb15f6d01f4435bb47a"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/t5.py",
+            "sha256": "8b0cebf3192c542f92a344255a06c203df3ba24160715899a055cc8de0cd930f"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/vae.py",
+            "sha256": "4912ffd7a9fbb17ceef9a17d4a9c4b8aee36ec37c32594f54e57693b29909498"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/text2video.py",
+            "sha256": "169f0929b273b27a7bc0e094d15a01d48183adc529a1dbce626b179dced29fe8"
+          }
+        ],
+        "scope": "Conditioning and selected installed implementation files observed at generator setup; external dependencies are not a frozen environment."
+      },
+      "case": "mechanical_wooden_box_open",
+      "film": "Independent motorized wooden-box product demonstration; synthetic source, not film footage",
+      "source_url": "",
+      "prompt": "One continuous realistic product demonstration, fixed medium-wide camera looking slightly down at the front of one rectangular oak storage box on a wooden tabletop. At the start the flat wooden lid is fully closed. A concealed motor slowly raises the lid around its rear hinge during the first half of the shot, revealing an empty dark interior. The lid stops upright and remains open throughout the second half. The base stays stationary on the table; the lid remains attached and does not close again. Keep the entire box and open lid inside the frame with generous margins. A single solid wooden lid, plain oak panels, simple dark hinges, neutral gray background, natural indoor lighting. No people, hands, other objects, camera movement, cuts or zoom.",
+      "seed": 71102,
+      "frames": 49,
+      "fps": 16,
+      "size": [
+        480,
+        480
+      ],
+      "steps": 50,
+      "cfg": 5.0,
+      "shift": 5,
+      "solver": "unipc",
+      "artifact": "final clean-endpoint output after full declared schedule; not an early x0 preview",
+      "seconds": 434.68175695603713,
+      "peak_gpu_GiB": 64.57881546020508,
+      "rgb_sha256": "da1f3c667bbba5634692cd24f825ca5745106c14b0de87ef829bb1d61ba896b6"
+    },
+    "source_reused": true,
+    "geometry_reused": false,
+    "result": {
+      "status": "agent_review_required",
+      "review_policy": "agent_review_v1",
+      "recipe": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/mechanical_wooden_box_open/recipe.json",
+        "sha256": "39a38b39a642b7c19fca6aa9a399a89c47d91f57e1efaa97a03af5fb7d05485a"
+      },
+      "seedance_submission_allowed": false,
+      "training_accepted": false,
+      "execution_budget": {
+        "candidate_fits": 1,
+        "fit_steps": 160,
+        "fit_resolution": 64,
+        "max_repairs": 1
+      },
+      "metrics_role": "advisory_only",
+      "automatic_retry": false,
+      "scene": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/mechanical_wooden_box_open/fit/scene.json",
+        "sha256": "376b1c4d6e30c475ab3ccd1c310dea39b02a67af35de5186dee56f5fbfcf67a1"
+      },
+      "candidate_available": true,
+      "diagnostics": {
+        "whole_scene": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/mechanical_wooden_box_open/review/review.json",
+          "sha256": "6915f7f42629e6491ffb101b72288b106376628caa6cb0e3feb7d8573035c27e"
+        },
+        "components": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/mechanical_wooden_box_open/components.json",
+          "sha256": "f0c552a92964c59afa44b1be4ad9bc96a95c858136845ab0dd5b37af1bd0429f"
+        },
+        "source_action": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/mechanical_wooden_box_open/source_action_quality.json",
+          "sha256": "991be38f8f664e5c1dd9db3535ffec90d43cd3f0237c84f2e64d567df2938792"
+        }
+      },
+      "reason": "Agent judges coarse control usefulness from source/proxy imagery and time sequence; numeric failures do not reject this candidate"
+    },
+    "decision": {
+      "schema": "agent_review_v1",
+      "packet": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/mechanical_wooden_box_open/agent_review_packet.json",
+        "sha256": "a98f954ea7217d35a86cecc3454f6a947e29bea2826c4b65cb7e850458293cd9"
+      },
+      "decision": "accept",
+      "reviewer": "Codex actual every-frame contact-page inspection",
+      "analysis": "Viewed all49 synchronized source/white/colored frames, after.jpg and semantic legend. Box base stays on table; lid remains rear-attached, opens and stays open through end. Primary purple box and muted support separate consistently; lid and base deliberately share entity identity color. Broad wood cue remains subtle. Geometry, opening/hold meaning and support relationship are useful for coarse control. No repair indicated.",
+      "inspected": [
+        "source_video",
+        "comparison",
+        "render/comparison.mp4",
+        "render/semantic_legend.jpg"
+      ],
+      "observations": [
+        "f0\u201315 mostly closed with small initial angle fluctuation.",
+        "f16\u201327 rear lid rises; proxy becomes upright slightly earlier than source.",
+        "f28\u201348 open hold; base stays fixed."
+      ],
+      "uncertainties": [
+        "Hidden depth and exact hinge angle approximate.",
+        "Every-frame contact pages, not real-time playback; no color-only causal comparison."
+      ],
+      "revision": null,
+      "source_prompt_assessment": "Source realizes closed\u2192rear-hinge-open\u2192hold. Existing slight proxy timing lead during opening is tolerated and recorded; no terminal reclose.",
+      "control_prompt": "\u751f\u6210\u4e00\u4e2a\u8fde\u7eed4\u79d2\u7684\u5199\u5b9e\u4ea7\u54c1\u5c55\u793a\u955c\u5934\uff1a\u4e00\u53ea\u6a61\u6728\u6536\u7eb3\u76d2\u653e\u5728\u6728\u684c\u4e0a\uff0c\u76d2\u76d6\u7531\u9690\u85cf\u7535\u673a\u7f13\u6162\u62ac\u8d77\uff0c\u9732\u51fa\u7a7a\u7684\u6df1\u8272\u5185\u90e8\uff0c\u968f\u540e\u4fdd\u6301\u6253\u5f00\u76f4\u5230\u7ed3\u675f\u3002\u89c6\u98911\u662f\u573a\u9762\u8c03\u5ea6\u8349\u56fe\uff1a\u5e26\u6d3b\u52a8\u76d6\u677f\u7684\u76d2\u4f53\u4ee3\u8868\u540c\u4e00\u53ea\u6536\u7eb3\u76d2\uff0c\u5e73\u9762\u4ee3\u8868\u684c\u9762\uff1b\u6cbf\u7528\u5176\u6784\u56fe\u3001\u76f8\u5bf9\u5927\u5c0f\u3001\u652f\u6491\u5173\u7cfb\u548c\u76d2\u76d6\u8fd0\u52a8\uff0c\u76d2\u5e95\u4fdd\u6301\u9759\u6b62\uff0c\u76d2\u76d6\u59cb\u7ec8\u8fde\u63a5\u540e\u4fa7\u94f0\u94fe\u3002\u56fe\u72471\u7ed9\u51fa\u6728\u76d2\u7684\u771f\u5b9e\u5916\u5f62\u4e0e\u6728\u7eb9\uff0c\u56fe\u72472\u53ea\u7ed9\u51fa\u684c\u9762\u6750\u8d28\uff1b\u56fe\u7247\u72ec\u7acb\u63d0\u4f9b\u5916\u89c2\uff0c\u4e0d\u63d0\u4f9b\u7a7a\u95f4\u6446\u653e\u3002\u8fd8\u539f\u6709\u539a\u5ea6\u7684\u6728\u677f\u3001\u76d2\u5185\u7a7a\u95f4\u548c\u81ea\u7136\u5149\u5f71\uff0c\u907f\u514d\u628a\u76d2\u4f53\u7406\u89e3\u6210\u5b9e\u5fc3\u8272\u5757\u3002\u56fa\u5b9a\u76f8\u673a\uff0c\u65e0\u4eba\u7269\u3001\u624b\u3001\u989d\u5916\u7269\u4f53\u3001\u6587\u5b57\u3001\u6c34\u5370\u6216\u97f3\u9891\u3002\u6700\u7ec8\u753b\u9762\u4e0d\u4fdd\u7559\u4ee3\u7406\u989c\u8272\u6216\u8349\u56fe\u80cc\u666f\u3002 \u4ee3\u7406\u8272\u662f\u5b9e\u4f53\u8eab\u4efd\u548c\u4e3b\u6b21\u7f16\u7801\uff0c\u4e0d\u662f\u76ee\u6807\u7269\u4f53\u7684\u771f\u5b9e\u989c\u8272\uff1b\u5f31\u9ad8\u5149\u53ea\u8868\u793a\u7c97\u6750\u8d28\u7c7b\u522b\uff0c\u6700\u7ec8\u989c\u8272\u3001\u5916\u5f62\u548c\u7eb9\u7406\u7531\u5916\u89c2\u56fe\u7247\u4e0e\u6587\u5b57\u51b3\u5b9a\u3002",
+      "repair_attempt": 0,
+      "training_accepted": false
+    },
+    "fit_report": {
+      "scope": "Initial coarse proxy; no optimizable selected entities",
+      "steps": 0
+    },
+    "frozen_producer_commit": "dc626edb046f200264225ac9a39b46a5f476521e",
+    "stage_timing_approx_seconds": {
+      "masks": 35.27,
+      "source": 0,
+      "geometry": 48.7,
+      "model": 44.25
+    },
+    "timing_method": "Execution record mtime to last stage log write, approximate; source_metadata contains measured diffusion timing."
+  },
+  "toy_truck_pass_stop": {
+    "source_sha256": "000f01883c00b2301d7410427ba1b5d7d83db794fc3d51bd877d52ac20079100",
+    "source_metadata": {
+      "model": "Wan2.1-T2V-14B",
+      "model_installation": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/weights/Wan-AI/Wan2.1-T2V-14B/install_manifest.json",
+        "sha256": "1957f8c82a57f12ca6c56befc6e9436507674b5a9409b6a4d9bd153b5d73453d"
+      },
+      "runtime": {
+        "negative_prompt": "\u8272\u8c03\u8273\u4e3d\uff0c\u8fc7\u66dd\uff0c\u9759\u6001\uff0c\u7ec6\u8282\u6a21\u7cca\u4e0d\u6e05\uff0c\u5b57\u5e55\uff0c\u98ce\u683c\uff0c\u4f5c\u54c1\uff0c\u753b\u4f5c\uff0c\u753b\u9762\uff0c\u9759\u6b62\uff0c\u6574\u4f53\u53d1\u7070\uff0c\u6700\u5dee\u8d28\u91cf\uff0c\u4f4e\u8d28\u91cf\uff0cJPEG\u538b\u7f29\u6b8b\u7559\uff0c\u4e11\u964b\u7684\uff0c\u6b8b\u7f3a\u7684\uff0c\u591a\u4f59\u7684\u624b\u6307\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u624b\u90e8\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u8138\u90e8\uff0c\u7578\u5f62\u7684\uff0c\u6bc1\u5bb9\u7684\uff0c\u5f62\u6001\u7578\u5f62\u7684\u80a2\u4f53\uff0c\u624b\u6307\u878d\u5408\uff0c\u9759\u6b62\u4e0d\u52a8\u7684\u753b\u9762\uff0c\u6742\u4e71\u7684\u80cc\u666f\uff0c\u4e09\u6761\u817f\uff0c\u80cc\u666f\u4eba\u5f88\u591a\uff0c\u5012\u7740\u8d70",
+        "negative_prompt_policy": "unchanged_model_default",
+        "config_name": "Config: Wan T2V 14B",
+        "text_len": 512,
+        "num_train_timesteps": 1000,
+        "param_dtype": "torch.bfloat16",
+        "implementation_files": [
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/__init__.py",
+            "sha256": "0af8a5a3374058b1b21f0b2408fc109062c55589e4441bcae25fcfa005d3c9d0"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/shared_config.py",
+            "sha256": "a942b6f0a1d1a4ec9a7893c17a6218651ce272953b90d012ce5cdd19d15e45f7"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_i2v_14B.py",
+            "sha256": "86704d4a08fd3b7e71b8256a001cca4fa8c065abd189c67f9f19eb348606ab88"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_t2v_14B.py",
+            "sha256": "99aadb67eec94e28c2a02db45c178c07f7488b7e1b3c148aae1e23e908fe580f"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_t2v_1_3B.py",
+            "sha256": "6976ec4c03f737b69ae17afe13339b32905739205d4c19f16c8b329f9f06e986"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/model.py",
+            "sha256": "c1572ade3bf7345bd4c00d4a19535788fab62f9c08b5aeb15f6d01f4435bb47a"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/t5.py",
+            "sha256": "8b0cebf3192c542f92a344255a06c203df3ba24160715899a055cc8de0cd930f"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/vae.py",
+            "sha256": "4912ffd7a9fbb17ceef9a17d4a9c4b8aee36ec37c32594f54e57693b29909498"
+          },
+          {
+            "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/text2video.py",
+            "sha256": "169f0929b273b27a7bc0e094d15a01d48183adc529a1dbce626b179dced29fe8"
+          }
+        ],
+        "scope": "Conditioning and selected installed implementation files observed at generator setup; external dependencies are not a frozen environment."
+      },
+      "case": "toy_truck_pass_stop",
+      "film": "Independent toy delivery-truck desktop shot; synthetic source, not film footage",
+      "source_url": "",
+      "prompt": "One continuous realistic tabletop shot, fixed wide camera at a slightly elevated side view. A small yellow toy delivery truck is fully visible left of center on a wooden tabletop. A closed blue rectangular pencil box is stationary farther back on the tabletop. The truck drives slowly a short distance from left to right in front of the pencil box, stops right of center, and remains stopped for the final third of the shot. The truck wheels roll naturally on the table. Keep the whole truck, pencil box and both endpoints within the frame with generous margins. Constant scale and identity. Empty neutral background, indoor daylight. No people, hands, cuts, pan or zoom.",
+      "seed": 71101,
+      "frames": 49,
+      "fps": 16,
+      "size": [
+        480,
+        480
+      ],
+      "steps": 50,
+      "cfg": 5.0,
+      "shift": 5,
+      "solver": "unipc",
+      "artifact": "final clean-endpoint output after full declared schedule; not an early x0 preview",
+      "seconds": 431.1121071879752,
+      "peak_gpu_GiB": 64.57881546020508,
+      "rgb_sha256": "1ea57ec695c8ebffa86def74c19e098f3416e2bd0b9f0e788634bf8d26245934"
+    },
+    "source_reused": true,
+    "geometry_reused": false,
+    "result": {
+      "status": "agent_review_required",
+      "review_policy": "agent_review_v1",
+      "recipe": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/toy_truck_pass_stop/recipe.json",
+        "sha256": "fdcbd469905d8ff8895486026dc3dc376df605875a079ef23f13c4202f4ecfda"
+      },
+      "seedance_submission_allowed": false,
+      "training_accepted": false,
+      "execution_budget": {
+        "candidate_fits": 1,
+        "fit_steps": 160,
+        "fit_resolution": 64,
+        "max_repairs": 1
+      },
+      "metrics_role": "advisory_only",
+      "automatic_retry": false,
+      "scene": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/toy_truck_pass_stop/fit/scene.json",
+        "sha256": "2f708102d91df294cbb140a079d80f7ac30ae0e2d439d6311cad2bb8bbc4e670"
+      },
+      "candidate_available": true,
+      "diagnostics": {
+        "whole_scene": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/toy_truck_pass_stop/review/review.json",
+          "sha256": "01a7b3b1973d8ad83cdc3c995bae05719af72d08e42c4c94aae55e59f53133a9"
+        },
+        "components": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/toy_truck_pass_stop/components.json",
+          "sha256": "fa7d62371dbbfc6364b0e1738d3d16c4f2092347b6af9be3425196f9a027b65e"
+        },
+        "source_action": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/toy_truck_pass_stop/source_action_quality.json",
+          "sha256": "b3b7af6e89006a102edcb9fb56ccb0dd4483fec81f7e203a589dd53fc43f919f"
+        }
+      },
+      "reason": "Agent judges coarse control usefulness from source/proxy imagery and time sequence; numeric failures do not reject this candidate"
+    },
+    "decision": {
+      "schema": "agent_review_v1",
+      "packet": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/toy_truck_pass_stop/agent_review_packet.json",
+        "sha256": "40bab0d998ca3c1fe440978807719dd8e696f31a44b6ab1238476f3b924ad996"
+      },
+      "decision": "accept",
+      "reviewer": "Codex actual every-frame contact-page inspection",
+      "analysis": "Viewed all49 synchronized source/white/colored frames and independent after.jpg comparison. A single foreground truck enters from left, passes in front of the stationary box, and stops at right. Coarse size, foreground order and stop phase remain usable. Primary car is yellow-green, key pencil_box purple, support table muted; identity colors are temporally stable. Missing wheel/cabin geometry is deliberately delegated to appearance and prompt, not an error requiring a repair.",
+      "inspected": [
+        "source_video",
+        "comparison",
+        "render/comparison.mp4",
+        "render/semantic_legend.jpg"
+      ],
+      "observations": [
+        "f0\u20138: source truck clipped then enters; coarse box follows.",
+        "f9\u201327: moving foreground truck crosses in front of stationary rear box.",
+        "f28\u201348: holds stopped; no scale collapse or entity-color swap."
+      ],
+      "uncertainties": [
+        "Single-view hidden depth/table extent remain approximate.",
+        "Every-frame contact pages do not measure continuous gait/rotation or establish causal coloring benefit."
+      ],
+      "revision": null,
+      "source_prompt_assessment": "Same071 source still clips truck at left during first frames, contrary to original full-visibility request. Actual control prompt explicitly describes entering; original failure preserved. No new source generation.",
+      "control_prompt": "\u751f\u6210\u4e00\u4e2a\u8fde\u7eed4\u79d2\u7684\u5199\u5b9e\u684c\u9762\u955c\u5934\uff1a\u9ec4\u8272\u73a9\u5177\u9001\u8d27\u8f66\u8d77\u521d\u4ece\u753b\u9762\u5de6\u8fb9\u7f18\u9a76\u5165\uff0c\u4ece\u5de6\u5411\u53f3\u7ecf\u8fc7\u540e\u65b9\u9759\u6b62\u7684\u84dd\u8272\u6587\u5177\u76d2\uff0c\u968f\u540e\u505c\u4f4f\uff0c\u7ed3\u5c3e\u4fdd\u6301\u505c\u6b62\u3002\u89c6\u98911\u662f\u573a\u9762\u8c03\u5ea6\u8349\u56fe\uff1a\u524d\u65b9\u79fb\u52a8\u8272\u5757\u4ee3\u8868\u73a9\u5177\u8f66\uff0c\u540e\u65b9\u9759\u6b62\u76d2\u4f53\u4ee3\u8868\u6587\u5177\u76d2\uff0c\u5e73\u9762\u4ee3\u8868\u6728\u684c\uff1b\u6cbf\u7528\u5176\u6784\u56fe\u3001\u76f8\u5bf9\u5927\u5c0f\u3001\u524d\u540e\u906e\u6321\u548c\u79fb\u52a8\u8f68\u8ff9\u3002\u56fe\u72471\u7ed9\u51fa\u73a9\u5177\u8f66\u7684\u771f\u5b9e\u5916\u5f62\u4e0e\u6750\u8d28\uff0c\u56fe\u72472\u7ed9\u51fa\u6587\u5177\u76d2\u5916\u89c2\uff0c\u56fe\u72473\u7ed9\u51fa\u684c\u9762\u6750\u8d28\uff1b\u56fe\u7247\u5404\u81ea\u72ec\u7acb\uff0c\u4e0d\u63d0\u4f9b\u6446\u653e\u4f4d\u7f6e\u3002\u628a\u79fb\u52a8\u4ee3\u7406\u751f\u6210\u4e3a\u5e26\u8f66\u8eab\u4e0e\u8f66\u8f6e\u7684\u5b8c\u6574\u73a9\u5177\u8f66\uff0c\u8f66\u8f6e\u968f\u884c\u9a76\u81ea\u7136\u8f6c\u52a8\u5e76\u63a5\u89e6\u684c\u9762\u3002\u56fa\u5b9a\u76f8\u673a\uff0c\u8f66\u8f86\u5b8c\u6574\u9a76\u5165\u540e\u4fdd\u6301\u5728\u753b\u9762\u5185\uff0c\u8eab\u4efd\u4e00\u81f4\uff0c\u65e0\u989d\u5916\u7269\u4f53\u3001\u6587\u5b57\u3001\u6c34\u5370\u6216\u97f3\u9891\u3002\u6700\u7ec8\u753b\u9762\u4e0d\u4fdd\u7559\u4ee3\u7406\u8272\u5757\u3001\u76f4\u89d2\u5360\u4f4d\u4f53\u6216\u8349\u56fe\u80cc\u666f\u3002 \u4ee3\u7406\u8272\u662f\u5b9e\u4f53\u8eab\u4efd\u548c\u4e3b\u6b21\u7f16\u7801\uff0c\u4e0d\u662f\u76ee\u6807\u7269\u4f53\u7684\u771f\u5b9e\u989c\u8272\uff1b\u5f31\u9ad8\u5149\u53ea\u8868\u793a\u7c97\u6750\u8d28\u7c7b\u522b\uff0c\u6700\u7ec8\u989c\u8272\u3001\u5916\u5f62\u548c\u7eb9\u7406\u7531\u5916\u89c2\u56fe\u7247\u4e0e\u6587\u5b57\u51b3\u5b9a\u3002",
+      "repair_attempt": 0,
+      "training_accepted": false
+    },
+    "fit_report": {
+      "surface_mode": "first_hit",
+      "visibility_capability": "shared per-frame primitive state; first-hit scene depth and soft observed pixel ownership; not a guarantee of true hidden geometry",
+      "joint_visibility": true,
+      "support_contacts": {},
+      "term_weights": {
+        "depth_order": 20.0
+      },
+      "history": [
+        {
+          "step": 0,
+          "loss": 1.7660918235778809,
+          "joint_visibility": 0.32392406463623047,
+          "surface": 0.202469602227211,
+          "depth": 0.04675108566880226,
+          "silhouette": 0.017651701346039772,
+          "free_space": 0.0012490469962358475,
+          "shape_prior": 0.0,
+          "motion": 0.002064354717731476,
+          "support": 0.00023969952599145472,
+          "landmark": 0.0,
+          "ownership": 0.35785505175590515,
+          "joint_prior": 0.0,
+          "coverage": 0.1253890097141266,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 20,
+          "loss": 1.6683423519134521,
+          "joint_visibility": 0.2947242856025696,
+          "surface": 0.19693653285503387,
+          "depth": 0.04340057820081711,
+          "silhouette": 0.016679953783750534,
+          "free_space": 0.0005853562033735216,
+          "shape_prior": 0.0,
+          "motion": 0.009400390088558197,
+          "support": 0.00027353118639439344,
+          "landmark": 0.0,
+          "ownership": 0.3480704128742218,
+          "joint_prior": 0.0,
+          "coverage": 0.12549440562725067,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 40,
+          "loss": 1.6630377769470215,
+          "joint_visibility": 0.293012797832489,
+          "surface": 0.1974525898694992,
+          "depth": 0.043368931859731674,
+          "silhouette": 0.016117699444293976,
+          "free_space": 0.0005421722307801247,
+          "shape_prior": 0.0,
+          "motion": 0.008433359675109386,
+          "support": 0.000266233371803537,
+          "landmark": 0.0,
+          "ownership": 0.34714338183403015,
+          "joint_prior": 0.0,
+          "coverage": 0.12541615962982178,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 60,
+          "loss": 1.6610015630722046,
+          "joint_visibility": 0.2928372323513031,
+          "surface": 0.19595403969287872,
+          "depth": 0.04316699504852295,
+          "silhouette": 0.015910478308796883,
+          "free_space": 0.0006009916542097926,
+          "shape_prior": 0.0,
+          "motion": 0.007911690510809422,
+          "support": 0.00025689403992146254,
+          "landmark": 0.0,
+          "ownership": 0.35228070616722107,
+          "joint_prior": 0.0,
+          "coverage": 0.12534955143928528,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 80,
+          "loss": 1.659818172454834,
+          "joint_visibility": 0.2927756905555725,
+          "surface": 0.19494949281215668,
+          "depth": 0.04313887655735016,
+          "silhouette": 0.01587161421775818,
+          "free_space": 0.0006113880081102252,
+          "shape_prior": 0.0,
+          "motion": 0.007445849012583494,
+          "support": 0.0002572012890595943,
+          "landmark": 0.0,
+          "ownership": 0.3529897630214691,
+          "joint_prior": 0.0,
+          "coverage": 0.12534292042255402,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 100,
+          "loss": 1.6597164869308472,
+          "joint_visibility": 0.29277700185775757,
+          "surface": 0.19487208127975464,
+          "depth": 0.04314257949590683,
+          "silhouette": 0.015866005793213844,
+          "free_space": 0.0006059474544599652,
+          "shape_prior": 0.0,
+          "motion": 0.007104954682290554,
+          "support": 0.00025652023032307625,
+          "landmark": 0.0,
+          "ownership": 0.35277003049850464,
+          "joint_prior": 0.0,
+          "coverage": 0.12534168362617493,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 120,
+          "loss": 1.659740686416626,
+          "joint_visibility": 0.29277774691581726,
+          "surface": 0.1948646754026413,
+          "depth": 0.043140385299921036,
+          "silhouette": 0.015872519463300705,
+          "free_space": 0.000610165938269347,
+          "shape_prior": 0.0,
+          "motion": 0.007042175158858299,
+          "support": 0.0002564263413660228,
+          "landmark": 0.0,
+          "ownership": 0.35305505990982056,
+          "joint_prior": 0.0,
+          "coverage": 0.12534131109714508,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 140,
+          "loss": 1.659752607345581,
+          "joint_visibility": 0.29277747869491577,
+          "surface": 0.19486598670482635,
+          "depth": 0.043148886412382126,
+          "silhouette": 0.01587088033556938,
+          "free_space": 0.0006121004116721451,
+          "shape_prior": 0.0,
+          "motion": 0.007005508057773113,
+          "support": 0.000256510655162856,
+          "landmark": 0.0,
+          "ownership": 0.3530760407447815,
+          "joint_prior": 0.0,
+          "coverage": 0.12534140050411224,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 160,
+          "loss": 1.659686803817749,
+          "joint_visibility": 0.2927760183811188,
+          "surface": 0.19480739533901215,
+          "depth": 0.04313978925347328,
+          "silhouette": 0.015870533883571625,
+          "free_space": 0.0006120632751844823,
+          "shape_prior": 0.0,
+          "motion": 0.007024570368230343,
+          "support": 0.0002565961331129074,
+          "landmark": 0.0,
+          "ownership": 0.3531123995780945,
+          "joint_prior": 0.0,
+          "coverage": 0.12534208595752716,
+          "depth_order": 0.0,
+          "components": 0.0
+        }
+      ],
+      "best_loss": 1.6593451499938965,
+      "steps": 160,
+      "resolution_hw": [
+        64,
+        64
+      ],
+      "device": "cuda",
+      "anchor_ray_priors": {},
+      "optimized_entities": [
+        "car"
+      ],
+      "frozen_entities": [
+        "pencil_box",
+        "table"
+      ],
+      "seconds": 3.282319280086085,
+      "known_pixel_fraction": 0.5568249821662903,
+      "camera_optimized": false,
+      "train_protocol": "all selected times; independent heldout evaluation not implemented",
+      "inputs": {
+        "scene": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/toy_truck_pass_stop/initial/scene.json",
+          "sha256": "8bf719dea17df8165f3d4910c085809353cba3d7248bac18719bcf80f31e7c43"
+        },
+        "geometry": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/toy_truck_pass_stop/toy_truck_pass_stop_n50/geometry/manifest.json",
+          "sha256": "299163ac4631bfd52692f94e9677dc8dcbc4bcef4acd5df1bec2c7468f7fbbfb"
+        },
+        "masks": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/toy_truck_pass_stop/initial/masks/manifest.json",
+          "sha256": "e7c9dcb77d8e3bbeb022202762441b5c2672a9fe7b5dc774ac3467f45beb1f8a"
+        }
+      }
+    },
+    "frozen_producer_commit": "dc626edb046f200264225ac9a39b46a5f476521e",
+    "stage_timing_approx_seconds": {
+      "masks": 34.68,
+      "source": 0,
+      "geometry": 43.87,
+      "model": 25.8
+    },
+    "timing_method": "Execution record mtime to last stage log write, approximate; source_metadata contains measured diffusion timing."
+  }
+}

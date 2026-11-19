@@ -1,0 +1,22 @@
+{
+  "reviewer": "Codex actual every-frame contact-page inspection",
+  "decision": "accept",
+  "inspected": [
+    "source_video",
+    "comparison",
+    "render/comparison.mp4",
+    "render/semantic_legend.jpg"
+  ],
+  "analysis": "Viewed all49 synchronized source/white/colored frames and independent after.jpg comparison. A single foreground truck enters from left, passes in front of the stationary box, and stops at right. Coarse size, foreground order and stop phase remain usable. Primary car is yellow-green, key pencil_box purple, support table muted; identity colors are temporally stable. Missing wheel/cabin geometry is deliberately delegated to appearance and prompt, not an error requiring a repair.",
+  "source_prompt_assessment": "Same071 source still clips truck at left during first frames, contrary to original full-visibility request. Actual control prompt explicitly describes entering; original failure preserved. No new source generation.",
+  "observations": [
+    "f0–8: source truck clipped then enters; coarse box follows.",
+    "f9–27: moving foreground truck crosses in front of stationary rear box.",
+    "f28–48: holds stopped; no scale collapse or entity-color swap."
+  ],
+  "uncertainties": [
+    "Single-view hidden depth/table extent remain approximate.",
+    "Every-frame contact pages do not measure continuous gait/rotation or establish causal coloring benefit."
+  ],
+  "control_prompt": "生成一个连续4秒的写实桌面镜头：黄色玩具送货车起初从画面左边缘驶入，从左向右经过后方静止的蓝色文具盒，随后停住，结尾保持停止。视频1是场面调度草图：前方移动色块代表玩具车，后方静止盒体代表文具盒，平面代表木桌；沿用其构图、相对大小、前后遮挡和移动轨迹。图片1给出玩具车的真实外形与材质，图片2给出文具盒外观，图片3给出桌面材质；图片各自独立，不提供摆放位置。把移动代理生成为带车身与车轮的完整玩具车，车轮随行驶自然转动并接触桌面。固定相机，车辆完整驶入后保持在画面内，身份一致，无额外物体、文字、水印或音频。最终画面不保留代理色块、直角占位体或草图背景。 代理色是实体身份和主次编码，不是目标物体的真实颜色；弱高光只表示粗材质类别，最终颜色、外形和纹理由外观图片与文字决定。"
+}

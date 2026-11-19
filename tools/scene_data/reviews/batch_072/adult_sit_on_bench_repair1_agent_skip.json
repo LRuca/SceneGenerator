@@ -1,0 +1,20 @@
+{
+  "reviewer": "Codex actual every-frame source and candidate mask inspection",
+  "decision": "skip",
+  "inspected": [
+    "source_video",
+    "result",
+    "observations/candidate_contact.jpg"
+  ],
+  "analysis": "Same-source query at21 yielded unique head and face tracks, so identity repair succeeded. Reviewed every source frame and candidate mask board. Head mostly touches right boundary up to20, then top boundary from22 onward; around21 the full head is briefly measurable. Current shared-envelope initializer cannot establish its multi-frame untruncated reference and emits no render. This is a limitation of the current anchor evidence/model, not proof that a different whole-body/pose method could never recover this source. Do not silently bypass it with fabricated scale/coordinates or submit an unavailable proxy. One authorized repair used; retain as failed human-pose test.",
+  "source_prompt_assessment": "Sit→seated-hold visible; fullbody/head framing fails. Human two-joint motion/downstream usefulness remain untested because no candidate was produced.",
+  "observations": [
+    "Initial no-head query ambiguity resolved by querying actually visible middle frame.",
+    "Head masks are border-truncated in almost the entire sequence; one short fullhead interval is insufficient for current shared-envelope calibration.",
+    "No fit or Seedance call occurred for human."
+  ],
+  "uncertainties": [
+    "Whole-body silhouette, feet support or another learned pose prior may reduce dependence on untruncated head; not tested in072.",
+    "No human-proxy render means no conclusion about Seedance natural sitting capability."
+  ]
+}

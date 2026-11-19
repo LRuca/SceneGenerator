@@ -1,0 +1,25 @@
+{
+  "case": "toy_truck_pass_stop",
+  "task_id": 8183815,
+  "provider_status": "succeed",
+  "generated_sha256": "35a2bfb25e23d54e2d9b96dec7675adfb029fb00c3888ad5f86f72232e650dbf",
+  "reviewer": "Codex actual every-frame contact-page inspection",
+  "decoded_frames": 97,
+  "size": [
+    960,
+    960
+  ],
+  "semantic_control_usable": true,
+  "observations": [
+    "Yellow truck enters from left, passes in front of stationary blue box, then holds stopped right.",
+    "Natural truck cabin, cargo body and wheels from appearance are restored; no colored proxy blocks remain.",
+    "Wood tabletop and gray background retained with different framing/size.",
+    "Motion phase slows into a stop by roughly output f56–60 and holds through96; timing is approximate."
+  ],
+  "limitations": [
+    "Truck shape/scale and exact trajectory differ from coarse reference; wheels not evaluated for physically correct rotation.",
+    "Adaptive ratio returned square this run versus16:9 in071; no same-geometry color-only ablation so causal color improvement not established.",
+    "Actual review via all97decoded-frame contact pages, not realtime playback."
+  ],
+  "training_accepted": false
+}

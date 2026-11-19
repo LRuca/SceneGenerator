@@ -1,0 +1,22 @@
+{
+  "reviewer": "Codex actual every-frame source and proxy inspection",
+  "decision": "skip",
+  "inspected": [
+    "source_video",
+    "comparison",
+    "render/comparison.mp4",
+    "plan"
+  ],
+  "analysis": "Viewed all49 synchronized source/white/colored frames. Source actually shows dog walking in FRONT of a tall carrier, body entering from left, not behind a low crate. Dog continues walking through final frame and static carrier drifts left in image. Proxy first10frames is elevated vertical occupancy by carrier, then jumps downward around11 as legs/body appear. Whole-box center estimated from visible head fragment is not complete-body center; fixed shared dimensions alone do not infer its hidden offset. Later box lacks credible ground contact. Color is stable but cannot repair these geometric/semantic failures. This candidate would mislead downstream control; no provider submission.",
+  "source_prompt_assessment": "Failed behind-crate relation, low-crate size, initial fullvisibility, static framing and terminal stop. Retain requested prompt as failed source intent. Declared crate-occludes-dog relation contradicts actual source.",
+  "observations": [
+    "f0–10 only dog head/neck entering left; proxy uses tall raised box.",
+    "Around11 proxy center drops when leg/body evidence appears.",
+    "f12–48 actual dog is foreground, carrier behind; no terminal stop."
+  ],
+  "uncertainties": [
+    "Single-view camera/dynamic geometry attribution not uniquely identifiable.",
+    "Root correction needs generic anchor-to-whole-body offset from reliable fullvisibility, rather than another query or manual center shift."
+  ],
+  "revision": null
+}

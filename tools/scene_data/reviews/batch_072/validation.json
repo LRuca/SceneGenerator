@@ -1,0 +1,20 @@
+{
+  "agent_regression_tests": {
+    "count": 11,
+    "result": "pass",
+    "runtime": "wkx-8 geometry-forcing"
+  },
+  "semantic_style_tests": {
+    "count": 3,
+    "result": "pass",
+    "runtime": "local and wkx-8"
+  },
+  "render_smoke": {
+    "result": "pass",
+    "legacy_materials_none_pixel_identical": true,
+    "metal_vs_fabric_changed_pixels_at_64px": 1956,
+    "source": "batch_071/toy_truck_pass_stop_repair1/fit/scene.json"
+  },
+  "frozen_producer_commit": "dc626ed",
+  "training_accepted": false
+}

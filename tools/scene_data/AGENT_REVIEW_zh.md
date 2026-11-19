@@ -52,3 +52,5 @@ Agent接受后，package入口使用其control prompt及原recipe外观资产。
 control prompt可按简短的场景描述组织：先写实际事件及结尾状态，再说明各代理对应什么主体、保留哪些空间关系，接着说明各图片提供的真实外形/材质，最后补自然细动作和镜头要求。占位盒表达空间体积，物体轮廓和车轮、手等细节由外观与动作文字恢复。Agent依据已查看的源/代理编写；源指令未实现的部分仍记录在source_prompt_assessment。071新case使用此写法，未做同源旧/新prompt对照，不能把结果归因于某个词句。
 
 069代码改动本身没有新增真实生成；其后的070/071验证记录分别保存在reviews对应目录。历史068等报告保留为诊断，不用旧阈值替代新Agent的结论。
+
+072起恢复语义着色：Agent为每个实体声明semantic_style.role（primary/key_prop/support/background）与粗material；代码用稳定identity色相、角色饱和度／明度和粗高光一致渲染，不再按动／静决定颜色。材质提示不等于真实纹理或PBR恢复，真实外观由图片和文字提供。实际条件为identity.mp4，white.mp4仅用于几何诊断；核验及交付对照必须包含实际有色条件，包携带semantic_legend.json。新旧包保持兼容；未声明风格的历史场景沿用旧渲染。

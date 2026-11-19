@@ -1,0 +1,21 @@
+{
+  "reviewer": "Codex actual every-frame source inspection",
+  "decision": "revise",
+  "inspected": [
+    "source_video",
+    "result",
+    "observations/head/manifest.json",
+    "observations/face/manifest.json"
+  ],
+  "analysis": "Viewed all49source frames. Adult sits naturally, but source is close/cropped rather than requested full-body side shot: head outside image first part, fully visible mainly mid-sit, clipped again later. Initial head query at frame0 produced two candidates and no scene. Need semantic query from genuinely visible head, not identity guessing or manual coordinates.",
+  "source_prompt_assessment": "Sit and seated hold are present; full-body/head visibility and generous margins failed. Do not regenerate source or hide this failure.",
+  "observations": [
+    "f0–12 head outside top.",
+    "f16–27 head enters and is clearest around20–24.",
+    "Final seated frames head again partly outside top; feet and bench visible."
+  ],
+  "revision": "Start head/face text queries at a visibly supported mid-sit frame; retain same source and geometry, shared head/body prior and same two-joint structure. Then inspect whether sparse head evidence can support coarse pose; do not invent per-frame coordinates or angles.",
+  "uncertainties": [
+    "Boundary truncation may prevent reliable whole-shot head scale/pose even after query repair."
+  ]
+}

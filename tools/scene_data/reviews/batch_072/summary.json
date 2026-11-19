@@ -1,0 +1,85 @@
+{
+  "schema": "scene_data.semantic_style_trials.v1",
+  "cases": {
+    "toy_truck_pass_stop": {
+      "upstream_decision": "accept",
+      "downstream_submitted": true,
+      "task_id": 8183815,
+      "provider_status": "succeed",
+      "semantic_control_usable": true,
+      "generated_sha256": "35a2bfb25e23d54e2d9b96dec7675adfb029fb00c3888ad5f86f72232e650dbf",
+      "reference_video_sha256": "81222967ced13339e9dfd4899eb32f979e06d0fc14ed2aeb0581ab775d14099a",
+      "prompt_sha256": "a54f3233e7052b5fc59a4797dc4ee77772f5c21ade6ac638a1980e2bd20eb512",
+      "semantic_legend_sha256": "be37d69cc170bb97d7e90df3d0df5718fb1a743b064c838b1209d7429d9839ea",
+      "size": [
+        960,
+        960
+      ],
+      "training_accepted": false
+    },
+    "mechanical_wooden_box_open": {
+      "upstream_decision": "accept",
+      "downstream_submitted": true,
+      "task_id": 8183847,
+      "provider_status": "succeed",
+      "semantic_control_usable": true,
+      "generated_sha256": "8e5755e6edacf0f740a3cbcf79d2ee7016a6b58b92d3c271ab0fafc6c82bb684",
+      "reference_video_sha256": "e3ad483a4f143a746e90819c00a673c7d57af911cec72d930befaba8487d1e40",
+      "prompt_sha256": "265b9a5c0350fa55b3d824da14e725b310501e48d805ca64955703dcac860f1b",
+      "semantic_legend_sha256": "67aa82708c889f447ec99a2b8f79bcee19c3e33d629b0a0be379c23367c5b382",
+      "size": [
+        960,
+        960
+      ],
+      "training_accepted": false
+    },
+    "adult_sit_on_bench": {
+      "upstream_decision": "skip",
+      "downstream_submitted": false,
+      "semantic_control_usable": false,
+      "reason": "Head identity repair succeeded, but current shared-head-envelope initialization unresolved under near-continuous crop; no rendered candidate",
+      "repair_attempts": 1,
+      "training_accepted": false
+    },
+    "dog_walk_behind_crate": {
+      "upstream_decision": "skip",
+      "downstream_submitted": false,
+      "semantic_control_usable": false,
+      "reason": "Source reverses occlusion and omits stop; proxy visible-fragment center causes elevated occupancy and jump",
+      "repair_attempts": 0,
+      "training_accepted": false
+    }
+  },
+  "counts": {
+    "source_generations": 2,
+    "same_source_full_parser_repeats": 2,
+    "geometry_runs": 4,
+    "sam_runs": 5,
+    "same_source_query_repairs": 1,
+    "gradient_fits": 2,
+    "gradient_fit_steps_total": 320,
+    "provider_submissions": 2,
+    "generated_outputs": 2,
+    "training_accepted_samples": 0
+  },
+  "frozen_producer_commits": [
+    "dc626ed",
+    "e2ae05b"
+  ],
+  "outcome": "Semantic role colors and broad material cues restored. Both old cases completed full chain and are usable coarse-control examples; fresh human/animal tests terminated upstream with actual failure evidence.",
+  "review": "Actual Codex every-decoded-frame contact pages; metrics advisory. No autonomous VLM service, real-time playback claim or numeric quality veto added.",
+  "color_causal_ablation": false,
+  "material_scope": "Broad highlight cues only; appearance image and text still supply final texture/material",
+  "source_compute": {
+    "human_sample_decode_seconds": 432.47652751905844,
+    "animal_sample_decode_seconds": 429.67161534004845,
+    "peak_each_gpu_GiB": 64.57881546020508,
+    "source_runtime": "Wan2.1-T2V-14B /50steps/CFG5/49frames/480square; one H20 per source"
+  },
+  "provider_usage_total_completion_tokens": 347400,
+  "limits": [
+    "Human sitting and animal occlusion have not passed end to end.",
+    "Adaptive output ratio is not fixed:072 returned960square vs0711280x720.",
+    "No color-only same-geometry control experiment, so improvement cannot be causally attributed to semantic colors."
+  ]
+}
