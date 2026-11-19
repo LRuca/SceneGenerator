@@ -1,0 +1,163 @@
+{
+  "schema": "scene_data.recipe.v1",
+  "source_family": "Independent cinematic sound-technician equipment-packing situation; synthetic source, not film footage",
+  "observations": [
+    {
+      "id": "actor",
+      "label": "adult person",
+      "query": "person",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "case",
+      "label": "silver equipment case",
+      "query": "equipment case",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "table",
+      "label": "wooden tabletop",
+      "query": "wooden table",
+      "query_frame": 0,
+      "motion": "static",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "head",
+      "label": "human head",
+      "query": "human head",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "lid",
+      "label": "equipment case lid",
+      "query": "case lid",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation",
+      "query_frame_policy": "parent_max_visible_area",
+      "query_parent": "case",
+      "candidate_association": "temporal_fragments_in_parent"
+    },
+    {
+      "id": "face",
+      "label": "human face",
+      "query": "human face",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    }
+  ],
+  "derived_observations": {
+    "base": {
+      "parent": "case",
+      "exclude": "lid"
+    },
+    "whole_head": {
+      "parent": "head",
+      "exclude": "face",
+      "operation": "union"
+    }
+  },
+  "scene_plan": {
+    "entities": [
+      {
+        "id": "actor",
+        "label": "seated adult",
+        "representation": "two_hinge_human",
+        "motion": "rigid",
+        "observation": "actor",
+        "head_observation": "whole_head",
+        "posture": "seated",
+        "facing": "camera",
+        "anchor_center_model": "source_envelope",
+        "anchor_diameter_axis": "maximum",
+        "fit_constraints": {
+          "root_translation_mode": "anchor_ray",
+          "anchor_part": "head"
+        }
+      },
+      {
+        "id": "case",
+        "label": "hinged box",
+        "representation": "hollow_revolute",
+        "motion": "rigid",
+        "observation": "case",
+        "base_observation": "base",
+        "lid_observation": "lid"
+      },
+      {
+        "id": "table",
+        "label": "wooden tabletop",
+        "representation": "horizontal_surface",
+        "motion": "static",
+        "observation": "table"
+      }
+    ],
+    "relations": [
+      {
+        "subject": "case",
+        "object": "table",
+        "relation": "supported_by",
+        "evidence": "Declared source support to verify from masks and render"
+      },
+      {
+        "subject": "case",
+        "object": "actor",
+        "relation": "occludes",
+        "evidence": "Declared actor behind case; verify observed ownership and render"
+      }
+    ]
+  },
+  "source_prompt_policy": "semantic_hinged_action",
+  "appearance": [
+    {
+      "entity": "actor",
+      "role": "appearance_only",
+      "exclude_masks": [
+        "case"
+      ],
+      "largest_component": true,
+      "frame": 0
+    },
+    {
+      "entity": "case",
+      "role": "appearance_only",
+      "exclude_masks": [
+        "actor"
+      ],
+      "largest_component": true,
+      "frame": 0
+    },
+    {
+      "entity": "table",
+      "role": "material_only"
+    }
+  ],
+  "id": "silver_equipment_close",
+  "seed": 70101,
+  "expected_action": "close_hold",
+  "split": "fresh_agent_review_end_to_end",
+  "semantic_context": {
+    "actor_posture": "seated",
+    "actor_description": "adult woman wearing a dark blue work shirt",
+    "container_description": "silver aluminum equipment case with black edge trim",
+    "support_description": "wooden tabletop"
+  },
+  "source_prompt": "One continuous locked frontal medium-wide shot, centered with generous margins. Exactly one seated adult behind the wooden tabletop and exactly one hinged rectangular container on that support. The entire head and entire container remain inside the frame throughout. The container base stays on the support. The adult woman wearing a dark blue work shirt sits behind the silver aluminum equipment case with black edge trim. The container starts open. The adult lowers its lid around the rear hinge until it is closed, then keeps it closed through the end of the shot. Keep the adult seated and looking at the container. The lid stays attached to its rear hinge. No camera motion, cuts, zoom, extra people or objects. Natural hands and ordinary indoor lighting.",
+  "downstream_prompt": "Create one continuous four-second photorealistic shot. Video 1 supplies spatial bounding volumes, scale, depth, camera framing, support and trajectories. Replace every proxy surface with realistic appearance. The sphere and attached boxes represent one seated adult. The articulated hollow box represents the hinged container. Image 1 supplies only the appearance of the adult woman wearing a dark blue work shirt. Image 2 supplies only the appearance of the silver aluminum equipment case with black edge trim. Image 3 supplies only the material of the wooden tabletop. Images are independent normalized appearance references and supply no spatial layout. The container starts open. The adult lowers its lid around the rear hinge until it is closed, then keeps it closed through the end of the shot. Keep the silver aluminum equipment case with black edge trim supported by the wooden tabletop, following Video 1. Preserve the occlusion of the adult woman wearing a dark blue work shirt by the silver aluminum equipment case with black edge trim, following Video 1. Preserve the head path, component trajectories, relative scale and visibility of Video 1. Generate natural hands and omitted limbs from the action, keeping the adult seated. Fixed camera, fixed identities, no additional people or objects, no proxy blocks or proxy colors, no labels, no watermark, no audio.",
+  "source_model": "Wan2.1-T2V-14B",
+  "hinge_evidence_model": "shared_surface"
+}

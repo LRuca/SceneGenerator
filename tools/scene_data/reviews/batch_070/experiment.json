@@ -1,0 +1,30 @@
+{
+  "case": "silver_equipment_close",
+  "purpose": "First real fresh-source end-to-end validation of agent_review_v1",
+  "source": {
+    "model": "Wan2.1-T2V-14B",
+    "seed": 70101,
+    "steps": 50,
+    "cfg": 5,
+    "frames": 49,
+    "size": [
+      480,
+      480
+    ],
+    "max_generations": 1
+  },
+  "reuse_source": false,
+  "reuse_observations": false,
+  "reuse_scene": false,
+  "coordinates_or_fit_weights_per_case": false,
+  "candidate_budget": {
+    "fits_per_candidate": 1,
+    "steps": 160,
+    "resolution_height": 64,
+    "max_same_source_repairs": 1
+  },
+  "review": "Actual agent source/proxy temporal and spatial assessment; metrics advisory; preserve action-label discrepancies explicitly",
+  "downstream": "Submit one accepted candidate with current appearance-only asset pipeline, fixed provider parameters, no duplicate paid retries; inspect final video",
+  "stop": "Do not generate another seed or sweep prompts. On genuine source ambiguity, document skip; on correctable observation/structure issue allow one same-source general repair.",
+  "training_accepted": false
+}
