@@ -21,7 +21,7 @@ def main():
     if not out.is_relative_to(RUNS):raise ValueError('Regression output outside run workspace')
     experiment=json.loads(protocol.read_text());origins=[(RUNS/sub).resolve() for sub in experiment['inputs']]
     hinge_model=experiment.get('hinge_evidence_model')
-    if hinge_model is not None and hinge_model not in ('legacy','shared_surface'):raise ValueError('Unsupported shared regression model')
+    if hinge_model is not None and hinge_model not in ('legacy','shared_surface','joint_visibility'):raise ValueError('Unsupported shared regression model')
     if not origins or len(set(origins))!=len(origins) or any(not p.is_relative_to(RUNS) for p in origins):raise ValueError('Invalid fixed inputs')
     out.mkdir(exist_ok=False);snapshot,code=freeze_code(out,ROOT)
     env=snapshot_environment(snapshot);env['CUDA_VISIBLE_DEVICES']='0'
