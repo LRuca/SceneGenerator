@@ -203,11 +203,8 @@ def main():
   current_review=json.loads((out/'review/review.json').read_text())
   if not geometry_contract(result['components'],current_review['issues'],current_review['after']['per_entity'],result.get('expected_components'))['passed']:raise ValueError('Component or joint ownership quality not passed')
   if result.get('expected_components'):
-   from component_states import evaluate as evaluate_states
-   state_binding=result['geometry_quality'].get('critical_states')
-   if not state_binding or state_binding!=ref(out/'component_states.json'):raise ValueError('Missing or changed component state gate; create a new revision')
-   state_quality=json.loads((out/'component_states.json').read_text())
-   if state_quality!=evaluate_states(out/'fit/scene.json',out/'components.json') or not state_quality['passed']:raise ValueError('Component state gate failed or evidence changed')
+   from component_states import validate_gate as validate_component_states
+   validate_component_states(out,result)
   if result.get('expected_components')==[]:
    projection_binding=result['geometry_quality'].get('source_proxy_projection')
    if not projection_binding or projection_binding!=ref(out/'projection_quality.json'):raise ValueError('Missing or changed source-proxy projection gate; create a new revision')

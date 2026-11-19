@@ -47,3 +47,23 @@ def test_duplicates_nonfinite_and_out_of_range_frames_reject():
     rows[-1]['iou']=float('nan')
     with unittest.TestCase().assertRaises(ValueError):component_state_contract(rows,49,['box/lid'])
     with unittest.TestCase().assertRaises(ValueError):component_state_contract(evidence(),48,['box/lid'])
+
+
+def test_package_rejects_legacy_gate_and_postcheck_evidence_changes():
+    import tempfile,json,hashlib
+    from unittest.mock import patch
+    from component_states import validate_gate
+    def ref(path):return dict(path=str(path.resolve()),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    with tempfile.TemporaryDirectory() as folder:
+        root=Path(folder).resolve();(root/'fit').mkdir()
+        scene=root/'fit/scene.json';scene.write_text('{}')
+        evidence=root/'components.json';evidence.write_text('{}')
+        state=dict(scene=ref(scene),evidence=ref(evidence),passed=True)
+        gate=root/'component_states.json';gate.write_text(json.dumps(state))
+        result=dict(scene=ref(scene),geometry_quality={})
+        with unittest.TestCase().assertRaises(ValueError):validate_gate(root,result)
+        result['geometry_quality']['critical_states']=ref(gate)
+        with patch('component_states.evaluate',return_value=state):
+            assert validate_gate(root,result)['passed']
+            evidence.write_text('{"changed":true}')
+            with unittest.TestCase().assertRaises(ValueError):validate_gate(root,result)
