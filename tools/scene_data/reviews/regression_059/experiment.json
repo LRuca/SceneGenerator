@@ -1,0 +1,18 @@
+{
+  "hypothesis": "A coherent shared lid forward model can reduce shape/pose substitution: analytic pixel-center rays, camera-first-hit depth, lower-rear-edge contact hinge, and one clip-wide lid thickness independent of wall thickness.",
+  "inputs": ["batch_054/open_wooden_chest", "batch_054/open_red_toolbox", "batch_057/wan14"],
+  "fixed": ["source RGB/metadata and all parsed geometry/masks", "exact original recipes, prompts and seeds", "base/frame/width/length initialization", "all human priors and anchor/ray policies", "calibration and optimizer, 1000-step budget", "original quality thresholds plus already deployed critical-state gate"],
+  "change": "One shared candidate generative model, not a one-factor attribution study. No prompt-imposed closure, per-case thickness, angle, depth, position or weights.",
+  "shape_candidates": "Shared finite dimensionless thickness ratios .05/.1/.2/.4/.8/1 times inferred base height, plus original estimate. Both hinge sides and original angle grid. One thickness and side selected for the entire reversible temporal path.",
+  "execution": "Exactly one immutable pipeline invocation per case using --reuse-observations. Source/geometry/SAM bytes are reused; initialize, shared calibration, fixed human fitting and independent quality gates run anew when preceding gates permit.",
+  "stop_rule": "Stop each case at first gate failure or visual review. No retries or per-case changes. No source/parser generation and no provider before independent action/geometry/key-state/visual approval. Preserve all original failures and results.",
+  "acceptance": "Mathematical forward-model tests must pass. Real regressions must retain source action and original geometry/ownership contracts. A joint head/lid visual check is required; no candidate cost or synthetic test can accept a real clip.",
+  "limitations": ["Predicted monocular depth is approximate; first-hit correctness does not make depth truth.", "Initializer scores the lid alone; joint scene visibility is checked subsequently.", "Fixed existing sources test a generic repair, not transfer to a new source or screenplay."],
+  "source_generation_calls": 0,
+  "geometry_prediction_calls": 0,
+  "segmentation_calls": 0,
+  "planned_model_invocations": 3,
+  "planned_fit_invocations_max": 3,
+  "seedance_calls": 0,
+  "training_accepted": false
+}

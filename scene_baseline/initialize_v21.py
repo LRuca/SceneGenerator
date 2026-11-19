@@ -157,17 +157,18 @@ def initialize(plan_path,out):
             dd=shared_length
             thick=min(ww*.025,hh*.16)
             baseT=np.tile(np.eye(4),(n,1,1));baseT[:,:3,:3]=B;baseT[:,:3,3]=center
-            from .hinge_sequence_v21 import solve_hinge,lid_matrix
+            from .hinge_surface_v24 import solve_hinge,lid_matrix
             values,hinge_side,hinge_report=solve_hinge(lidpoints,lid_mask,baseT,ww,hh,dd,thick,a)
+            lid_thickness=hinge_report['lid_thickness']
             if np.ptp(values)<.15:raise ValueError('Lid motion not resolved')
             names=['bottom','left','right','front','rear','lid'];timeline=[]
             for theta in values:
-                timeline.append([box_matrix([0,-hh/2+thick/2,0],[ww,thick,dd]),box_matrix([-ww/2+thick/2,0,0],[thick,hh,dd]),box_matrix([ww/2-thick/2,0,0],[thick,hh,dd]),box_matrix([0,0,dd/2-thick/2],[ww,hh,thick]),box_matrix([0,0,-dd/2+thick/2],[ww,hh,thick]),lid_matrix(ww,thick,dd,hh,theta,hinge_side)])
+                timeline.append([box_matrix([0,-hh/2+thick/2,0],[ww,thick,dd]),box_matrix([-ww/2+thick/2,0,0],[thick,hh,dd]),box_matrix([ww/2-thick/2,0,0],[thick,hh,dd]),box_matrix([0,0,dd/2-thick/2],[ww,hh,thick]),box_matrix([0,0,-dd/2+thick/2],[ww,hh,thick]),lid_matrix(ww,lid_thickness,dd,hh,theta,hinge_side)])
             T=np.tile(np.eye(4),(n,1,1));T[:,:3,:3]=B;T[:,:3,3]=center;motion='deformable'
             parts=[dict(id=name,kind='box',canonical_to_entity=timeline[0][j].tolist()) for j,name in enumerate(names)]
-            deformation=dict(schema=SCHEMA,part_ids=names,part_kinds=['box']*6,part_to_entity=np.array(timeline).tolist(),joint_names=['lid_hinge'],joint_angles=values[:,None].tolist(),state_source=['automatic_component_depth_normal_hinge_initialization']*n)
+            deformation=dict(schema=SCHEMA,part_ids=names,part_kinds=['box']*6,part_to_entity=np.array(timeline).tolist(),joint_names=['lid_hinge'],joint_angles=values[:,None].tolist(),state_source=['automatic_shared_shape_first_hit_hinge_initialization']*n)
             note['hinge_sequence']=hinge_report
-            note['priors']=['rectangular hollow base','single rear-edge hinge; side ambiguity requires visual review','shared base extent and lid footprint','signed angle sequence selected jointly from depth, projection and temporal evidence']
+            note['priors']=['rectangular hollow base','single lower rear-edge hinge; side ambiguity requires visual review','one shared solid lid thickness independent of wall thickness','shared base extent and lid footprint','signed angle sequence selected jointly from exact camera rays, first-visible-surface depth and temporal evidence']
         elif rep=='box':
             note['priors']=['unobserved transverse extent uses conservative depth-quantile initialization; requires spatial review']
         else:raise ValueError('Unsupported representation '+rep)

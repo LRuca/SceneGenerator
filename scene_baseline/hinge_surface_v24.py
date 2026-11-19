@@ -1,0 +1,90 @@
+"""One shared solid lid and reversible states under camera-visible evidence.
+
+Candidate repair: exact analytic rays replace filled screen-space hulls;
+camera-first-hit depth replaces point-to-solid containment. Shape is selected
+once for the clip, never independently per frame. No prompt-imposed angle.
+"""
+import numpy as np
+from PIL import Image
+from .hinge_sequence_v21 import lid_matrix as midplane_lid_matrix,select_sequence
+from .geometry import rays,ray_interval
+
+THICKNESS_TO_BASE_HEIGHT=(.05,.1,.2,.4,.8,1.)
+ANGLES_DEG=np.arange(0.,176.,2.5)
+
+
+def lid_matrix(width,thickness,length,height,theta,side=-1):
+    matrix=midplane_lid_matrix(width,thickness,length,height,theta,side)
+    # Lower rear edge is the fixed hinge. Closed underside touches the base rim.
+    matrix[:3,3]+=matrix[:3,1]/2
+    return matrix
+
+
+def first_hit(matrix,origin,directions):
+    inverse=np.linalg.inv(matrix)
+    near,_=ray_interval(inverse[:3,:3]@origin+inverse[:3,3],directions@inverse[:3,:3].T,'box')
+    return near
+
+
+def surface_residual(matrix,origin,directions,observed_depth,scale):
+    predicted=first_hit(matrix,origin,directions)
+    error=np.ones_like(observed_depth,dtype=float)
+    valid=np.isfinite(predicted)&(predicted>0)
+    error[valid]=np.minimum(np.abs(predicted[valid]-observed_depth[valid])/scale,1.)
+    return float(np.median(error))
+
+
+def prepare(mask,points,bundle,t,resolution):
+    H,W=mask.shape;w=resolution;h=round(w*H/W)
+    resize=np.array([[w/W,0,(w/W-1)/2],[0,h/H,(h/H-1)/2],[0,0,1.]])
+    origin,dense=rays(resize@bundle['K'][t],bundle['c2w'][t],h,w)
+    target=np.asarray(Image.fromarray(mask).resize((w,h),Image.Resampling.NEAREST),bool).ravel()
+    points=np.asarray(points);depth=(points-origin)@bundle['c2w'][t,:3,2]
+    valid=np.isfinite(points).all(1)&np.isfinite(depth)&(depth>0)
+    if valid.sum()<12:raise ValueError('Insufficient valid source rays')
+    sparse=(points[valid]-origin)/depth[valid,None]
+    return dict(origin=origin,dense=dense,target=target,sparse=sparse,depth=depth[valid])
+
+
+def evidence(matrix,prepared,scale):
+    hit=first_hit(matrix,prepared['origin'],prepared['dense'])
+    predicted=np.isfinite(hit)&(hit>0);target=prepared['target']
+    iou=float((predicted&target).sum()/max((predicted|target).sum(),1))
+    depth=surface_residual(matrix,prepared['origin'],prepared['sparse'],prepared['depth'],scale)
+    return 1-iou+2*depth,iou,depth
+
+
+def solve_hinge(lidpoints,lidmask,base_to_world,width,height,length,thickness,a,resolution=96):
+    n,H,W=lidmask.shape;angles=np.deg2rad(ANGLES_DEG)
+    if min(width,height,length,thickness)<=0:raise ValueError('Invalid shared lid dimensions')
+    observed=[t for t in range(n) if lidmask[t].sum()>=20 and len(lidpoints[t])>=12]
+    if len(observed)<3:raise ValueError('Hinge sequence not observable')
+    prepared={t:prepare(lidmask[t],lidpoints[t],a,t,resolution) for t in observed}
+    # The original estimate is a hypothesis, not a fixed shape or a lower bound.
+    thicknesses=sorted(set([float(thickness),*[height*r for r in THICKNESS_TO_BASE_HEIGHT]]))
+    alternatives=[]
+    for side in [-1,1]:
+        for candidate_thickness in thicknesses:
+            costs=np.zeros((n,len(angles)));overlaps=np.zeros_like(costs);depths=np.zeros_like(costs)
+            for t in observed:
+                T=base_to_world[0 if len(base_to_world)==1 else t]
+                for j,theta in enumerate(angles):
+                    M=T@lid_matrix(width,candidate_thickness,length,height,theta,side)
+                    costs[t,j],overlaps[t,j],depths[t,j]=evidence(M,prepared[t],max(width,length))
+            sequence,score,path=select_sequence(costs,angles)
+            alternatives.append(dict(side=side,thickness=candidate_thickness,score=score,angles=sequence,path=path,
+                                     costs=costs,overlaps=overlaps,depths=depths))
+    alternatives.sort(key=lambda row:row['score']);best=alternatives[0]
+    opposite=min(row['score'] for row in alternatives if row['side']!=best['side'])
+    frames=[dict(frame=t,angle_deg=float(np.rad2deg(best['angles'][t])),
+                 iou=float(best['overlaps'][t,best['path'][t]]),
+                 first_hit_depth_cost=float(best['depths'][t,best['path'][t]])) for t in observed]
+    report=dict(schema='hinge_sequence.v24',method='shared solid lid, lower-edge rim hinge, exact camera rays, first-visible-surface depth, reversible temporal path',
+                monotonic_constraint=False,angles_deg=np.rad2deg(best['angles']).tolist(),hinge_side=best['side'],
+                score_margin=float(opposite-best['score']),observed_frames=observed,candidate_angles_deg=ANGLES_DEG.tolist(),
+                lid_thickness=float(best['thickness']),shared_shape=True,pivot='lower_rear_edge_on_base_rim',
+                candidate_thicknesses=thicknesses,thickness_to_base_height=float(best['thickness']/height),
+                alternatives=[dict(side=row['side'],lid_thickness=row['thickness'],score=row['score']) for row in alternatives],
+                evidence=frames,resolution=resolution,max_frame_step_deg=float(np.max(np.abs(np.diff(np.rad2deg(best['angles']))))),
+                uncertainty='Single-view predicted depth and visible masks are approximate; exact rays and one shared shape do not prove true pose, thickness or joint scene visibility.')
+    return best['angles'],best['side'],report
