@@ -1,5 +1,12 @@
 # Scene data pipeline
 
+The default entry point now uses [agent review](AGENT_REVIEW_zh.md): one bounded
+coarse proposal, source/proxy visual and temporal evidence, and an agent's
+accept/revise/skip decision. Numeric diagnostics do not veto candidates or
+packaging. At most one same-source repair is allowed by default. Historical
+metric gates remain available only through `--review-policy metric_legacy`.
+The review packet/recorder is an agent handoff, not an autonomous VLM service.
+
 This directory records the generic pipeline, recipes, acceptance contracts and
 reproducible tests. Runtime outputs, media, checkpoints, caches and credentials
 are excluded from Git. The execution repository on wkx-8 is SceneGenerator,
@@ -24,12 +31,12 @@ per-case parameter adjustment. Its Seedance result preserved opening/hold but
 changed head/lid occlusion, so strict spatial acceptance failed. This failure is
 retained as a negative regression for downstream quality contracts.
 
-The latest constrained-calibration comparison is recorded in
+The historical constrained-calibration comparison is recorded in
 [068](reviews/source_constraints_068/README_zh.md). Explicit per-frame
 source-positive visibility constraints restore that audit on all three frozen
 inputs, but red-toolbox whole-entity ownership and briefcase terminal hold still
-fail. The implementation remains experimental; the production recipe is
-unchanged. Do not continue by retrying these cases or treating subset feasibility
-as full scene/action feasibility. The saved reports bind the exported geometry,
-retain the independent failures and define the required contract coverage before
-another fit. No new training sample is accepted.
+fail. The numeric optimizer remains experimental; default orchestration now
+uses the agent review path. Those fixed-case metric failures remain
+diagnostic evidence; they are not automatic rejection decisions in the new flow.
+The numeric constraint expansion drafted after068 was withdrawn from execution.
+No new training sample is accepted.

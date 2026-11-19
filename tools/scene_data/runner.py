@@ -17,31 +17,33 @@ def write(path,value):
  with path.open('x') as f:json.dump(value,f,indent=2)
 def ref(path):
  p=Path(path).resolve();return {'path':str(p),'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
-def binding(run_dir,entity):
+def binding(run_dir,entity,min_visible_frames=10):
  folder=run_dir/'sam'/entity;d=json.loads((folder/'manifest.json').read_text());manifest=ref(folder/'manifest.json')
  if d.get('status')=='blocked_observation_evidence':raise ValueError(f'Blocked observation for {entity}: {d["evidence_issue"]["issue"]}')
  if d.get('association',{}).get('passed') and d.get('resolved_observation'):
   manifest=d['resolved_observation']['manifest'];d={**d,**d['resolved_observation']}
  if len(d['candidate_ids'])!=1:raise ValueError(f'Ambiguous or absent candidate for {entity}; no automatic identity guessing')
  # A few isolated detections cannot support whole-clip motion fitting.
- if not d.get('visible_frames') or d['visible_frames'][0]<10:raise ValueError(f'Insufficient observed frames for {entity}; need at least 10 for this 49-frame protocol')
+ if not d.get('visible_frames') or d['visible_frames'][0]<min_visible_frames:raise ValueError(f'No usable observed trajectory for {entity}; required frames: {min_visible_frames}')
  return {'manifest':manifest,'data':d['data'],'candidate':d['candidate_ids'][0]}
-def derive(run_dir,parent,exclude,entity,operation="subtract"):
+def derive(run_dir,parent,exclude,entity,operation="subtract",agent_review=False):
  import numpy as np
  from scene_baseline.storage import new_run,write_json,verify
- bp=binding(run_dir,parent);be=binding(run_dir,exclude)
+ minimum=1 if agent_review else 10
+ bp=binding(run_dir,parent,minimum);be=binding(run_dir,exclude,minimum)
  with np.load(verify(bp['data'])) as z:pm=z['masks'][z['ids'].tolist().index(bp['candidate'])]
  with np.load(verify(be['data'])) as z:em=z['masks'][z['ids'].tolist().index(be['candidate'])]
  if operation not in ("subtract","union"):raise ValueError("Unsupported mask derivation")
  mask=(pm&~em) if operation=="subtract" else (pm|em)
- if (mask.sum((1,2))>50).sum()<3:raise ValueError('Derived component has insufficient evidence')
+ insufficient=not mask.any() if agent_review else (mask.sum((1,2))>50).sum()<3
+ if insufficient:raise ValueError('Derived component has no usable evidence')
  out=new_run(run_dir/'derived'/entity);np.savez_compressed(out/'masks.npz',masks=mask[None],ids=np.array([entity+':derived']))
  doc={'geometry_manifest':ref(run_dir/'geometry/manifest.json'),'data':ref(out/'masks.npz'),'derivation':{'parent':bp,'exclude':be,'operation':operation}}
  write_json(out/'manifest.json',doc)
  return {'manifest':ref(out/'manifest.json'),'data':doc['data'],'candidate':entity+':derived'}
-def plan(recipe,run_dir):
- observed={e['id']:binding(run_dir,e['id']) for e in recipe['observations']}
- for name,definition in recipe.get('derived_observations',{}).items():observed[name]=derive(run_dir,definition['parent'],definition.get('exclude',definition.get('other')),name,definition.get('operation','subtract'))
+def plan(recipe,run_dir,agent_review=False):
+ observed={e['id']:binding(run_dir,e['id'],1 if agent_review else 10) for e in recipe['observations']}
+ for name,definition in recipe.get('derived_observations',{}).items():observed[name]=derive(run_dir,definition['parent'],definition.get('exclude',definition.get('other')),name,definition.get('operation','subtract'),agent_review=agent_review)
  d=copy.deepcopy(recipe['scene_plan'])
  if recipe.get('hinge_evidence_model'):
   if recipe['hinge_evidence_model'] not in ('legacy','shared_surface','joint_visibility'):raise ValueError('Unsupported hinge evidence model')
@@ -53,7 +55,8 @@ def plan(recipe,run_dir):
  return d
 
 def main():
- ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');reuse=ap.add_mutually_exclusive_group();reuse.add_argument('--reuse-observations',action='store_true');reuse.add_argument('--reuse-geometry',action='store_true');ap.add_argument('--stage',choices=['source','geometry','masks','model','package'],required=True);a=ap.parse_args()
+ ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');reuse=ap.add_mutually_exclusive_group();reuse.add_argument('--reuse-observations',action='store_true');reuse.add_argument('--reuse-geometry',action='store_true');ap.add_argument('--stage',choices=['source','geometry','masks','model','package'],required=True)
+ ap.add_argument('--review-policy',choices=['agent','metric_legacy'],default='agent');ap.add_argument('--revision-parent');a=ap.parse_args()
  if (a.reuse_geometry or a.reuse_observations) and not a.reuse_source:ap.error('Geometry/observation reuse requires --reuse-source')
  recipe=json.loads(Path(a.recipe).read_text());out=Path(a.out).resolve()
  if recipe.get('hinge_evidence_model','legacy') not in ('legacy','shared_surface','joint_visibility'):raise ValueError('Unsupported hinge evidence model')
@@ -70,6 +73,13 @@ def main():
  if record.exists():
   if json.loads(record.read_text())!=recipe:raise ValueError('Recipe changed; choose a new output directory')
  else:write(record,recipe)
+ policy_path=out/'review_policy.json'
+ policy={'policy':a.review_policy,'revision_parent':str(Path(a.revision_parent).resolve()) if a.revision_parent else None}
+ if policy_path.exists():
+  if json.loads(policy_path.read_text())!=policy:raise ValueError('Review policy or repair lineage changed; use a new revision')
+ else:
+  if (out/'result.json').exists():raise ValueError('Historical result has no review policy; keep its evidence and create a new revision')
+  write(policy_path,policy)
  executions=out/'executions';executions.mkdir(exist_ok=True)
  try:
   from code_snapshot import active_snapshot
@@ -118,6 +128,9 @@ def main():
   if not expected.exists():raise RuntimeError(f'{a.stage} worker failed; see immutable error record and log')
   return
  if a.stage=='model':
+  if a.review_policy=='agent':
+   from agent_model import model
+   model(recipe,out,run_dir,a.revision_parent);return
   from scene_baseline.initialize_v21 import initialize
   from scene_baseline.fit_scene_v21 import fit
   from scene_baseline.review_scene_v16 import review
@@ -205,6 +218,9 @@ def main():
   print(status.upper(),out);return
  if a.stage=='package':
   result=json.loads((out/'result.json').read_text())
+  if a.review_policy=='agent':
+   from agent_model import package
+   package(recipe,out,run_dir,result);return
   if result['status']!='visual_review_required':raise ValueError('Upstream quality gate not passed')
   if result['scene']!=ref(out/'fit/scene.json'):raise ValueError('Scene changed since quality evaluation')
   from action_preservation import validate_gate

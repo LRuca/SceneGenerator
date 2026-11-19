@@ -1,0 +1,17 @@
+{
+  "tests_run": 21,
+  "passed": true,
+  "output": "test_execution_error_is_not_mislabeled_as_agent_quality_rejection (test_agent_model.AgentModelTests) ... ok\ntest_one_fit_and_review_handoff_despite_failed_numeric_diagnostics (test_agent_model.AgentModelTests) ... ok\ntest_unconstructable_observation_is_agent_handoff_without_a_fit (test_agent_model.AgentModelTests) ... ok\ntest_real_export_uses_agent_decision_without_metric_gate_files (test_agent_package.AgentPackageTests) ... ok\ntest_changed_scene_or_reviewed_media_invalidates_the_decision (test_agent_review.AgentReviewTests) ... ok\ntest_empty_candidate_goes_to_agent_without_synthetic_acceptance (test_agent_review.AgentReviewTests) ... ok\ntest_failed_metrics_do_not_veto_an_actual_agent_decision (test_agent_review.AgentReviewTests) ... ok\ntest_numbers_alone_cannot_be_recorded_as_visual_inspection (test_agent_review.AgentReviewTests) ... ok\ntest_one_repair_then_no_further_revise (test_agent_review.AgentReviewTests) ... ok\ntest_packaged_agent_acceptance_ignores_old_metric_flags_but_binds_prompt (test_agent_review.AgentReviewTests) ... ok\ntest_changed_asset_or_unbound_approval_blocks_before_network (test_seedance_client.ProviderTests) ... ok\ntest_current_package_requires_scene_bound_action_evidence_before_network (test_seedance_client.ProviderTests) ... ok\ntest_existing_task_never_submits_again (test_seedance_client.ProviderTests) ... ok\ntest_offline_export_regression_never_reaches_network (test_seedance_client.ProviderTests) ... ok\ntest_query_keeps_immutable_history_and_does_not_submit (test_seedance_client.ProviderTests) ... ok\ntest_uncertain_submit_blocks_paid_retry (test_seedance_client.ProviderTests) ... ok\ntest_v17_requires_bound_foreground_gate_before_any_network (test_seedance_client.ProviderTests) ... ok\ntest_action_evidence_is_copied_and_checked (test_prompt_variant.PromptVariantTests) ... ok\ntest_changed_parent_is_rejected_before_creating_variant (test_prompt_variant.PromptVariantTests) ... ok\ntest_cross_scene_approval_rejected (test_prompt_variant.PromptVariantTests) ... ok\ntest_independent_attempt_preserves_inputs_without_provider_state (test_prompt_variant.PromptVariantTests) ... ok\n\n----------------------------------------------------------------------\nRan 21 tests in 2.055s\n\nOK\n",
+  "code_sha256": {
+    "tools/scene_data/agent_model.py": "e16f521bd3117e24c9013d37f321063859211f19f49470f95d15f2b68c4bd2e4",
+    "tools/scene_data/agent_review.py": "6b3c795baf372373011d1c1845463892df65d06c8a29a3e279d15a8f4d1186af",
+    "tools/scene_data/runner.py": "74a83c363ffb6a0f32301babda3e1f9dfb8ef5bf4a728a00d883811f2ccbe85d",
+    "tools/scene_data/run_pipeline.py": "804708764ec7491e3667571f0b4b9f1c6b7c2258e4bcae78d6b2ef85fb7534db",
+    "tools/scene_data/seedance_client.py": "01a66ed1eb78a46d8de3bda0b74664636467463e23f568f4f7b72d03b8c06bfb",
+    "scene_baseline/package_conditioning.py": "4f93c5dc8c32e07f7cc39cadf903a88bc23beff3fe5d6ba2d12a113a3a06cee0"
+  },
+  "evidence_scope": "Model orchestration operations mocked; package test performs real CPU video export with synthetic fixture and mocked scene loader. No real source/proxy quality assessed.",
+  "source_generation_calls": 0,
+  "actual_fit_calls": 0,
+  "provider_calls": 0
+}

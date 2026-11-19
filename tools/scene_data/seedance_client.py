@@ -34,13 +34,18 @@ def validate_package(root,require_approval=True):
     approval = json.loads((root / 'acceptance.json').read_text()) if require_approval else None
     if require_approval and (approval.get('status') != 'accepted_for_downstream_control_test' or approval.get('scene') != manifest['scene']):
         raise ValueError('Package lacks visual acceptance bound to the same scene')
-    current_schema=manifest.get('schema') in ('scene_baseline.seedance_package.v16','scene_baseline.seedance_package.v17')
-    if current_schema and 'action_preservation' not in manifest:
+    agent_flow=manifest.get('schema')=='scene_baseline.seedance_package.v18'
+    current_schema=manifest.get('schema') in ('scene_baseline.seedance_package.v16','scene_baseline.seedance_package.v17','scene_baseline.seedance_package.v18')
+    if current_schema and not agent_flow and 'action_preservation' not in manifest:
         raise ValueError('Package lacks final-proxy action evidence')
     if manifest.get('schema')=='scene_baseline.seedance_package.v17' and 'foreground_exclusion' not in manifest:
         raise ValueError('Package lacks foreground visibility evidence')
     assets = [(root / 'prompt.txt', manifest['prompt']),
               (root / 'white_model_reference.mp4', manifest['reference_video'])]
+    if agent_flow:
+        if manifest.get('review_policy')!='agent_review_v1' or 'agent_decision' not in manifest or 'agent_review_packet' not in manifest:
+            raise ValueError('Package lacks an agent review record')
+        assets.extend([(root/'agent_decision.json',manifest['agent_decision']),(root/'agent_review_packet.json',manifest['agent_review_packet'])])
     if 'action_preservation' in manifest:
         assets.append((root/'action_preservation.json',manifest['action_preservation']))
     if 'foreground_exclusion' in manifest:
@@ -57,6 +62,14 @@ def validate_package(root,require_approval=True):
     for path, binding in assets:
         if digest(path) != binding['sha256']:
             raise ValueError('Package asset hash mismatch: ' + path.name)
+    if agent_flow:
+        decision=json.loads((root/'agent_decision.json').read_text());packet=json.loads((root/'agent_review_packet.json').read_text())
+        if decision.get('schema')!='agent_review_v1' or decision.get('decision')!='accept' or packet.get('schema')!='agent_review_v1':
+            raise ValueError('Agent has not accepted this package')
+        if decision['packet']['sha256']!=manifest['agent_review_packet']['sha256'] or packet['evidence']['scene']!=manifest['scene'] or decision.get('control_prompt')!=(root/'prompt.txt').read_text():
+            raise ValueError('Packaged scene or prompt differs from the agent review')
+        if require_approval and (approval.get('policy')!='agent_review_v1' or approval.get('agent_decision',{}).get('sha256')!=manifest['agent_decision']['sha256']):
+            raise ValueError('Package approval differs from the agent decision')
     if 'action_preservation' in manifest:
         gate=json.loads((root/'action_preservation.json').read_text())
         if not gate['passed'] or gate['scenes']['fit']!=manifest['scene']:
@@ -77,6 +90,8 @@ def validate_package(root,require_approval=True):
 
 def copy_action_evidence(parent,out,manifest):
     """Keep source/scene action evidence when copying a package experiment."""
+    if manifest.get('schema')=='scene_baseline.seedance_package.v18':
+        raise ValueError('Agent-reviewed media/prompt variants need a fresh agent review before submission')
     if 'action_preservation' not in manifest:return
     import shutil
     target=Path(out)/'action_preservation.json'

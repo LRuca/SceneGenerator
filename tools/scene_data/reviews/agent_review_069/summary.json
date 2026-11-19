@@ -1,0 +1,47 @@
+{
+  "policy": "agent_review_v1",
+  "tests_unique": 22,
+  "test_names": [
+    "test_action_evidence_is_copied_and_checked",
+    "test_changed_asset_or_unbound_approval_blocks_before_network",
+    "test_changed_parent_is_rejected_before_creating_variant",
+    "test_changed_repair_source_stops_before_any_candidate_work",
+    "test_changed_scene_or_reviewed_media_invalidates_the_decision",
+    "test_cross_scene_approval_rejected",
+    "test_current_package_requires_scene_bound_action_evidence_before_network",
+    "test_empty_candidate_goes_to_agent_without_synthetic_acceptance",
+    "test_execution_error_is_not_mislabeled_as_agent_quality_rejection",
+    "test_existing_task_never_submits_again",
+    "test_failed_metrics_do_not_veto_an_actual_agent_decision",
+    "test_independent_attempt_preserves_inputs_without_provider_state",
+    "test_numbers_alone_cannot_be_recorded_as_visual_inspection",
+    "test_offline_export_regression_never_reaches_network",
+    "test_one_fit_and_review_handoff_despite_failed_numeric_diagnostics",
+    "test_one_repair_then_no_further_revise",
+    "test_packaged_agent_acceptance_ignores_old_metric_flags_but_binds_prompt",
+    "test_query_keeps_immutable_history_and_does_not_submit",
+    "test_real_export_uses_agent_decision_without_metric_gate_files",
+    "test_uncertain_submit_blocks_paid_retry",
+    "test_unconstructable_observation_is_agent_handoff_without_a_fit",
+    "test_v17_requires_bound_foreground_gate_before_any_network"
+  ],
+  "local_matches_remote_tested_code": true,
+  "source_generation_calls": 0,
+  "actual_fit_calls": 0,
+  "seedance_calls": 0,
+  "training_accepted": false,
+  "actual_candidate_quality_assessed": false,
+  "independent_vlm_service_integrated": false,
+  "default_candidate_budget": {
+    "fits": 1,
+    "steps": 160,
+    "resolution_height": 64,
+    "max_same_source_repairs": 1
+  },
+  "withdrawn": "Uncommitted numeric constraint expansion removed from execution; preserved locally outside Git",
+  "limitations": [
+    "Real low-budget candidate quality unvalidated",
+    "Actual agent inspection and repair execution remain agent work, not automatic model calls",
+    "Internal initializer still needs valid data and supported geometry; unresolved construction is handed to agent"
+  ]
+}

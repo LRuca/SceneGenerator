@@ -1,0 +1,131 @@
+"""Evidence-bound agent review; metrics are advisory, never visual verdicts.
+
+This module prepares a review handoff and records an external agent's actual
+inspection. It does not invoke a model or invent approval from numeric reports.
+"""
+import argparse,hashlib,json
+from pathlib import Path
+
+POLICY='agent_review_v1'
+GUIDANCE='''核验目标是单视角粗白模能否为后续生成保留拍摄方案。
+先看源与白模的同步预览，必要时播放视频，再读诊断；不要从passed或IoU推导结论。
+综合分析主体是否齐全、大小/前后/遮挡是否合理、镜头/构图/轨迹、关键道具状态和时间变化。
+人体允许球头盒身、无细肢体；细动作由prompt表达。不要要求精确解剖或隐藏几何真值。
+容忍不改变事件含义和下游控制的小偏差。只指出会误导生成的实质问题及其源帧证据。
+决定为accept（可做下游控制测试）、revise（一次有明确依据的修正）或skip（跳过此样本）。
+修正建议描述通用原因和语义/观测/结构，不提供单例坐标、权重、门限或seed搜索。
+默认一次候选、至多一次修正；第二次仍有实质错误则skip，不继续loop。
+不确定处明确记录。接受控制测试不等于训练验收。'''
+
+
+def ref(path):
+    path=Path(path).resolve()
+    return dict(path=str(path),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+def write(path,value):
+    with Path(path).open('x') as stream:json.dump(value,stream,ensure_ascii=False,indent=2)
+
+
+def verify(binding):
+    if ref(binding['path'])!=binding:raise ValueError('Review evidence changed: '+binding['path'])
+    return Path(binding['path'])
+
+
+def prepare(out,recipe,result,source_dir,revision_parent=None):
+    out=Path(out).resolve();source_dir=Path(source_dir)
+    evidence={}
+    for name,path in {
+        'recipe':out/'recipe.json','result':out/'result.json','plan':out/'plan.json',
+        'review_policy':out/'review_policy.json',
+        'scene':out/'fit/scene.json','source_metadata':source_dir/'run.json',
+        'sam_summary':source_dir/'sam/summary.json','geometry_manifest':source_dir/'geometry/manifest.json',
+        'source_video':source_dir/'rgb.mp4','source_preview':source_dir/'rgb_contact.jpg',
+        'comparison':out/'review/after.jpg','initial_comparison':out/'review/before.jpg',
+        'whole_scene_diagnostics':out/'review/review.json','component_diagnostics':out/'components.json',
+        'source_action_diagnostics':out/'source_action_quality.json',
+    }.items():
+        if path.is_file():evidence[name]=ref(path)
+    sam=source_dir/'sam'
+    for path in sorted(sam.rglob('*')) if sam.is_dir() else []:
+        if path.is_file() and path.suffix in ('.jpg','.png','.json'):
+            evidence['observations/'+str(path.relative_to(sam))]=ref(path)
+    unresolved=out/'initial/hinge_unresolved.json'
+    if unresolved.is_file():evidence['initialization_diagnostics']=ref(unresolved)
+    render=out/'render'
+    for path in sorted(render.glob('*')) if render.is_dir() else []:
+        if path.is_file() and path.suffix in ('.json','.jpg','.png','.mp4'):evidence['render/'+path.name]=ref(path)
+    attempts=0
+    if revision_parent is not None:
+        previous=validate_decision(revision_parent,require_accept=False)
+        if previous['decision']!='revise':raise ValueError('A repair must follow an explicit agent revise decision')
+        attempts=previous['repair_attempt']+1
+        if attempts>1:raise ValueError('One repair already used; skip this sample')
+        # A repair is the same source, never a fresh seed disguised as a repair.
+        old=json.loads(verify(previous['packet']).read_text())
+        if old['evidence'].get('source_video')!=evidence.get('source_video'):
+            if not old['evidence'].get('source_video') or not evidence.get('source_video') or old['evidence']['source_video']['sha256']!=evidence['source_video']['sha256']:
+                raise ValueError('Repair changed the source video')
+    packet=dict(schema=POLICY,recipe_id=recipe['id'],evidence=evidence,
+        requested_source_prompt=recipe['source_prompt'],proposed_control_prompt=recipe['downstream_prompt'],
+        appearance=recipe['appearance'],candidate_available='scene' in evidence and any(k.startswith('render/') and k.endswith('.mp4') for k in evidence),
+        execution_note=result.get('reason'),guidance=GUIDANCE,repair_attempt=attempts,max_repairs=1,
+        parent_decision=ref(Path(revision_parent)/'agent_decision.json') if revision_parent else None,
+        metrics_are_advisory=True,training_accepted=False)
+    write(out/'agent_review_packet.json',packet)
+    return packet
+
+
+def record(out,review):
+    out=Path(out).resolve();path=out/'agent_review_packet.json';packet=json.loads(path.read_text())
+    if packet['schema']!=POLICY:raise ValueError('Unknown agent review policy')
+    for binding in packet['evidence'].values():verify(binding)
+    decision=review.get('decision')
+    if decision not in ('accept','revise','skip'):raise ValueError('Expected accept, revise or skip')
+    if not review.get('reviewer') or not review.get('analysis','').strip():raise ValueError('Agent identity and substantive analysis required')
+    inspected=review.get('inspected',[])
+    if not inspected or any(key not in packet['evidence'] for key in inspected):raise ValueError('List the evidence actually inspected')
+    if not any(key=='source_video' or key=='source_preview' or key=='comparison' for key in inspected):
+        raise ValueError('Review needs visual source evidence, not metric reports alone')
+    if decision=='accept':
+        if not packet['candidate_available']:raise ValueError('No rendered candidate to accept')
+        if 'comparison' not in inspected or not any(key.startswith('render/') and key.endswith('.mp4') for key in inspected):
+            raise ValueError('Acceptance needs source/proxy comparison and temporal proxy video inspection')
+        if not review.get('control_prompt','').strip():raise ValueError('Record the actual prompt supported by the inspected clip')
+    if decision=='revise':
+        if packet['repair_attempt']>=packet['max_repairs']:raise ValueError('Repair budget exhausted; accept usable approximation or skip')
+        if not review.get('revision','').strip():raise ValueError('Specify one evidence-based general correction')
+    record=dict(schema=POLICY,packet=ref(path),decision=decision,reviewer=review['reviewer'],
+        analysis=review['analysis'],inspected=inspected,observations=review.get('observations',[]),
+        uncertainties=review.get('uncertainties',[]),revision=review.get('revision'),
+        source_prompt_assessment=review.get('source_prompt_assessment','not_recorded'),
+        control_prompt=review.get('control_prompt'),repair_attempt=packet['repair_attempt'],training_accepted=False)
+    if decision=='accept' and (out/'acceptance.json').exists():raise FileExistsError('Existing approval; use a separate review revision')
+    write(out/'agent_decision.json',record)
+    if decision=='accept':
+        write(out/'acceptance.json',dict(status='accepted_for_downstream_control_test',policy=POLICY,
+            scene=packet['evidence']['scene'],recipe=packet['evidence']['recipe'],agent_decision=ref(out/'agent_decision.json'),
+            control_prompt=record['control_prompt'],observed_action_verified=True,training_accepted=False))
+    return record
+
+
+def validate_decision(out,require_accept=True):
+    out=Path(out);decision=json.loads((out/'agent_decision.json').read_text())
+    if decision['schema']!=POLICY or (require_accept and decision['decision']!='accept'):raise ValueError('Agent has not accepted this candidate')
+    packet=json.loads(verify(decision['packet']).read_text())
+    if decision['packet']!=ref(out/'agent_review_packet.json'):raise ValueError('Review belongs to another packet')
+    for binding in packet['evidence'].values():verify(binding)
+    if require_accept:
+        approval=json.loads((out/'acceptance.json').read_text())
+        if approval.get('policy')!=POLICY or approval.get('status')!='accepted_for_downstream_control_test' or approval.get('agent_decision')!=ref(out/'agent_decision.json') or approval.get('scene')!=packet['evidence']['scene'] or approval.get('control_prompt')!=decision['control_prompt']:
+            raise ValueError('Approval and reviewed scene/prompt differ')
+    return decision
+
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--run',required=True);ap.add_argument('--decision',required=True)
+    args=ap.parse_args();result=record(args.run,json.loads(Path(args.decision).read_text()))
+    print('AGENT REVIEW',result['decision'])
+
+
+if __name__=='__main__':main()

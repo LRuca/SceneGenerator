@@ -1,0 +1,97 @@
+"""One coarse proposal followed by agent review; no numeric quality vetoes."""
+import json
+from pathlib import Path
+from agent_review import POLICY,prepare,validate_decision,verify,ref,write
+
+FIT_STEPS=160
+FIT_RESOLUTION=64
+
+
+def model(recipe,out,run_dir,revision_parent=None):
+    from runner import plan,run,GF,binding
+    from scene_baseline.initialize_v21 import initialize
+    from scene_baseline.fit_scene_v21 import fit
+    from scene_baseline.scene import load_scene
+    from scene_baseline.review_scene_v16 import review
+    from scene_baseline.component_quality import evaluate
+    out=Path(out);run_dir=Path(run_dir)
+    if revision_parent is not None:
+        previous=validate_decision(revision_parent,require_accept=False)
+        if previous['decision']!='revise' or previous['repair_attempt']>=1:raise ValueError('No unused agent-authorized repair')
+        parent_packet=json.loads(verify(previous['packet']).read_text())
+        if parent_packet['evidence']['source_video']['sha256']!=ref(run_dir/'rgb.mp4')['sha256']:
+            raise ValueError('Repair source changed; stop before candidate construction')
+    result=dict(status='agent_review_required',review_policy=POLICY,recipe=ref(out/'recipe.json'),
+        seedance_submission_allowed=False,training_accepted=False,
+        execution_budget=dict(candidate_fits=1,fit_steps=FIT_STEPS,fit_resolution=FIT_RESOLUTION,max_repairs=1),
+        metrics_role='advisory_only',automatic_retry=False)
+    def finish():
+        write(out/'result.json',result);prepare(out,recipe,result,run_dir,revision_parent)
+        print('AGENT REVIEW REQUIRED',out,flush=True)
+    # A unique track is needed to construct a candidate, but its duration does
+    # not decide semantic quality. Missing identity is handed to the agent.
+    try:
+        proposal=plan(recipe,run_dir,agent_review=True)
+        # The older joint-visibility initializer prunes candidates with hard
+        # semantic thresholds. In this flow the same surface solver proposes
+        # a candidate and the agent inspects the joint scene instead.
+        if proposal.get('hinge_evidence_model')=='joint_visibility':
+            proposal['hinge_evidence_model']='shared_surface'
+            result['initializer_policy']=dict(requested='joint_visibility',used='shared_surface',
+                reason='No numeric visibility pruning before agent inspection')
+        write(out/'plan.json',proposal)
+        source=initialize(out/'plan.json',out/'initial')
+    except ValueError as exc:
+        result.update(reason=str(exc),candidate_available=False,construction_issue='observation_or_initialization')
+        finish();return
+    scene,_,_=load_scene(source)
+    diagnostics=[]
+    from quality import motion_contract,hinge_evidence_contract
+    try:
+        for entity in scene['entities']:
+            if entity.get('deformation',{}).get('joint_names')==['lid_hinge']:
+                states=entity['initialization']['hinge_sequence']
+                diagnostics.append(dict(entity=entity['id'],action=motion_contract(states['angles_deg'],recipe['expected_action']),
+                    observation=hinge_evidence_contract(states['angles_deg'],states['observed_frames'])))
+        if recipe['expected_action'] in ('left_to_right','right_to_left'):
+            from source_motion import observed_root_checks
+            diagnostics=observed_root_checks(recipe,run_dir,lambda directory,entity:binding(directory,entity,1))
+    except ValueError as exc:diagnostics.append(dict(status='diagnostic_unavailable',reason=str(exc)))
+    write(out/'source_action_quality.json',diagnostics)
+    # Avoid the historical400-step calibration +1000-step fit chain. Semantic
+    # articulation stays as initialized; one bounded generic fit refines only
+    # the represented human or declared moving rigid entities.
+    selected=[e['id'] for e in scene['entities'] if e['initialization']['representation']=='two_hinge_human'
+              or (e['motion']!='static' and e['initialization']['representation']=='box')]
+    if selected:
+        fit(source,out/'fit',steps=FIT_STEPS,resolution=FIT_RESOLUTION,device='cuda',lr=.002,
+            entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.})
+    else:
+        (out/'fit').mkdir();write(out/'fit/scene.json',scene)
+        write(out/'fit/report.json',dict(scope='Initial coarse proxy; no optimizable selected entities',steps=0))
+    review(source,out/'fit/scene.json',out/'review')
+    evaluate(out/'fit/scene.json',out/'components.json')
+    run(GF,'-m','scene_baseline.render_proxy','--scene',out/'fit/scene.json','--out',out/'render','--width',256)
+    result.update(scene=ref(out/'fit/scene.json'),candidate_available=True,
+        diagnostics=dict(whole_scene=ref(out/'review/review.json'),components=ref(out/'components.json'),source_action=ref(out/'source_action_quality.json')),
+        reason='Agent judges coarse control usefulness from source/proxy imagery and time sequence; numeric failures do not reject this candidate')
+    finish()
+
+
+def package(recipe,out,run_dir,result):
+    from runner import run,GF
+    from audit_conditioning_lineage import audit as audit_lineage
+    out=Path(out)
+    if result.get('review_policy')!=POLICY:raise ValueError('Candidate is not from the agent review flow')
+    decision=validate_decision(out)
+    approval=json.loads((out/'acceptance.json').read_text())
+    if result.get('scene')!=ref(out/'fit/scene.json') or approval['scene']!=result['scene']:raise ValueError('Reviewed scene changed')
+    write(out/'conditioning_spec.json',dict(references=recipe['appearance'],prompt=decision['control_prompt'],
+        review_policy=POLICY,agent_decision=ref(out/'agent_decision.json'),training_accepted=False))
+    run(GF,'-m','scene_baseline.package_conditioning','--scene',out/'fit/scene.json','--run',run_dir,
+        '--render',out/'render','--spec',out/'conditioning_spec.json','--out',out/'conditioning')
+    lineage=audit_lineage(out/'conditioning',out/'render',out/'conditioning/conditioning_lineage',allow_pending_root=True)
+    write(out/'conditioning/conditioning_lineage/quality.json',lineage)
+    # File/video identity is an execution invariant, not a visual quality score.
+    if not lineage['passed']:raise ValueError('Packaged video differs from the reviewed render; inspect export before submission')
+    write(out/'conditioning/acceptance.json',dict(**approval,conditioning_lineage=ref(out/'conditioning/conditioning_lineage/quality.json')))
