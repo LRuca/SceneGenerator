@@ -97,7 +97,11 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
     params=[];nodes=[]
     for e in scene["entities"]:
         pose=np.asarray(e["entity_to_world"])
-        if np.allclose(pose,pose[0],atol=1e-7):pose=pose[:1]
+        anchor_mode=e.get('fit_constraints',{}).get('root_translation_mode')=='anchor_ray'
+        if np.allclose(pose,pose[0],atol=1e-7) and not anchor_mode:pose=pose[:1]
+        from .anchor_ray import prepare as prepare_anchor_ray
+        anchor_ray=prepare_anchor_ray(e,pose,a['c2w'],device,optimize_parts)
+        if anchor_ray is not None and e['id'] in contacts:raise ValueError('Anchor-ray and exact support root constraints need a joint parameterization')
         N=len(pose)
         center=torch.nn.Parameter(f(pose[:,:3,3]));yaw=torch.nn.Parameter(torch.zeros(N,device=device))
         logscale=torch.nn.Parameter(torch.zeros(1,device=device))
@@ -147,7 +151,7 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
                 part_record["observation_sdf"]=f(np.stack([distance_transform_edt(~row.reshape(rh,rw)) for row in cm]))[:,None]
             parts.append(part_record)
         nodes.append({"entity":e,"center":center,"center0":center.detach().clone(),"yaw":yaw,"logscale":logscale,
-            "base":base,"mask":mask,"sdf":f(sdf)[:,None],"parts":parts,"state":state,"scale_free":scale_free,
+            "base":base,"mask":mask,"sdf":f(sdf)[:,None],"parts":parts,"state":state,"scale_free":scale_free,"anchor_ray":anchor_ray,
             "renderable":f(e["renderable"]),"mask_available":f(sampled[ids.index(e["id"])].any(-1))})
     from .pose_seed_v19 import seed_pose
     pose_seeds=seed_pose(nodes,K,w2c,H,W,uu,vv)
@@ -159,6 +163,9 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
         if node['entity'].get('fit_constraints',{}).get('root_translation_mode')=='support_normal':
             normal=f(scene['ground_normal']);delta=C-node['center0']
             C=node['center0']+(delta*normal).sum(-1,keepdim=True)*normal
+        if node['anchor_ray'] is not None:
+            from .anchor_ray import project as project_anchor_ray
+            C=project_anchor_ray(C,node['center0'],node['anchor_ray'])
         contact=contacts.get(node["entity"]["id"])
         if contact is not None:
             normal=f(contact['normal']);parent=nodes_by_id[contact['parent']]
@@ -431,6 +438,7 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
     validate_scene(result,n)
     write_json(run_dir/"scene.json",result)
     report={"surface_mode":surface_mode,"visibility_capability":"shared per-frame primitive state; first-hit scene depth and soft observed pixel ownership; not a guarantee of true hidden geometry","joint_visibility":joint_visibility,"support_contacts":contacts,"term_weights":term_weights,"history":history,"best_loss":best_value,"steps":steps,"resolution_hw":[rh,rw],"device":device,
+        "anchor_ray_priors":{node['entity']['id']:{key:node['anchor_ray'][key] for key in ['part','scope']} for node in nodes if node['anchor_ray'] is not None},
         "optimized_entities":sorted(selected),"frozen_entities":sorted(all_ids-selected),
         "seconds":time.perf_counter()-start,"known_pixel_fraction":float(known.mean().cpu()),"camera_optimized":False,
         "train_protocol":"all selected times; independent heldout evaluation not implemented",
