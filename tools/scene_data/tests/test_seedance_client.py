@@ -73,4 +73,22 @@ class ProviderTests(unittest.TestCase):
    with self.assertRaisesRegex(ValueError,'media changed'):submit(r,c)
    self.assertEqual(c.calls,[])
 
+ def test_v17_requires_bound_foreground_gate_before_any_network(self):
+  with tempfile.TemporaryDirectory() as folder:
+   r=Path(folder);self.fixture(r);c=Client();m=json.loads((r/'manifest.json').read_text());m['schema']='scene_baseline.seedance_package.v17'
+   action=r/'action_preservation.json';action.write_text(json.dumps({'passed':True,'scenes':{'fit':m['scene']}}));m['action_preservation']={'path':'/remote/action.json','sha256':digest(action)}
+   (r/'manifest.json').write_text(json.dumps(m))
+   with self.assertRaisesRegex(ValueError,'foreground visibility evidence'):submit(r,c)
+   gate=r/'foreground_exclusion.json';gate.write_text(json.dumps({'passed':False,'scene':m['scene']}));m['foreground_exclusion']={'path':'/remote/exclusion.json','sha256':digest(gate)};(r/'manifest.json').write_text(json.dumps(m))
+   with self.assertRaisesRegex(ValueError,'foreground visibility evidence failed'):submit(r,c)
+   gate.write_text(json.dumps({'passed':True,'scene':{'sha256':'other'}}));m['foreground_exclusion']['sha256']=digest(gate);(r/'manifest.json').write_text(json.dumps(m))
+   with self.assertRaisesRegex(ValueError,'another scene'):submit(r,c)
+   gate.write_text(json.dumps({'passed':True,'scene':m['scene']}));m['foreground_exclusion']['sha256']=digest(gate);(r/'manifest.json').write_text(json.dumps(m))
+   lineage=r/'conditioning_lineage/quality.json';lineage.parent.mkdir();lineage.write_text(json.dumps({'passed':True,'scene':m['scene'],'reference_video_sha256':m['reference_video']['sha256']}))
+   approval=json.loads((r/'acceptance.json').read_text());approval['conditioning_lineage']={'path':'/remote/lineage.json','sha256':digest(lineage)};(r/'acceptance.json').write_text(json.dumps(approval))
+   validate_package(r)
+   gate.write_text('{"changed":true}')
+   with self.assertRaisesRegex(ValueError,'hash mismatch'):submit(r,c)
+   self.assertEqual(c.calls,[]);self.assertFalse((r/'submission_attempt.json').exists())
+
 if __name__=='__main__':unittest.main()

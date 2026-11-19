@@ -24,3 +24,19 @@ def test_no_projection_overlap_is_unknown_not_occlusion_proof():
     front=np.zeros((10,10),bool);front[:4]=True;projection=np.zeros_like(front);projection[6:]=True
     result=exclusion(front,np.zeros_like(front),projection,projection)
     assert not result['known'] and result['represented_foreground_pixels']==0
+
+
+def test_package_gate_rejects_missing_audit_and_changed_scene():
+    import tempfile,json,hashlib,unittest
+    from unittest.mock import patch
+    from audit_foreground_exclusion import validate_gate
+    def ref(path):return dict(path=str(path.resolve()),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    with tempfile.TemporaryDirectory() as folder:
+        root=Path(folder).resolve();(root/'fit').mkdir();scene=root/'fit/scene.json';scene.write_text('{}')
+        result=dict(scene=ref(scene),geometry_quality={})
+        with unittest.TestCase().assertRaises(ValueError):validate_gate(root,result)
+        report=dict(scene=ref(scene),passed=True);gate=root/'foreground_exclusion.json';gate.write_text(json.dumps(report))
+        result['geometry_quality']['foreground_exclusion']=ref(gate)
+        with patch('audit_foreground_exclusion.evaluate',return_value=report):assert validate_gate(root,result)['passed']
+        scene.write_text('{"changed":true}')
+        with unittest.TestCase().assertRaises(ValueError):validate_gate(root,result)

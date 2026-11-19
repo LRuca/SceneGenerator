@@ -14,9 +14,13 @@ def main():
     if 'action_preservation' not in spec:raise ValueError('Conditioning requires a bound final-proxy action audit')
     action_path=verify(spec['action_preservation']);action_gate=read_json(action_path)
     if not action_gate['passed'] or action_gate['scenes']['fit']!=reference(a0.scene):raise ValueError('Conditioning action audit failed or belongs to another scene')
+    if 'foreground_exclusion' not in spec:raise ValueError('Conditioning requires a bound foreground visibility audit')
+    exclusion_path=verify(spec['foreground_exclusion']);exclusion=read_json(exclusion_path)
+    if not exclusion['passed'] or exclusion['scene']!=reference(a0.scene):raise ValueError('Conditioning foreground visibility audit failed or belongs to another scene')
     render_review=read_json(Path(a0.render)/'render_review.json')
     if render_review['scene']!=reference(a0.scene):raise ValueError('Conditioning render belongs to another scene')
     p=new_run(a0.out);refs=p/'references';refs.mkdir();shutil.copyfile(action_path,p/'action_preservation.json')
+    shutil.copyfile(exclusion_path,p/'foreground_exclusion.json')
     import imageio.v2 as iio
     raw=iio.mimread(Path(a0.render)/'identity.mp4')
     # Endpoint-inclusive: first/last presentation timestamps span four seconds.
@@ -66,7 +70,7 @@ def main():
         im=Image.open(verify(item['file'])).resize((240,240));x=j%3*240;y=j//3*264;board.paste(im,(x,y+24));draw.text((x+4,y+4),f'Image {j+1} {item["entity"]}',fill='white')
     board.save(p/'appearance_contact.jpg')
     source_fps=float(1/np.median(np.diff(a['times_s'])))
-    write_json(p/'manifest.json',dict(schema='scene_baseline.seedance_package.v16',scene=reference(a0.scene),action_preservation=reference(p/'action_preservation.json'),source_run=reference(run/'run.json'),reference_video=reference(p/'white_model_reference.mp4'),references=items,prompt=reference(p/'prompt.txt'),model='seedance-2.5',seed=40124,duration_s=4,fps=24,width=720,height=720,no_source_rgb_video=True,no_source_full_frame_image=True,no_first_frame_image=True,timing_adapter=dict(source_frames=len(raw),source_fps=source_fps,source_duration_s=len(raw)/source_fps,output_frames=output_frames,output_fps=24,output_endpoint_span_s=(output_frames-1)/24,output_container_duration_s=output_frames/24,source_indices=idx.tolist(),reason='Endpoint-inclusive reference spans four seconds between first/last presentation timestamps; explicitly retimed, not native source timing'),provider_params=dict(resolution='720p',ratio='adaptive',duration=-1,seed=40124,generate_audio=False,watermark=False)))
+    write_json(p/'manifest.json',dict(schema='scene_baseline.seedance_package.v17',scene=reference(a0.scene),action_preservation=reference(p/'action_preservation.json'),foreground_exclusion=reference(p/'foreground_exclusion.json'),source_run=reference(run/'run.json'),reference_video=reference(p/'white_model_reference.mp4'),references=items,prompt=reference(p/'prompt.txt'),model='seedance-2.5',seed=40124,duration_s=4,fps=24,width=720,height=720,no_source_rgb_video=True,no_source_full_frame_image=True,no_first_frame_image=True,timing_adapter=dict(source_frames=len(raw),source_fps=source_fps,source_duration_s=len(raw)/source_fps,output_frames=output_frames,output_fps=24,output_endpoint_span_s=(output_frames-1)/24,output_container_duration_s=output_frames/24,source_indices=idx.tolist(),reason='Endpoint-inclusive reference spans four seconds between first/last presentation timestamps; explicitly retimed, not native source timing'),provider_params=dict(resolution='720p',ratio='adaptive',duration=-1,seed=40124,generate_audio=False,watermark=False)))
     print('PACKAGED',p,flush=True)
 
 

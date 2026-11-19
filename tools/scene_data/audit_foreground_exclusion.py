@@ -63,6 +63,18 @@ def evaluate(scene_path,width=160):
                 scope='Same fixed ownership evidence size/fraction limits. Source foreground positives inside the related background component projection may not show that background component. No foreground-proxy coverage is assumed. No overlap supplies no evidence, and this diagnostic cannot certify source amodal scale or complete occlusion.')
 
 
+def validate_gate(out,result):
+    import hashlib
+    out=Path(out);path=out/'foreground_exclusion.json';scene=out/'fit/scene.json'
+    def ref(file):return dict(path=str(file.resolve()),sha256=hashlib.sha256(file.read_bytes()).hexdigest())
+    binding=result['geometry_quality'].get('foreground_exclusion')
+    if not binding or not path.is_file() or binding!=ref(path):raise ValueError('Missing or changed foreground visibility gate; create a new revision')
+    report=json.loads(path.read_text())
+    if report['scene']!=result['scene'] or report['scene']!=ref(scene) or not report['passed']:raise ValueError('Foreground visibility gate failed or scene changed')
+    if report!=evaluate(scene):raise ValueError('Foreground visibility evidence changed')
+    return report
+
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--scene',required=True);parser.add_argument('--out',required=True)
     args=parser.parse_args();report=evaluate(args.scene)

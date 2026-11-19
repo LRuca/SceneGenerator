@@ -34,12 +34,17 @@ def validate_package(root,require_approval=True):
     approval = json.loads((root / 'acceptance.json').read_text()) if require_approval else None
     if require_approval and (approval.get('status') != 'accepted_for_downstream_control_test' or approval.get('scene') != manifest['scene']):
         raise ValueError('Package lacks visual acceptance bound to the same scene')
-    if manifest.get('schema')=='scene_baseline.seedance_package.v16' and 'action_preservation' not in manifest:
+    current_schema=manifest.get('schema') in ('scene_baseline.seedance_package.v16','scene_baseline.seedance_package.v17')
+    if current_schema and 'action_preservation' not in manifest:
         raise ValueError('Package lacks final-proxy action evidence')
+    if manifest.get('schema')=='scene_baseline.seedance_package.v17' and 'foreground_exclusion' not in manifest:
+        raise ValueError('Package lacks foreground visibility evidence')
     assets = [(root / 'prompt.txt', manifest['prompt']),
               (root / 'white_model_reference.mp4', manifest['reference_video'])]
     if 'action_preservation' in manifest:
         assets.append((root/'action_preservation.json',manifest['action_preservation']))
+    if 'foreground_exclusion' in manifest:
+        assets.append((root/'foreground_exclusion.json',manifest['foreground_exclusion']))
     names = []
     for item in manifest['references']:
         name = Path(item['file']['path']).name
@@ -56,7 +61,11 @@ def validate_package(root,require_approval=True):
         gate=json.loads((root/'action_preservation.json').read_text())
         if not gate['passed'] or gate['scenes']['fit']!=manifest['scene']:
             raise ValueError('Package final-proxy action evidence failed or belongs to another scene')
-    if require_approval and manifest.get('schema')=='scene_baseline.seedance_package.v16':
+    if 'foreground_exclusion' in manifest:
+        gate=json.loads((root/'foreground_exclusion.json').read_text())
+        if not gate['passed'] or gate['scene']!=manifest['scene']:
+            raise ValueError('Package foreground visibility evidence failed or belongs to another scene')
+    if require_approval and current_schema:
         binding=approval.get('conditioning_lineage');path=root/'conditioning_lineage/quality.json'
         if not binding or not path.exists() or digest(path)!=binding['sha256']:
             raise ValueError('Package lacks verified decoded conditioning lineage')
@@ -73,6 +82,10 @@ def copy_action_evidence(parent,out,manifest):
     target=Path(out)/'action_preservation.json'
     shutil.copyfile(Path(parent)/'action_preservation.json',target)
     manifest['action_preservation']={'path':str(target.resolve()),'sha256':digest(target)}
+    if 'foreground_exclusion' in manifest:
+        target=Path(out)/'foreground_exclusion.json'
+        shutil.copyfile(Path(parent)/'foreground_exclusion.json',target)
+        manifest['foreground_exclusion']={'path':str(target.resolve()),'sha256':digest(target)}
     lineage=Path(parent)/'conditioning_lineage/quality.json'
     if lineage.exists():
         dest=Path(out)/'conditioning_lineage';dest.mkdir()

@@ -183,6 +183,11 @@ def main():
   write(out/'action_preservation.json',action_preservation)
   expected_components=[e['id']+'/'+part for e in s['entities'] for part in e.get('component_observations',{})]
   geometry_quality=geometry_contract(component['summary'],independent_review['issues'],independent_review['after']['per_entity'],expected_components)
+  from audit_foreground_exclusion import evaluate as evaluate_exclusion
+  exclusion_quality=evaluate_exclusion(out/'fit/scene.json');write(out/'foreground_exclusion.json',exclusion_quality)
+  geometry_quality['foreground_exclusion']=ref(out/'foreground_exclusion.json')
+  geometry_quality['passed']=geometry_quality['passed'] and exclusion_quality['passed']
+  if not exclusion_quality['passed']:geometry_quality['issues'].append({'reason':'foreground_component_visibility_mismatch'})
   if expected_components:
    from component_states import evaluate as evaluate_states
    state_quality=evaluate_states(out/'fit/scene.json',out/'components.json');write(out/'component_states.json',state_quality)
@@ -206,6 +211,8 @@ def main():
   action_gate=validate_gate(out,result)
   current_review=json.loads((out/'review/review.json').read_text())
   if not geometry_contract(result['components'],current_review['issues'],current_review['after']['per_entity'],result.get('expected_components'))['passed']:raise ValueError('Component or joint ownership quality not passed')
+  from audit_foreground_exclusion import validate_gate as validate_exclusion
+  validate_exclusion(out,result)
   if result.get('expected_components'):
    from component_states import validate_gate as validate_component_states
    validate_component_states(out,result)
@@ -229,7 +236,7 @@ def main():
     from prompt_label import observed_control_prompt
     check=result['source_action'][0]
     prompt=observed_control_prompt(label['action'],check['start_deg'],check['end_deg'])
-  write(out/'conditioning_spec.json',{'references':recipe['appearance'],'prompt':prompt,'label_provenance':label,'state_summary':result['source_action'],'action_preservation':result['action_preservation']})
+  write(out/'conditioning_spec.json',{'references':recipe['appearance'],'prompt':prompt,'label_provenance':label,'state_summary':result['source_action'],'action_preservation':result['action_preservation'],'foreground_exclusion':result['geometry_quality']['foreground_exclusion']})
   run(GF,'-m','scene_baseline.package_conditioning','--scene',out/'fit/scene.json','--run',run_dir,'--render',out/'render','--spec',out/'conditioning_spec.json','--out',out/'conditioning')
   from audit_conditioning_lineage import audit as audit_lineage
   lineage=audit_lineage(out/'conditioning',out/'render',out/'conditioning/conditioning_lineage',allow_pending_root=True)
