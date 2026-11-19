@@ -19,7 +19,25 @@ def soft_hit(o,d,kind,world_scale,temperature=.01):
         near=torch.minimum(a,b).max(-1).values;far=torch.maximum(a,b).min(-1).values
         alpha=torch.sigmoid((far-near)/(world_scale*temperature))*torch.sigmoid(far/(world_scale*temperature))
         z=near
-    else:raise ValueError('Soft joint visibility requires sphere/box/plane adapter')
+    elif kind=='cylinder':
+        # Finite unit cylinder around Y. Intersect radial and cap intervals;
+        # parallel axial rays retain cap hits instead of dividing by zero.
+        radial_d=d[..., [0,2]];radial_o=o[..., [0,2]]
+        qa=radial_d.square().sum(-1)
+        middle=-(radial_o*radial_d).sum(-1)/qa.clamp_min(eps)
+        closest=radial_o+middle[...,None]*radial_d
+        radius=torch.linalg.norm(closest,dim=-1)
+        half=torch.sqrt((.25-radius.square()).clamp_min(eps)/qa.clamp_min(eps))
+        parallel=qa<eps
+        radial_near=torch.where(parallel,torch.full_like(middle,-1e4),middle-half)
+        radial_far=torch.where(parallel,torch.full_like(middle,1e4),middle+half)
+        safe_y=torch.where(d[...,1].abs()>eps,d[...,1],torch.where(d[...,1]>=0,eps,-eps))
+        cap_a=(-.5-o[...,1])/safe_y;cap_b=(.5-o[...,1])/safe_y
+        near=torch.maximum(radial_near,torch.minimum(cap_a,cap_b))
+        far=torch.minimum(radial_far,torch.maximum(cap_a,cap_b))
+        alpha=torch.sigmoid((.5-radius)/.025)*torch.sigmoid((far-near)/(world_scale*temperature))*torch.sigmoid(far/(world_scale*temperature))
+        z=near
+    else:raise ValueError('Soft joint visibility requires sphere/box/plane/cylinder adapter')
     return alpha,z
 
 def visible_layers(alphas,depths,world_scale):

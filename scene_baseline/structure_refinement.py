@@ -232,6 +232,22 @@ def layout_surface(spec, a, excluded, up, binding):
                   semantic_style=dict(role='background', material=spec.get('material','neutral')),
                   initialization=dict(representation='layout_surface', evidence_contract='source_regions_not_instance_masks',
                                       structure_hypotheses=binding, evidence=spec['evidence'], role=role))
+    if role == 'wall' or spec.get('vertical', False):
+        # A large plane's depth normal alone does not preserve a wall/beam's
+        # image boundary. Fit its rectangular face to separately declared edges.
+        bounds=spec.get('bounds',spec['regions'])
+        keys=[]
+        face=[[-.5,.5,0],[.5,.5,0],[.5,-.5,0],[-.5,-.5,0]]
+        for region in bounds:
+            if len(region['polygon'])!=4:
+                raise ValueError('Vertical layout boundary needs four ordered face corners')
+            keys.append(dict(frame=region['frame'],evidence=spec['evidence'],corners=[dict(local=l,uv=v) for l,v in zip(face,region['polygon'])]))
+        assembly=dict(entity=spec['id'],orientation='upright',evidence=spec['evidence'],keyframes=keys,
+                      parts=[dict(id='surface',kind='plane',center=[0,0,0],size=[1,1,.1])])
+        fitted,face_report=fit_assembly(entity,assembly,a,up,binding)
+        entity['parts']=fitted['parts'];entity['parts'][0]['role']=role
+        entity['entity_to_world']=fitted['entity_to_world']
+        report['boundary_fit']=face_report
     report.update(entity=spec['id'], role=role, normal=normal.tolist(), center=center.tolist(), regions=samples,
                   extent_policy='ray intersections with fitted plane over declared whole-clip image bounds; rectangular plane envelope')
     return entity, normal, report

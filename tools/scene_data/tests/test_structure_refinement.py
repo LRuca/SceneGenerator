@@ -81,6 +81,19 @@ class StructureTests(unittest.TestCase):
         malformed=copy.deepcopy(updated['camera_model']);malformed['c2w'][0][0][0]=2
         with self.assertRaises(ValueError):camera_arrays(a,malformed)
 
+    def test_cylinder_visibility_has_cap_side_hits_and_finite_gradients(self):
+        import torch
+        from scene_baseline.joint_visibility_v20 import soft_hit
+        o=torch.tensor([[0.,0.,-2.],[0.,-2.,0.],[2.,0.,-2.]],requires_grad=True)
+        d=torch.tensor([[0.,0.,1.],[0.,1.,0.],[0.,0.,1.]])
+        alpha,z=soft_hit(o,d,'cylinder',1.)
+        self.assertGreater(float(alpha[0]),.99)
+        self.assertGreater(float(alpha[1]),.99)
+        self.assertLess(float(alpha[2]),.001)
+        np.testing.assert_allclose(z[:2].detach().numpy(),[1.5,1.5],atol=.001)
+        (alpha.sum()+z.sum()).backward()
+        self.assertTrue(torch.isfinite(o.grad).all())
+
     def test_cross_source_and_missing_background_evidence_rejected(self):
         with tempfile.TemporaryDirectory() as root:
             source=Path(root)/'source.mp4';source.write_bytes(b'one')
