@@ -74,6 +74,28 @@ class GeometryReuseTests(unittest.TestCase):
                     link_geometry(source, destination, output, workspace)
                 self.assertFalse((output / 'geometry_reuse.json').exists())
 
+    def test_native_subsample_can_be_reused_but_wrong_times_cannot(self):
+        import numpy as np
+        for wrong_times in (False, True):
+            with self.subTest(wrong_times=wrong_times), tempfile.TemporaryDirectory() as tmp:
+                workspace = Path(tmp)
+                source, destination, output, geometry, doc = self.setup_runs(workspace)
+                meta = {'rgb_sha256': reference(source / 'rgb.npy')['sha256'], 'frames': 97, 'fps': 24}
+                (source / 'run.json').write_text(json.dumps(meta))
+                indices = np.arange(0, 97, 2)
+                np.savez(geometry / 'geometry.npz', frame_indices=indices, depth=np.zeros((49, 2, 2)),
+                         times_s=indices / 24 + (.1 if wrong_times else 0))
+                doc.update(script=reference(source / 'run.json'), geometry=reference(geometry / 'geometry.npz'),
+                           fps=24, source_frame_indices=indices.tolist())
+                (geometry / 'manifest.json').write_text(json.dumps(doc))
+                if wrong_times:
+                    with self.assertRaisesRegex(ValueError, 'times differ'):
+                        link_geometry(source, destination, output, workspace)
+                    self.assertFalse((destination / 'geometry').exists())
+                else:
+                    link_geometry(source, destination, output, workspace)
+                    self.assertTrue((destination / 'geometry').is_symlink())
+
 
 if __name__ == '__main__':
     unittest.main()

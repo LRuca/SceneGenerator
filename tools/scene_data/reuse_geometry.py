@@ -27,8 +27,23 @@ def link_geometry(source_run, destination_run, output, workspace):
     data = geometry['geometry']
     if not Path(data['path']).resolve().is_relative_to(workspace) or reference(data['path']) != data:
         raise ValueError('Geometry data changed or left workspace')
-    if geometry['frames'] != meta['frames'] or geometry['fps'] != meta['fps']:
+    if geometry['fps'] != meta['fps']:
         raise ValueError('Geometry/source timeline differs')
+    indices = geometry.get('source_frame_indices')
+    if indices is None:
+        if geometry['frames'] != meta['frames']:
+            raise ValueError('Geometry/source timeline differs')
+    else:
+        import numpy as np
+        if (len(indices) != geometry['frames'] or not indices or
+            any(type(t) is not int or not 0 <= t < meta['frames'] for t in indices) or
+            indices != sorted(set(indices))):
+            raise ValueError('Invalid sampled source timeline')
+        with np.load(data['path']) as prediction:
+            if (not np.array_equal(prediction['frame_indices'], indices) or
+                len(prediction['depth']) != len(indices) or
+                not np.allclose(prediction['times_s'], np.asarray(indices) / meta['fps'], rtol=0, atol=1e-7)):
+                raise ValueError('Sampled geometry/source times differ')
     record = output / 'geometry_reuse.json'
     if record.exists() or (destination_run / 'geometry').exists():
         raise FileExistsError('Geometry reuse target already exists')
