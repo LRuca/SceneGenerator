@@ -193,7 +193,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             # Preserve every projected part envelope; human silhouette lacks arms.
             lo, hi = uv.min(-2).values, uv.max(-2).values
             target = initial_uv[eid]
-            occupancy = occupancy + ((lo-target.min(-2).values).square().mean() + (hi-target.max(-2).values).square().mean())
+            target_lo,target_hi=target.min(-2).values,target.max(-2).values
+            # Normalize by each part's initial projected span, not the full
+            # image. Otherwise a small/distant person's large relative size
+            # change costs almost nothing beside a visibility term.
+            span=(target_hi-target_lo).clamp_min(1/max(H,W)).detach()
+            occupancy = occupancy + (((lo-target_lo)/span).square().mean() + ((hi-target_hi)/span).square().mean())
             s = states[eid]
             prior = prior + (s['basis'] @ s['delta']).square().mean() + .1*s['extent'].square().mean()
             if len(s['delta']) > 2:
@@ -238,7 +243,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 # Above/on is an inequality, never exact support or hidden hand contact.
                 gap = torch.relu((top-bottom)/scale)
                 relation_loss = relation_loss + gap[gate].square().mean()
-        total = 100*occupancy + visibility + 10*depth_order + 10*relation_loss + .1*prior + .2*smooth
+        total = 10*occupancy + visibility + 10*depth_order + 10*relation_loss + .1*prior + .2*smooth
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order, above=relation_loss, prior=prior, smooth=smooth)
 
     optimizer = torch.optim.Adam(parameters, lr=.01)
@@ -283,8 +288,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     write_json(p/'report.json', dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
         producer=reference(__file__), output_scene=reference(p/'scene.json'), steps=steps, seconds=time.monotonic()-start,
         history=history, changes=changes, best_loss=best_loss,
-        weights=dict(whole_part_projection=100, source_visibility=1, ray_depth_order=10, above=10, minimum_change=.1, temporal=.2),
-        scope='Agent relations remain hypotheses; fixed visible source pixels; no contact/ownership event inferred from omitted arms',
+        weights=dict(whole_part_relative_projection=10, source_visibility=1, ray_depth_order=10, above=10, minimum_change=.1, temporal=.2),
+        scope='Agent relations remain hypotheses; fixed visible source pixels; part-relative projection prior preserves small/distant objects; no contact/ownership event inferred from omitted arms',
         metrics_role='advisory_only', automatic_acceptance=False))
     return p/'scene.json'
 

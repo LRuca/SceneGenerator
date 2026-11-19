@@ -99,5 +99,26 @@ class InteractionTests(unittest.TestCase):
             report=json.loads((args[-1]/'report.json').read_text())
             self.assertTrue(np.isfinite(report['best_loss']))
 
+    def test_fixed_occluder_conflict_does_not_expand_small_subject(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scene,a,masks,doc,args=self.fixture(Path(folder))
+            # The scene cannot satisfy visibility and projection simultaneously.
+            # Preserve useful occupancy and leave conflict for Agent analysis.
+            doc['groups'][0]['members'][1]['adjust']=[]
+            args[1].write_text(json.dumps(doc))
+            with patch('scene_baseline.scene.load_scene',return_value=(scene,None,a)), \
+                 patch('scene_baseline.scene.load_observations',return_value=(None,None,None,None,masks,['parcel','counter','background'])):
+                result=refine(*args,steps=60,device='cpu')
+            corrected=json.loads(result.read_text())
+            def bounds(s):
+                part=scene_parts(s,2)[0];M=np.asarray(part['canonical_to_world'])
+                corners=np.array(np.meshgrid(*[[-.5,.5]]*3)).reshape(3,-1).T
+                xyz=corners@M[:3,:3].T+M[:3,3]
+                pixel=xyz@a['K'][2].T;uv=pixel[:,:2]/pixel[:,2:]
+                return uv.min(0),uv.max(0)
+            lo,hi=bounds(scene);newlo,newhi=bounds(corrected)
+            drift=np.max(np.abs(np.r_[newlo-lo,newhi-hi])/np.tile(hi-lo,2))
+            self.assertLess(drift,.1)
+
 
 if __name__=='__main__':unittest.main()
