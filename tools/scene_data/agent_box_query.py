@@ -1,4 +1,4 @@
-"""Query SAM with a source-bound Agent box when text identifies the wrong object."""
+"""Query SAM with source-bound Agent image prompts after wrong text identity."""
 import argparse
 import json
 from pathlib import Path
@@ -15,9 +15,21 @@ def main():
         raise ValueError('Agent box belongs to another source/geometry')
     if not choice.get('reviewer') or not choice.get('evidence'):
         raise ValueError('Agent frame evidence required')
-    box=choice['box_xyxy'];frame=choice['frame'];eid=choice['entity']
-    if not (len(box)==4 and 0<=box[0]<box[2]<=1 and 0<=box[1]<box[3]<=1):
-        raise ValueError('Expected normalized source-image box within frame')
+    frame=choice['frame'];eid=choice['entity']
+    if 'points' in choice:
+        points=choice['points'];labels=choice['point_labels']
+        if (not points or len(points)!=len(labels) or
+            any(len(p)!=2 or any(not 0<=v<=1 for v in p) for p in points) or
+            any(type(v) is not int or v not in (0,1) for v in labels)):
+            raise ValueError('Expected normalized image points and binary labels')
+        prompt=dict(points=points,point_labels=labels,obj_id=1)
+        query='Agent image point prompts'
+    else:
+        box=choice['box_xyxy']
+        if not (len(box)==4 and 0<=box[0]<box[2]<=1 and 0<=box[1]<box[3]<=1):
+            raise ValueError('Expected normalized source-image box within frame')
+        prompt=dict(bounding_boxes=[[box[0],box[1],box[2]-box[0],box[3]-box[1]]],bounding_box_labels=[1])
+        query='Agent positive image box'
     if not eid or Path(eid).name!=eid or eid in ('.','..'):
         raise ValueError('Invalid entity identity')
     import numpy as np
@@ -34,9 +46,7 @@ def main():
     out=Path(args.out).resolve();out.mkdir(exist_ok=False);dest=out/eid;dest.mkdir()
     predictor=build_sam3_video_predictor(checkpoint_path='/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/baseline/weights/facebook/sam3/sam3.pt',gpus_to_use=[0],compile=False)
     session=predictor.handle_request(dict(type='start_session',resource_path=str(source/'sam/frames')))['session_id']
-    request=dict(type='add_prompt',session_id=session,frame_index=frame,
-                 bounding_boxes=[[box[0],box[1],box[2]-box[0],box[3]-box[1]]],
-                 bounding_box_labels=[1])
+    request=dict(type='add_prompt',session_id=session,frame_index=frame,**prompt)
     instances={}
     try:
         predictor.handle_request(request)
@@ -53,7 +63,7 @@ def main():
     masks=map_native_masks(raw,bundle['depth'].shape[1:],bundle['original_to_model'])
     np.savez_compressed(dest/'native_masks.npz',masks=raw,ids=np.array(ids,dtype='U100'))
     np.savez_compressed(dest/'masks.npz',masks=masks,ids=np.array(ids,dtype='U100'))
-    report=dict(entity=eid,query='Agent positive image box',candidate_ids=ids,
+    report=dict(entity=eid,query=query,candidate_ids=ids,
         visible_frames=masks.any((2,3)).sum(1).tolist(),data=ref(dest/'masks.npz'),
         native_data=ref(dest/'native_masks.npz'),geometry_manifest=geometry,
         agent_input=ref(supplied),source_video_sha256=choice['source_video_sha256'],
