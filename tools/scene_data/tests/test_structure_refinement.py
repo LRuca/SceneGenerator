@@ -21,6 +21,23 @@ def cameras(moving=False):
 
 
 class StructureTests(unittest.TestCase):
+    def test_single_semantic_face_uses_declared_hidden_extent(self):
+        a = cameras(moving=True)
+        up = np.array([0., -1., 0.])
+        local = np.array(list(itertools.product([-.5, .5], [-.5, .5], [.5])))
+        world = (local * [1.8, .6, .5]) @ np.diag([1., -1., -1.]) + [0, .2, 4.25]
+        spec = dict(entity='object', evidence='one exposed face',
+                    keyframes=[dict(frame=t, corners=[
+                        dict(local=v, uv=p) for v, p in zip(local, (project(world, a, t)+.5)/[128,96])])
+                        for t in [1,3]],
+                    parts=[dict(id='body', kind='box', center=[0,0,0], size=[1,1,1])],
+                    dimension_ratios=[dict(axes=[2,1], ratio=.8, evidence='hidden depth prior')])
+        old = dict(id='object', motion='static', initialization={})
+        _, report = fit_assembly(old, spec, a, up, {})
+        self.assertEqual(report['axes_without_corner_span'], [2])
+        self.assertAlmostEqual(report['world_size'][2]/report['world_size'][1], .8, places=3)
+        self.assertLess(report['corner_rms_px'], .1)
+
     def test_oriented_shared_box_recovers_faces_across_moving_camera(self):
         a=cameras(moving=True);up=np.array([0.,-1.,0.])
         base=np.diag([1.,-1.,-1.]);R=base@Rotation.from_euler('y',.6).as_matrix()

@@ -13,6 +13,40 @@ else:
 
 
 class TemporalOccupancyTests(unittest.TestCase):
+    def test_reference_frame_facing_holds_in_world_and_can_turn(self):
+        n = 5
+        a = dict(K=np.repeat(np.eye(3)[None], n, axis=0),
+                 c2w=np.repeat(np.eye(4)[None], n, axis=0))
+        a['c2w'][:, 0, 3] = np.arange(n) * .5
+        points = np.zeros((n, 4, 2))
+        points[:, 0, 0] = -a['c2w'][:, 0, 3]/4
+        up = np.array([0., -1., 0.])
+        depth = np.full(n, 4.)
+        facing = dict(keys=[dict(frame=2, offset_deg=0.)])
+        rotation = temporal.facing_rotation(facing, points, a, depth, up, 0)
+        expected = np.array([1., 0., -4.])/np.sqrt(17)
+        np.testing.assert_allclose(rotation[:, :, 0], np.repeat(expected[None], n, axis=0))
+        np.testing.assert_allclose(np.linalg.det(rotation), 1.)
+        facing = dict(keys=[dict(frame=0, offset_deg=0.), dict(frame=4, offset_deg=90.)])
+        rotation = temporal.facing_rotation(facing, points, a, depth, up, 0)
+        np.testing.assert_allclose(rotation[0, :, 0], [0, 0, -1], atol=1e-8)
+        self.assertGreater(rotation[4, 0, 0], .8)
+        self.assertGreater(rotation[4, 2, 0], 0)
+
+    def test_inferred_landmarks_stay_weak_after_propagation(self):
+        from unittest.mock import patch
+        n = 5
+        landmarks = dict(head=[.5,.3], waist=[.5,.5], knee=[.5,.6], ankle=[.5,.7])
+        spec = dict(kind='two_hinge_human', keyframes=[
+            dict(frame=2, landmarks=landmarks, inferred=['waist', 'knee', 'ankle'])])
+        a = dict(rgb=np.zeros((n, 20, 20, 3)))
+        mask = np.ones((n, 20, 20), dtype=bool)
+        with patch.object(temporal, 'track_patch', return_value=[(1, [9.5, 5.5], .5)]):
+            _, report = temporal.propagate(spec, a, mask)
+        weights = np.asarray(report['landmark_weights'])
+        np.testing.assert_allclose(weights[:, 0], [.1, .5, 1., .1, .1])
+        np.testing.assert_allclose(weights[:, 1:], .1)
+
     def test_future_measurement_revises_earlier_frames(self):
         guide=np.zeros((8,2))
         before=temporal.joint_smooth(guide,[(0,[0,0],2)])

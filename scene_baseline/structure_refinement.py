@@ -294,12 +294,21 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
     axis/=np.linalg.norm(axis)
     yaw = np.arctan2(-(base.T@axis)[2],(base.T@axis)[0])
     rotation = base@Rotation.from_euler('y',yaw).as_matrix()
-    center = np.median(points-local@np.diag(np.maximum(np.linalg.norm(affine[:3],axis=1),1e-4))@rotation.T,axis=0)
     size = np.maximum(np.linalg.norm(affine[:3],axis=1),np.median(a['depth'])*.005)
     scale=float(np.median(a['depth']))
-    # A semantic radial primitive cannot inherit a nearly zero depth axis from
-    # a silhouette. Explicit Agent ratios resolve only unobserved dimensions.
     ratios=spec.get('dimension_ratios',[])
+    # A coordinate constant across all observed corners is indistinguishable
+    # from a translation. Initialize its size from a declared ratio when the
+    # other axis is observed, rather than treating the affine floor as evidence.
+    observed_axes = np.ptp(local, axis=0) > 1e-6
+    initial_size = size.copy()
+    for ratio in ratios:
+        i, j = ratio['axes']
+        if not observed_axes[i] and observed_axes[j]:
+            initial_size[i] = size[j] * ratio['ratio']
+        if observed_axes[i] and not observed_axes[j]:
+            initial_size[j] = size[i] / ratio['ratio']
+    center = np.median(points - (local * initial_size) @ rotation.T, axis=0)
     def decode(value):
         return value[:3]*scale,base@Rotation.from_euler('y',value[3]).as_matrix(),np.exp(value[4:])*scale
     def residual(value):
@@ -308,7 +317,7 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
         for t in np.unique(frames):
             gate=frames==t;predicted[gate]=project(world[gate],a,t)
         terms=[((predicted-pixels)/max(h,w)).ravel(),
-               (value[4:]-np.log(size/scale))*.006]
+               (value[4:]-np.log(initial_size/scale))*.006]
         if surface_points is None:
             terms.append(((world-points)/scale*(.5 if depth_plane is not None else .035)).ravel())
         else:
@@ -320,7 +329,7 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
         for ratio in ratios:
             i,j=ratio['axes'];terms.append(np.atleast_1d((value[4+i]-value[4+j]-np.log(ratio['ratio']))*.1))
         return np.concatenate(terms)
-    initial=np.r_[center/scale,yaw,np.log(size/scale)]
+    initial=np.r_[center/scale,yaw,np.log(initial_size/scale)]
     solved=least_squares(residual,initial,max_nfev=150,loss='soft_l1',f_scale=.01)
     c,R,size=decode(solved.x);pose=np.eye(4);pose[:3,:3]=R;pose[:3,3]=c
     parts=[]
@@ -346,7 +355,7 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
                 corner_pixels=pixels.tolist(),corner_frames=frames.tolist(),corner_local=local.tolist(),
                 depth_anchor='attached_layout_surface' if depth_plane is not None else ('unoccluded_source_region_plane' if surface_points is not None else 'weak_corner_depth'),
                 attachment=spec.get('attachment'),
-                dimension_ratios=ratios,
+                dimension_ratios=ratios,axes_without_corner_span=np.flatnonzero(~observed_axes).tolist(),
                 evidence_status='Agent corner estimates; source depth approximate and hidden thickness unverified',automatic_acceptance=False)
     return updated,report
 
@@ -360,14 +369,36 @@ def refine(scene_path, hypothesis_path, source_video, out):
     start=time.monotonic();p=new_run(out)
     scene,a,camera_report=prepare_camera(scene,original,doc['camera'],binding)
     with np.load(verify(read_json(verify(scene['masks_manifest']))['data'])) as z:
-        excluded=z['masks'].any(axis=0)
-    up=np.asarray(scene['ground_normal']);layouts=[];plane_reports=[]
+        masks=z['masks']
+        excluded=masks.any(axis=0)
+        mask_index={eid: i for i, eid in enumerate(z['ids'].tolist())}
+    initial_up=np.asarray(scene['ground_normal'])
+    up=initial_up;layouts=[];plane_reports=[]
     # Ground supplies a common vertical; walls may be constrained perpendicular.
     for spec in sorted(doc.get('layout',[]),key=lambda s:s['role']!='ground'):
         entity,normal,report=layout_surface(spec,a,excluded,up,binding)
         if spec['role']=='ground':
             up=normal;scene['ground_normal']=up.tolist()
         layouts.append(entity);plane_reports.append(report)
+    refitted=[]
+    if a is not original or not np.allclose(up, initial_up):
+        from .initialize_v21 import fit_spatial_human
+        spatial = {}
+        for entity in scene['entities']:
+            note = entity['initialization']
+            facing = note.get('facing', {})
+            if facing.get('status') not in ('source_hypothesis', 'unresolved'):
+                continue
+            binding_path = note['spatial_hypotheses']['path']
+            if binding_path not in spatial:
+                spatial[binding_path] = {e['id']: e for e in read_json(verify(note['spatial_hypotheses']))['entities']}
+            eid = entity['id']
+            spec = dict(spatial[binding_path][eid], facing=facing)
+            poses, parts, deformation, lift, direction = fit_spatial_human(
+                spec, note['temporal_occupancy'], a, masks[mask_index[eid]], up)
+            entity.update(entity_to_world=poses.tolist(), parts=parts, deformation=deformation)
+            note.update(spatial_lift=lift, facing=direction)
+            refitted.append(eid)
     replacements={};shape_reports=[];entities={e['id']:e for e in scene['entities']}
     for spec in doc.get('shapes',[]):
         depth_plane=None
@@ -389,7 +420,8 @@ def refine(scene_path, hypothesis_path, source_video, out):
     validate_scene(scene,n);write_json(p/'scene.json',scene)
     report=dict(schema='scene_baseline.structure_report.v1',input_scene=reference(scene_path),hypotheses=binding,
                 source_video=reference(source_video),producer=reference(__file__),camera=camera_report,
-                layout=plane_reports,assemblies=shape_reports,seconds=time.monotonic()-start,automatic_acceptance=False,
+                layout=plane_reports,assemblies=shape_reports,facing_refitted=refitted,
+                seconds=time.monotonic()-start,automatic_acceptance=False,
                 source_arrays_modified=False,synthetic_masks_created=False)
     write_json(p/'report.json',report)
     return p/'scene.json'

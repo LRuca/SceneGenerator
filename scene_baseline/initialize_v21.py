@@ -15,6 +15,34 @@ from .storage import reference,verify,read_json,write_json,new_run
 from .articulated_proxy_v15 import human_transforms,SCHEMA,HUMAN_IDS,HUMAN_KINDS
 
 
+def fit_spatial_human(spec, trajectory, a, mask, up, legacy_rotation=None):
+    from .temporal_occupancy import facing_rotation, lift_human, visible_depth
+
+    points = np.asarray(trajectory['landmarks_uv'])
+    weights = np.asarray(trajectory['landmark_weights'])
+    facing = spec.get('facing')
+    depth = visible_depth(a, mask)
+    direction = dict(status='legacy_prior')
+    if facing is not None:
+        anchor = max(spec['keyframes'], key=lambda key: ('head' not in key.get('inferred', []), mask[key['frame']].sum()))
+        legacy_rotation = facing_rotation(facing, points, a, depth, up, anchor['frame'])
+        direction = dict(facing, status='source_hypothesis' if facing.get('keys') else 'unresolved',
+                         reference_frames=[k['frame'] for k in facing.get('keys', [])] or [anchor['frame']])
+    roots, height, values, lift = lift_human(points, spec, a, mask, legacy_rotation, weights, depth)
+    angles = torch.as_tensor(values, dtype=torch.float64)
+    local, _ = human_transforms(torch.tensor(height, dtype=torch.float64), angles)
+    poses = np.tile(np.eye(4), (len(points), 1, 1))
+    poses[:, :3, :3] = legacy_rotation
+    poses[:, :3, 3] = roots
+    parts = [dict(id=name, kind=kind, canonical_to_entity=local[0, j].tolist())
+             for j, (name, kind) in enumerate(zip(HUMAN_IDS, HUMAN_KINDS))]
+    deformation = dict(schema=SCHEMA, part_ids=HUMAN_IDS, part_kinds=HUMAN_KINDS,
+        part_to_entity=local.tolist(), joint_names=['knee', 'waist'],
+        joint_angles=values.tolist(), body_height=height,
+        state_source=['agent_hypothesis_bidirectional_observations_joint_reprojection']*len(points))
+    return poses, parts, deformation, lift, direction
+
+
 def initialize(plan_path,out):
     d=read_json(plan_path);gm=verify(d['geometry']);_,a=load_bundle(gm);n,H,W=a['depth'].shape;p=new_run(out)
     allowed={'schema','actor','evidence','geometry','entities','relations','hinge_evidence_model','spatial_hypotheses'}
@@ -84,23 +112,24 @@ def initialize(plan_path,out):
             parts=[makepart('support_surface','box',[0,-thickness/2,0],[hi[0]-lo[0],thickness,hi[2]-lo[2]])]
             note['priors']=['hidden slab thickness is a bounded generic prior']
         elif rep=='two_hinge_human' and eid in spatial:
-            from .temporal_occupancy import propagate,lift_human
+            from .temporal_occupancy import propagate
             if spatial[eid]['kind']!=rep:raise ValueError('Spatial hypothesis representation differs')
-            orient=spec.get('facing','image_right')
-            if orient=='camera':
-                bodyR=R@np.array([[0.,0.,1.],[0.,1.,0.],[-1.,0.,0.]])
-            elif orient=='image_right':bodyR=R
-            elif orient=='image_left':bodyR=R@np.diag([-1,1,-1])
-            else:raise ValueError('Unsupported semantic facing')
-            points,trajectory=propagate(spatial[eid],a,q)
-            roots,height,values,lift=lift_human(points,spatial[eid],a,q,bodyR)
-            angles=torch.as_tensor(values,dtype=torch.float64)
-            local,_=human_transforms(torch.tensor(height,dtype=torch.float64),angles)
-            T=np.tile(np.eye(4),(n,1,1));T[:,:3,:3]=bodyR;T[:,:3,3]=roots;motion='deformable'
-            parts=[dict(id=name,kind=kind,canonical_to_entity=local[0,j].tolist()) for j,(name,kind) in enumerate(zip(HUMAN_IDS,HUMAN_KINDS))]
-            deformation=dict(schema=SCHEMA,part_ids=HUMAN_IDS,part_kinds=HUMAN_KINDS,part_to_entity=local.tolist(),joint_names=['knee','waist'],joint_angles=angles.tolist(),body_height=height,state_source=['agent_hypothesis_bidirectional_observations_joint_reprojection']*n)
+            bodyR = None
+            if 'facing' not in spatial[eid] and 'facing' in spec:
+                orient=spec['facing']
+                if orient=='camera':
+                    bodyR=R@np.array([[0.,0.,1.],[0.,1.,0.],[-1.,0.,0.]])
+                elif orient=='image_right':bodyR=R
+                elif orient=='image_left':bodyR=R@np.diag([-1,1,-1])
+                else:raise ValueError('Unsupported semantic facing')
+            human = spatial[eid]
+            if bodyR is None and 'facing' not in human:
+                human = dict(human, facing=dict(evidence='Facing unspecified in spatial and scene plans'))
+            _,trajectory=propagate(human,a,q)
+            T,parts,deformation,lift,direction=fit_spatial_human(human,trajectory,a,q,up,bodyR)
+            motion='deformable'
             note.update(coordinate_source='source-bound agent image hypothesis plus bidirectional visible tracks',
-                spatial_hypotheses=d['spatial_hypotheses'],temporal_occupancy=trajectory,spatial_lift=lift,
+                spatial_hypotheses=d['spatial_hypotheses'],temporal_occupancy=trajectory,spatial_lift=lift,facing=direction,
                 priors=['shared body segment proportions','agent coarse key poses including offscreen hypotheses','hidden depth is approximate'],
                 whole_shape_inference='coarse body evidence and later frames; no mandatory complete head')
         elif rep=='two_hinge_human':

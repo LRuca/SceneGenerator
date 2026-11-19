@@ -32,6 +32,17 @@ def validate(document, geometry, shape, entity_ids):
         frames = [k['frame'] for k in keys]
         if not frames or frames != sorted(set(frames)) or any(type(t) is not int or not 0 <= t < n for t in frames):
             raise ValueError('Spatial keyframe indices')
+        if 'facing' in entity:
+            facing = entity['facing']
+            directions = facing.get('keys', [])
+            direction_frames = [k['frame'] for k in directions]
+            if (entity['kind'] != 'two_hinge_human' or not facing.get('evidence')
+                or direction_frames != sorted(set(direction_frames))
+                or any(type(t) is not int or not 0 <= t < n for t in direction_frames)
+                or any(not np.isfinite(k['offset_deg']) or abs(k['offset_deg']) > 180 for k in directions)):
+                raise ValueError('Facing needs evidence and ordered camera-relative direction keys')
+            if not set(facing.get('review_with', [])) <= set(entity_ids) - {entity['id']}:
+                raise ValueError('Facing review context must reference another scene entity')
         for key in keys:
             if not key.get('evidence'):
                 raise ValueError('Spatial keyframes need source-frame evidence')
@@ -132,17 +143,23 @@ def propagate(spec, a, mask):
     keys = spec['keyframes']
     frames = [k['frame'] for k in keys]
     names = ['anchor'] if spec['kind'] == 'box' else LANDMARKS
-    tracks, counts = [], {}
+    tracks, counts, confidence = [], {}, []
     for name in names:
         values = [(np.asarray(k['anchor'] if name == 'anchor' else k['landmarks'][name])*[w, h]-.5) for k in keys]
         guide = interpolate(frames, values, n)
         observations = []
+        weights = np.full(n, .1)
         for key, point in zip(keys, values):
             inferred = name in key.get('inferred', [])
             observations.append((key['frame'], point, 2. if inferred else 20.))
             if not inferred:
-                observations += track_patch(gray, mask, key['frame'], point)
+                weights[key['frame']] = 1.
+                tracked = track_patch(gray, mask, key['frame'], point)
+                for t, _, weight in tracked:
+                    weights[t] = max(weights[t], weight)
+                observations += tracked
         tracks.append(joint_smooth(guide, observations))
+        confidence.append(weights)
         counts[name] = len(observations)-len(keys)
     points = np.stack(tracks, 1)
     report = dict(keyframes=frames, track_observations=counts,
@@ -162,6 +179,7 @@ def propagate(spec, a, mask):
             whole_center_policy='tracked visible anchor plus agent complete-occupancy offset; future keys constrain earlier frames')
         return boxes, report
     report['landmarks_uv'] = points.tolist()
+    report['landmark_weights'] = np.stack(confidence, axis=1).tolist()
     return points, report
 
 
@@ -240,22 +258,50 @@ def body_landmarks(height, angles):
     return np.stack([head, waist, knee, ankle], 1)
 
 
-def lift_human(points, spec, a, mask, rotation):
+def facing_rotation(facing, points, a, depth, up, fallback_frame):
+    """Resolve reference-frame directions once, then interpolate world yaw."""
+    n = len(points)
+    reference_keys = facing.get('keys') or [dict(frame=fallback_frame, offset_deg=0.)]
+    heads = unproject(points[:, 0], depth, a)
+    reference = a['c2w'][0, :3, 0].copy()
+    reference -= up * (reference @ up)
+    reference /= np.linalg.norm(reference)
+    transverse = np.cross(up, reference)
+    headings = []
+    for key in reference_keys:
+        t = key['frame']
+        toward = a['c2w'][t, :3, 3] - heads[t]
+        toward -= up * (toward @ up)
+        if np.linalg.norm(toward) < 1e-8:
+            toward = np.cross(a['c2w'][t, :3, 0], up)
+        toward /= np.linalg.norm(toward)
+        offset = np.deg2rad(key['offset_deg'])
+        front = np.cos(offset) * toward + np.sin(offset) * np.cross(up, toward)
+        headings.append(np.arctan2(front @ transverse, front @ reference))
+    yaw = np.interp(np.arange(n), [k['frame'] for k in reference_keys], np.unwrap(headings))
+    front = np.cos(yaw[:, None]) * reference + np.sin(yaw[:, None]) * transverse
+    # Local +X points from hips to knees for a positive seated knee angle.
+    return np.stack([front, np.broadcast_to(up, front.shape), np.cross(front, up)], axis=-1)
+
+
+def lift_human(points, spec, a, mask, rotation, landmark_weights=None, depth=None):
     n, h, w = mask.shape
-    depth = visible_depth(a, mask)
+    depth = visible_depth(a, mask) if depth is None else depth
     roots0 = unproject(points[:, 3], depth, a)
     shin = np.linalg.norm(points[:, 2]-points[:, 3], axis=1)
     height0 = float(np.median(shin*depth/a['K'][:, 1, 1])/.26)
     keys = spec['keyframes'];frames = [k['frame'] for k in keys]
     angles0 = interpolate(frames, [k['angles'] for k in keys], n)
     scale = np.median(depth)
+    rotations = np.broadcast_to(rotation, (n, 3, 3))
+    weights = np.ones((n, 4, 1)) if landmark_weights is None else np.sqrt(np.asarray(landmark_weights)[..., None])
     initial = np.r_[np.log(height0), np.c_[roots0, angles0].ravel()]
     def residual(value):
         height = np.exp(value[0]);state = value[1:].reshape(n, 5)
         local = body_landmarks(height, state[:, 3:])
-        world = local@rotation.T+state[:, None, :3]
+        world = np.einsum('nij,npj->npi', rotations, local)+state[:, None, :3]
         uv = project(world, a)
-        error = np.c_[((uv-points)/max(h, w)).reshape(n, -1),
+        error = np.c_[((uv-points)*weights/max(h, w)).reshape(n, -1),
                       (state[:, :3]-roots0)/scale*.08, (state[:, 3:]-angles0)*.025]
         delta = np.diff(state, n=2, axis=0)/np.array([scale, scale, scale, 1., 1.])
         return np.r_[error.ravel(), (value[0]-np.log(height0))*.1, delta.ravel()*.2]
@@ -265,7 +311,8 @@ def lift_human(points, spec, a, mask, rotation):
     fit = least_squares(residual, initial, bounds=(lower, upper),
         jac_sparsity=_sparsity(n, 1, 5, 13, 1), max_nfev=80, loss='soft_l1', f_scale=.025)
     state = fit.x[1:].reshape(n, 5);height = float(np.exp(fit.x[0]))
-    uv = project(body_landmarks(height, state[:, 3:])@rotation.T+state[:, None, :3], a)
+    world = np.einsum('nij,npj->npi', rotations, body_landmarks(height, state[:, 3:]))+state[:, None, :3]
+    uv = project(world, a)
     return state[:, :3], height, state[:, 3:], dict(lift='joint coarse body reprojection with shared segment lengths and weak depth/pose priors',
         evaluations=fit.nfev, projected_landmarks_uv=uv.tolist(),
         reprojection_rms=float(np.sqrt(np.mean(((uv-points)/max(h, w))**2))),
