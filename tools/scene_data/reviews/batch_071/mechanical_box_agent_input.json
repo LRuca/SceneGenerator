@@ -1,0 +1,22 @@
+{
+  "reviewer": "Codex actual visual/temporal review",
+  "decision": "accept",
+  "inspected": [
+    "source_video",
+    "comparison",
+    "render/comparison.mp4"
+  ],
+  "analysis": "Inspected every decoded source and synchronized comparison frame through ordered contact pages. One box remains supported on the tabletop; the lid begins closed, opens at the rear hinge and stays open without reclosing. Source/proxy framing, width, base height and event phases are useful for coarse downstream control. Approximate tabletop slab/hidden depth and a brief tiny initial lid-angle fluctuation are tolerated. No optimization was required for this articulated-only proposal.",
+  "source_prompt_assessment": "Source realizes closed→open→hold. Opening begins around f16 and reaches near upright around f28; proxy begins its substantive opening around f17 and becomes upright slightly sooner, around f24–26. Minor timing difference is retained.",
+  "observations": [
+    "f0–15: closed/near-closed box; both source and proxy maintain fixed base.",
+    "f16–27: rear-attached lid lifts progressively.",
+    "f28–48: lid stays open; no unexplained terminal closure.",
+    "All named objects remain visible, no person or extra object appears."
+  ],
+  "uncertainties": [
+    "Single-view hidden depth and exact hinge angle remain approximate.",
+    "Inspection uses every-frame contact pages, not real-time playback."
+  ],
+  "control_prompt": "生成一个连续4秒的写实产品展示镜头：一只橡木收纳盒放在木桌上，盒盖由隐藏电机缓慢抬起，露出空的深色内部，随后保持打开直到结束。视频1是场面调度草图：带活动盖板的盒体代表同一只收纳盒，平面代表桌面；沿用其构图、相对大小、支撑关系和盒盖运动，盒底保持静止，盒盖始终连接后侧铰链。图片1给出木盒的真实外形与木纹，图片2只给出桌面材质；图片独立提供外观，不提供空间摆放。还原有厚度的木板、盒内空间和自然光影，避免把盒体理解成实心色块。固定相机，无人物、手、额外物体、文字、水印或音频。最终画面不保留代理颜色或草图背景。"
+}

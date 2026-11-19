@@ -1,0 +1,24 @@
+{
+  "reviewer": "Codex actual visual/temporal review",
+  "decision": "accept",
+  "inspected": [
+    "source_video",
+    "comparison",
+    "render/comparison.mp4",
+    "observations/candidate_contact.jpg"
+  ],
+  "analysis": "Inspected all49 source frames and all49 synchronized source/white/identity comparison frames as contact pages after one same-source semantic query repair. The foreground vehicle proxy moves left→right, covers the lower part of the rear stationary box as it passes, then holds on the right. The two boxes remain distinct. No exact truck silhouette is needed: natural wheels/body are assigned to text and appearance. Proxy depth/height and margins are approximate, with slightly stronger occlusion and a large support slab, but shot intent remains usable. Accept for downstream coarse control without another fit.",
+  "source_prompt_assessment": "Requested motion and terminal stop are present. Original source full-visibility requirement failed at f0–5; the actual control prompt explicitly describes entering from the left edge. This relabeling does not erase original instruction failure.",
+  "observations": [
+    "f0–5: truck is cropped by left edge in source and proxy.",
+    "f6–27: truck moves continuously left→right in front of blue box; no identity swap.",
+    "f28–48: source and proxy vehicle remain near the right final position; rear box stays in place.",
+    "Repair used yellow toy truck at f24, yielding one car identity, with no new source or geometry generation."
+  ],
+  "uncertainties": [
+    "Small camera/scale wobble from predicted geometry remains; fixed camera is a target rather than recovered calibration truth.",
+    "Proxy body height and occlusion are approximate; downstream must generate real vehicle shape from the reference.",
+    "Inspected contact pages, not real-time playback."
+  ],
+  "control_prompt": "生成一个连续4秒的写实桌面镜头：黄色玩具送货车起初从画面左边缘驶入，从左向右经过后方静止的蓝色文具盒，随后停住，结尾保持停止。视频1是场面调度草图：前方移动色块代表玩具车，后方静止盒体代表文具盒，平面代表木桌；沿用其构图、相对大小、前后遮挡和移动轨迹。图片1给出玩具车的真实外形与材质，图片2给出文具盒外观，图片3给出桌面材质；图片各自独立，不提供摆放位置。把移动代理生成为带车身与车轮的完整玩具车，车轮随行驶自然转动并接触桌面。固定相机，车辆完整驶入后保持在画面内，身份一致，无额外物体、文字、水印或音频。最终画面不保留代理色块、直角占位体或草图背景。"
+}

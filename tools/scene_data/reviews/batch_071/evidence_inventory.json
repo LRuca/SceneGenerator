@@ -1,0 +1,590 @@
+{
+  "evidence/mechanical_wooden_box_open/acceptance.json": {
+    "sha256": "b79a8ec0135d089004d6b8aeca828bf097a8acec6aa7a904d9d74c433d6377c0",
+    "bytes": 1682
+  },
+  "evidence/mechanical_wooden_box_open/agent_decision.json": {
+    "sha256": "0905617c488136dcb8e6cb0063ac9185d4e61df2a19e62bb474260a42efa01ca",
+    "bytes": 2563
+  },
+  "evidence/mechanical_wooden_box_open/agent_review_packet.json": {
+    "sha256": "493108e406628eb40656f2ea89b22d2425b462f0491ee9a496221c6d1d6fcef2",
+    "bytes": 27639
+  },
+  "evidence/mechanical_wooden_box_open/components.json": {
+    "sha256": "34b1319883a55b30776300d9234adeb44248687b829f2f122964884b67fac5f0",
+    "bytes": 12396
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/acceptance.json": {
+    "sha256": "31e4b57d05bf73d1cff898fef67aac659ff8226be16281da739856c617b672f0",
+    "bytes": 1975
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/agent_decision.json": {
+    "sha256": "0905617c488136dcb8e6cb0063ac9185d4e61df2a19e62bb474260a42efa01ca",
+    "bytes": 2563
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/agent_review_packet.json": {
+    "sha256": "493108e406628eb40656f2ea89b22d2425b462f0491ee9a496221c6d1d6fcef2",
+    "bytes": 27639
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/appearance_contact.jpg": {
+    "sha256": "0af3dc3e3735c8f37b0fdb61fd4946135181a3d5db608372cce0e19339143e0d",
+    "bytes": 9076
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/conditioning_lineage/edge_1/expected.mp4": {
+    "sha256": "de65c45f9dfd1409c1ce209c2db8f4104a7e3b56f3fa4d3e1a783ed5be14e526",
+    "bytes": 143066
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/conditioning_lineage/native_0/expected.mp4": {
+    "sha256": "75359485790d14b849415b06b3f4103aa53e0a9902250e336d9388dedd231f9d",
+    "bytes": 34113
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/conditioning_lineage/quality.json": {
+    "sha256": "b28492591108c365581b204affc84976c5320c0b78a3b745bcc2b8b1b935ee6a",
+    "bytes": 43834
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/generated.mp4": {
+    "sha256": "79de81648bf3695ce77194b06fd17cc5f945ee405557ac10fbb9373239dba684",
+    "bytes": 2148848
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/generated_artifact.json": {
+    "sha256": "5e20c068c89cee7464709ac4e5362cd26165654dc7783b4342533a746d5554eb",
+    "bytes": 104
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/generation_status.json": {
+    "sha256": "5f64d61a8e315ea2bb8d86586091e4e8afd91c18e364f655dee22acb6bb220fd",
+    "bytes": 340
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/manifest.json": {
+    "sha256": "d0a7377ad0c93453bed131f4755c3af9329f7103d5da510279bf9b0e6e991db5",
+    "bytes": 4575
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/prompt.txt": {
+    "sha256": "a12a776b2df0fbf2fc8e90cb0a33aac702261243498cad453597afae3d2221ab",
+    "bytes": 757
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/provider_history/1795068106777212000.json": {
+    "sha256": "76c741cc5d0d6c5bef18de57fef27152a2287df24a8fb7e92f89341239cf9a53",
+    "bytes": 218
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/provider_history/1795068136952835000.json": {
+    "sha256": "fb1f555450b733a1da9bc94eaba00e5bc4ec91536302f5fcb3a310ed373f9028",
+    "bytes": 218
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/provider_history/1795068156756503000.json": {
+    "sha256": "1859d9466bee2e397288207ce6fc64167ca2b17fc279693b6cac7ec01dad398f",
+    "bytes": 217
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/provider_history/1795068240937211000.json": {
+    "sha256": "61b064b4021b529d9e71c9423996af1e914287fc98ab14eaa2dcd9546888f76c",
+    "bytes": 216
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/provider_history/1795068271104080000.json": {
+    "sha256": "eee9332f0dafd5787d6c9575865dcf0fe2b047b638f42464d50f20e0dfd3b118",
+    "bytes": 216
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/provider_history/1795068290931900000.json": {
+    "sha256": "526dfb4dc56cfb5a8171df679d593f44e089cac4c89ff2cf9be9eff6fc7247ab",
+    "bytes": 217
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/provider_history/1795068369990108000.json": {
+    "sha256": "b9cb0742a1c188d073d363333d3ec04f255a701f1341bd4f9937dbcf337b4ba7",
+    "bytes": 217
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/provider_history/1795068400194734000.json": {
+    "sha256": "5f64d61a8e315ea2bb8d86586091e4e8afd91c18e364f655dee22acb6bb220fd",
+    "bytes": 340
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/references/01_case_appearance_only.png": {
+    "sha256": "60bac83071317d1a35ea92ee682c89fcab47b1af0e3f6a74c4d0d5118a26b4fd",
+    "bytes": 217632
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/references/02_table_material_only.png": {
+    "sha256": "feaf76af6f2b57af30d30fc68ed2502ad3a8ac6bed56ef15845e7acd8497800e",
+    "bytes": 20810
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/seedance_task.json": {
+    "sha256": "73db24b9c4632e0077875089fb87a11e3aee90beed08959b6f53847979b4459a",
+    "bytes": 74
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/submission_attempt.json": {
+    "sha256": "781bacf5fcca87f6c891556a4d8ae816a1d709e15484783ab73df5fd80234616",
+    "bytes": 176
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/video_attachment.json": {
+    "sha256": "08dd9f3b57ddd6361e262c49a3bf47438a4b211df417479192d78f0df09b5cf6",
+    "bytes": 155
+  },
+  "evidence/mechanical_wooden_box_open/conditioning/white_model_reference.mp4": {
+    "sha256": "de65c45f9dfd1409c1ce209c2db8f4104a7e3b56f3fa4d3e1a783ed5be14e526",
+    "bytes": 143066
+  },
+  "evidence/mechanical_wooden_box_open/end_to_end_comparison.jpg": {
+    "sha256": "e75a88883bcd44225dcc17dc618f31d1dcfac04530cac503a22e84664e81cb66",
+    "bytes": 48088
+  },
+  "evidence/mechanical_wooden_box_open/end_to_end_comparison.mp4": {
+    "sha256": "37b4bdad4e5c346765bb86ce15e3d4ce74621ebfdc78890555730c791d3095e6",
+    "bytes": 471896
+  },
+  "evidence/mechanical_wooden_box_open/fit/report.json": {
+    "sha256": "63f96f5a45900bfa689e7e94accd44e933eb19dd367e0d674797da6b5dd5a4b3",
+    "bytes": 85
+  },
+  "evidence/mechanical_wooden_box_open/inspection/comparison/decode_receipt.json": {
+    "sha256": "1f65f7d2897c2297f878b3a178bcb707ef9d2463a169aba66aa2602cdb494a70",
+    "bytes": 1184
+  },
+  "evidence/mechanical_wooden_box_open/inspection/comparison/frames_000_013.jpg": {
+    "sha256": "803bc68b29b1c9c9d9ce56dec628a426fbef74a19aa36be496fcd49535fdbe1d",
+    "bytes": 279660
+  },
+  "evidence/mechanical_wooden_box_open/inspection/comparison/frames_014_027.jpg": {
+    "sha256": "fc22fb82268c7596e41f8908f63f49949a67f744a2088d1e3b8109b3becdf968",
+    "bytes": 303598
+  },
+  "evidence/mechanical_wooden_box_open/inspection/comparison/frames_028_041.jpg": {
+    "sha256": "629fbf2b97809b7a7fb58053d3c73cef1b4ec115442893cb29675f859761c775",
+    "bytes": 321519
+  },
+  "evidence/mechanical_wooden_box_open/inspection/comparison/frames_042_048.jpg": {
+    "sha256": "34780ec64b6c3f2938b42baa3606d6fd6d8096af432e9a4b264007f75e0602c4",
+    "bytes": 165349
+  },
+  "evidence/mechanical_wooden_box_open/inspection/generated/decode_receipt.json": {
+    "sha256": "93cdd6ad3873b9013941bbae6b56a016363f6f542cc35626e6256affbd52287f",
+    "bytes": 1186
+  },
+  "evidence/mechanical_wooden_box_open/inspection/generated/frames_000_027.jpg": {
+    "sha256": "29c7572adf0653088ab0748048a9d89e743fc1b69306bfacc12e601d8f5587d0",
+    "bytes": 244812
+  },
+  "evidence/mechanical_wooden_box_open/inspection/generated/frames_028_055.jpg": {
+    "sha256": "997154a31326a6426fd868bce68df263cb2233310ef03bd2eb167bac8fed72a3",
+    "bytes": 252371
+  },
+  "evidence/mechanical_wooden_box_open/inspection/generated/frames_056_083.jpg": {
+    "sha256": "070554762cda1f62eb97382479c9c48c8464029cbb10dbdb45a02d14a1589934",
+    "bytes": 254190
+  },
+  "evidence/mechanical_wooden_box_open/inspection/generated/frames_084_096.jpg": {
+    "sha256": "a29b5483d241033337698640ca97e8ef1d9c405ef9abc37c99cbfd98240b12fc",
+    "bytes": 118799
+  },
+  "evidence/mechanical_wooden_box_open/inspection/source/decode_receipt.json": {
+    "sha256": "50b93327079112768a64c077a0b72b13f1009b15bdddce5f993dccc5a8e0efc3",
+    "bytes": 839
+  },
+  "evidence/mechanical_wooden_box_open/inspection/source/frames_000_027.jpg": {
+    "sha256": "b6d333861c015c02dfde157c14fe2dfdb0c479c6f674a8b53b395ede84358e33",
+    "bytes": 296699
+  },
+  "evidence/mechanical_wooden_box_open/inspection/source/frames_028_048.jpg": {
+    "sha256": "4580b298c9a8835fe43e93bc21e26ffd5c753151a1363119c132b556ff157299",
+    "bytes": 275315
+  },
+  "evidence/mechanical_wooden_box_open/inspection/white/decode_receipt.json": {
+    "sha256": "121f982c2afd81630d445de33620eee93309f1bc0fd281d8e7706f1af9e36cca",
+    "bytes": 817
+  },
+  "evidence/mechanical_wooden_box_open/inspection/white/frames_000_027.jpg": {
+    "sha256": "0cd7a34bc04b44b12c5f6697c4d5edb4b1b1fad993106d16ff08d80d99f02556",
+    "bytes": 176043
+  },
+  "evidence/mechanical_wooden_box_open/inspection/white/frames_028_048.jpg": {
+    "sha256": "0111975c965ae0f2836fd71a961e013319d53f7f4580483d183d109da5e7168a",
+    "bytes": 142715
+  },
+  "evidence/mechanical_wooden_box_open/mechanical_wooden_box_open_n50/rgb.mp4": {
+    "sha256": "7a028ec17a6126d0b191d398044210bafe4589d4f35a72d6aa38ac9a0525666e",
+    "bytes": 524560
+  },
+  "evidence/mechanical_wooden_box_open/mechanical_wooden_box_open_n50/run.json": {
+    "sha256": "5da7b1853898400cb43eb8759e75dee9bce1a45620475c2515ea4f90440f32bd",
+    "bytes": 4903
+  },
+  "evidence/mechanical_wooden_box_open/mechanical_wooden_box_open_n50/sam/candidate_contact.jpg": {
+    "sha256": "3e5876b2cc710c7b3661b4f169bda31e8eddf75c6eba46211029bf83e9990ddb",
+    "bytes": 86339
+  },
+  "evidence/mechanical_wooden_box_open/mechanical_wooden_box_open_n50/sam/case/attempts/00/manifest.json": {
+    "sha256": "e96782e926c5b11bfc2718927155acf104107f764fd7a8556f1a44b99ba0225f",
+    "bytes": 1822
+  },
+  "evidence/mechanical_wooden_box_open/mechanical_wooden_box_open_n50/sam/case/manifest.json": {
+    "sha256": "3d68b392226922ed1deccdb1252229ef275fa855df14cfe6a194e2f08337a0db",
+    "bytes": 1680
+  },
+  "evidence/mechanical_wooden_box_open/mechanical_wooden_box_open_n50/sam/lid/attempts/00/manifest.json": {
+    "sha256": "ac74d06ab9f32881213d0334cf61060049c4305b92958d13d5b7a598ac8d0ac4",
+    "bytes": 2006
+  },
+  "evidence/mechanical_wooden_box_open/mechanical_wooden_box_open_n50/sam/lid/manifest.json": {
+    "sha256": "4f99f999214b9383ddeb3b05fc588ee12650d535914b3cd7fb76b2ceef62e03a",
+    "bytes": 1858
+  },
+  "evidence/mechanical_wooden_box_open/mechanical_wooden_box_open_n50/sam/summary.json": {
+    "sha256": "1434523b0489359ea9bbb68a03d954107a02945274c98bfca3fbbae9ea435b72",
+    "bytes": 5799
+  },
+  "evidence/mechanical_wooden_box_open/mechanical_wooden_box_open_n50/sam/table/attempts/00/manifest.json": {
+    "sha256": "acf4197a70990f8a6e227c25937150967a57384b5a9da7393adcd7650b7e2a53",
+    "bytes": 1827
+  },
+  "evidence/mechanical_wooden_box_open/mechanical_wooden_box_open_n50/sam/table/manifest.json": {
+    "sha256": "81c8288ecd0bef3e51c48331edb4bfb0c95e321ddd2d4560e9946cc402ab1798",
+    "bytes": 1689
+  },
+  "evidence/mechanical_wooden_box_open/render/comparison.mp4": {
+    "sha256": "0c0a95b4e2d89969e976ab8a309052111d6bb02c8c288adbf705ee02dcb17abf",
+    "bytes": 180520
+  },
+  "evidence/mechanical_wooden_box_open/render/contact.jpg": {
+    "sha256": "7dd6fcbccca7d172e0b60c1c1c5f408bd4e6a0ae39a86064e6ea90a757796689",
+    "bytes": 112216
+  },
+  "evidence/mechanical_wooden_box_open/render/identity.mp4": {
+    "sha256": "75359485790d14b849415b06b3f4103aa53e0a9902250e336d9388dedd231f9d",
+    "bytes": 34113
+  },
+  "evidence/mechanical_wooden_box_open/render/render_review.json": {
+    "sha256": "79db4257ba8026b581a92b011c4397be4b470a92286f815b559288899157519f",
+    "bytes": 6004
+  },
+  "evidence/mechanical_wooden_box_open/render/white.mp4": {
+    "sha256": "b5e1581476b535c0ed24c3551bf177ace58f17252c5f6234a64852d13d64c00c",
+    "bytes": 23670
+  },
+  "evidence/mechanical_wooden_box_open/result.json": {
+    "sha256": "bd8835ad18813d42f3d429c7d53d75a4a3783e1d18d5829b6878a6b3f5388703",
+    "bytes": 1820
+  },
+  "evidence/mechanical_wooden_box_open/review/after.jpg": {
+    "sha256": "c91247031100bcfbb9dc2324850831458eaba06fb2f3c0cf2ddd7347b3676ec4",
+    "bytes": 64267
+  },
+  "evidence/mechanical_wooden_box_open/review/agent_request.json": {
+    "sha256": "a9ac96af91b4ec9f1b90c8cdb90835c8b4596d1e3829a4123dc7b043516b92ab",
+    "bytes": 673
+  },
+  "evidence/mechanical_wooden_box_open/review/before.jpg": {
+    "sha256": "c91247031100bcfbb9dc2324850831458eaba06fb2f3c0cf2ddd7347b3676ec4",
+    "bytes": 64267
+  },
+  "evidence/mechanical_wooden_box_open/review/review.json": {
+    "sha256": "98611908f63a35031c454470daadffeb251df0500ef054a2d051db1167abf00f",
+    "bytes": 122734
+  },
+  "evidence/mechanical_wooden_box_open/source_action_quality.json": {
+    "sha256": "991be38f8f664e5c1dd9db3535ffec90d43cd3f0237c84f2e64d567df2938792",
+    "bytes": 1301
+  },
+  "evidence/toy_truck_pass_stop/agent_review_packet.json": {
+    "sha256": "b620b528facc475346c67230311e1c9754d4de84eb2c59b2ebfe120146787bcb",
+    "bytes": 23502
+  },
+  "evidence/toy_truck_pass_stop/inspection/source/decode_receipt.json": {
+    "sha256": "17ed5d107caffa19796ecd6f4c67a9add2208c26df3f42a692e02a991146cec2",
+    "bytes": 825
+  },
+  "evidence/toy_truck_pass_stop/inspection/source/frames_000_027.jpg": {
+    "sha256": "f9d925053272f8629423894c787fe9d65c05d2512a806f2f128be4ca1397b69b",
+    "bytes": 352653
+  },
+  "evidence/toy_truck_pass_stop/inspection/source/frames_028_048.jpg": {
+    "sha256": "36852a39fb1d510045c634dd16005e8f7571d3800a87a57232e430028e5e4a92",
+    "bytes": 269767
+  },
+  "evidence/toy_truck_pass_stop/result.json": {
+    "sha256": "84f00ba4406f70931fd565337294594559bc1323d968b289aa5c22a4f12361a4",
+    "bytes": 744
+  },
+  "evidence/toy_truck_pass_stop/toy_truck_pass_stop_n50/rgb.mp4": {
+    "sha256": "000f01883c00b2301d7410427ba1b5d7d83db794fc3d51bd877d52ac20079100",
+    "bytes": 566023
+  },
+  "evidence/toy_truck_pass_stop/toy_truck_pass_stop_n50/run.json": {
+    "sha256": "1d94142c17ea9a9fc57998d42aebf838ea1fafc3ea03083e3030cd6c1debe295",
+    "bytes": 4800
+  },
+  "evidence/toy_truck_pass_stop/toy_truck_pass_stop_n50/sam/candidate_contact.jpg": {
+    "sha256": "504ec5e97ed1d1fa41396902c115245acc0aa47a49ba3cbea43aff75a79bd459",
+    "bytes": 127622
+  },
+  "evidence/toy_truck_pass_stop/toy_truck_pass_stop_n50/sam/car/attempts/00/manifest.json": {
+    "sha256": "43943905a46ccb72502047223ffd580a24288a7d23a275bd5e4a8f5d80bef238",
+    "bytes": 1761
+  },
+  "evidence/toy_truck_pass_stop/toy_truck_pass_stop_n50/sam/car/manifest.json": {
+    "sha256": "b5769dc30f3d82b188d06611116224660d30d41986a651271ce53d054ec73379",
+    "bytes": 1648
+  },
+  "evidence/toy_truck_pass_stop/toy_truck_pass_stop_n50/sam/pencil_box/attempts/00/manifest.json": {
+    "sha256": "9be6e33aea00bc56699ca4ac57e811bb171b3ac2761435a156a504e80f7ff64f",
+    "bytes": 1789
+  },
+  "evidence/toy_truck_pass_stop/toy_truck_pass_stop_n50/sam/pencil_box/manifest.json": {
+    "sha256": "fbf2cef0d2f2e53e3f69cf6222c1dc33404b5827cb5d535bf8ce73b0bd87d3d2",
+    "bytes": 1664
+  },
+  "evidence/toy_truck_pass_stop/toy_truck_pass_stop_n50/sam/summary.json": {
+    "sha256": "c1feb9ad8026230213f86479b94bceebb0148c442433adf97e9c4019a0927cbc",
+    "bytes": 5519
+  },
+  "evidence/toy_truck_pass_stop/toy_truck_pass_stop_n50/sam/table/attempts/00/manifest.json": {
+    "sha256": "c06a07ae23a372dc93d96704c35f2b811dd73814aa51e07fbd6637d614c97ebe",
+    "bytes": 1774
+  },
+  "evidence/toy_truck_pass_stop/toy_truck_pass_stop_n50/sam/table/manifest.json": {
+    "sha256": "a72ac993c22d09c2a31143430b7582e343651bcda9029feff3adfb76bbd3f04a",
+    "bytes": 1639
+  },
+  "evidence/toy_truck_pass_stop_repair1/acceptance.json": {
+    "sha256": "382b3e343dbbb95f428e0f50c39a6d22879dd4b4b2a9e3f76bee3e744d5358a9",
+    "bytes": 1749
+  },
+  "evidence/toy_truck_pass_stop_repair1/agent_decision.json": {
+    "sha256": "1fc1c152b986e529cb8c41193b8b5c3d80b19556a768bd31b439652e602a266a",
+    "bytes": 3063
+  },
+  "evidence/toy_truck_pass_stop_repair1/agent_review_packet.json": {
+    "sha256": "7c17adaceb5ce26f25b0d17b1e200a7e669e688bd45180b52e467f29397ec9f5",
+    "bytes": 27533
+  },
+  "evidence/toy_truck_pass_stop_repair1/components.json": {
+    "sha256": "e5e9683d47f74ffe0c6ff45c8ed9109ff05b8ea80c5cd487f7ae94126a57315c",
+    "bytes": 386
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/acceptance.json": {
+    "sha256": "60082645fab734fbf49a56fc2e2f13b3d476edf6de59f5ae94a7fc8aa15fe9e9",
+    "bytes": 2043
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/agent_decision.json": {
+    "sha256": "1fc1c152b986e529cb8c41193b8b5c3d80b19556a768bd31b439652e602a266a",
+    "bytes": 3063
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/agent_review_packet.json": {
+    "sha256": "7c17adaceb5ce26f25b0d17b1e200a7e669e688bd45180b52e467f29397ec9f5",
+    "bytes": 27533
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/appearance_contact.jpg": {
+    "sha256": "583e01750b6fc7819662d4145f58123aa35eec41bb206ffe06154044feaf733b",
+    "bytes": 13113
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/conditioning_lineage/edge_1/expected.mp4": {
+    "sha256": "490a980b64b912b9239d35dd73e5fa3d5d9ff7c5b40fbf3d1694283c59a77b1a",
+    "bytes": 90843
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/conditioning_lineage/native_0/expected.mp4": {
+    "sha256": "e1a9b8f8dcc9995ce170442237e6ee20a3b2b6cda1404360e6dc34461ecefbba",
+    "bytes": 20432
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/conditioning_lineage/quality.json": {
+    "sha256": "3d5de9607fcdf4ab5ddef3d166f5e9a2abe62434dedb9b1954e1e3a2e982cf45",
+    "bytes": 43844
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/generated.mp4": {
+    "sha256": "6e4400fce91933ed3d77475d4a0608639d4163480cea83527fa1694dd4500767",
+    "bytes": 1743118
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/generated_artifact.json": {
+    "sha256": "ea36e2677ca559ca575b9d7f0083939ddd5f04c72671a3aca4306b69e76ca331",
+    "bytes": 104
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/generation_status.json": {
+    "sha256": "9cd19f5928dc8f86a5394606aabd8d1f0c177d381a69169ebf3459adc21b7b60",
+    "bytes": 339
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/manifest.json": {
+    "sha256": "a64529f67f535eb2cee852bf9a0af5e5793f86275695c9c769aa31442fe4f022",
+    "bytes": 5156
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/prompt.txt": {
+    "sha256": "ff3691791dda1110b55e18777fd7130a8583fc419049ee4168bb7e95887ba227",
+    "bytes": 821
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/provider_history/1795068346111427000.json": {
+    "sha256": "26e17649bab76404936bdebcf6efc42d9ff6b47a1ffe8bfea4604a8d03d64d9c",
+    "bytes": 218
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/provider_history/1795068376261616000.json": {
+    "sha256": "6a85fdd650de072f9eff48bb5f181c0f97d8eecfd17c09d03836b4077466fab0",
+    "bytes": 217
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/provider_history/1795068396086840000.json": {
+    "sha256": "51c288af6deb478c8930f5f0a2a195453d2a71810fda75c4aad5713f89a66a58",
+    "bytes": 218
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/provider_history/1795068429932168000.json": {
+    "sha256": "fe291208efb22f9edcb076095cac64ec85f0eed7482e9fa3ebc8df63db7509b1",
+    "bytes": 214
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/provider_history/1795068460091338000.json": {
+    "sha256": "0dc6246886ead740d8b8b4895b4eaf5aa2c0402b356556c7590bcf35f70b7dc9",
+    "bytes": 217
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/provider_history/1795068479921673000.json": {
+    "sha256": "cafad26ff2bfc8249d9bf8d8303eacebc048835b37e42e0a44cb6c99470a7b46",
+    "bytes": 217
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/provider_history/1795068522520367000.json": {
+    "sha256": "3aac25e8bfc961d43a156d7cd0963bff0e95de44d440be7b56321c4b9b2977ac",
+    "bytes": 217
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/provider_history/1795068552671665000.json": {
+    "sha256": "6607dce67683a88ff316fd01f3b024d9acd2c2e5dc5419142dad1e1c8ed4f4a7",
+    "bytes": 217
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/provider_history/1795068572513767000.json": {
+    "sha256": "f95b8dbe6e22cabac9b116b2c207fc96f7e4e3a46310b40987bfd8afc83dffcf",
+    "bytes": 217
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/provider_history/1795068626426344000.json": {
+    "sha256": "929b28698f76ba8cdca6c761d6c03ac180b9c4f4ace3cacd6008fd7a59b45178",
+    "bytes": 217
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/provider_history/1795068656640693000.json": {
+    "sha256": "db1a349ffb3f036a165dade0fe06a28d262a8f67341f89300aee51e579160562",
+    "bytes": 218
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/provider_history/1795068676461412000.json": {
+    "sha256": "507dee3309173dd3137f18cd6ad3a059b7335ca336765fc60dff5c7b66a0887d",
+    "bytes": 217
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/provider_history/1795068734995626000.json": {
+    "sha256": "9cd19f5928dc8f86a5394606aabd8d1f0c177d381a69169ebf3459adc21b7b60",
+    "bytes": 339
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/references/01_car_appearance_only.png": {
+    "sha256": "06ebad02800abff6ec75d28321a8ce843c29e0fe985280044f6d05f39bd9c542",
+    "bytes": 103904
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/references/02_pencil_box_appearance_only.png": {
+    "sha256": "6082829c6a259725eecad3970777683ced4d7d63bd718e0ca892927955a81103",
+    "bytes": 71372
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/references/03_table_material_only.png": {
+    "sha256": "3b566387a78083b1a9438ad7973060ad7af2160c97569877def06050f7b4009b",
+    "bytes": 48039
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/seedance_task.json": {
+    "sha256": "507dc3f395de33e60ba39891ed3e9276c3efefcb1dce1284481831969cfbb30f",
+    "bytes": 74
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/submission_attempt.json": {
+    "sha256": "3c9a64d9ed608153321cfe01b8b712fbc7072c85b7283a1cfca889b70923b3d1",
+    "bytes": 177
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/video_attachment.json": {
+    "sha256": "90af660683d3e6095bc756d84c443e1ca105d31e89c8d60c5fe131a23b17e219",
+    "bytes": 155
+  },
+  "evidence/toy_truck_pass_stop_repair1/conditioning/white_model_reference.mp4": {
+    "sha256": "490a980b64b912b9239d35dd73e5fa3d5d9ff7c5b40fbf3d1694283c59a77b1a",
+    "bytes": 90843
+  },
+  "evidence/toy_truck_pass_stop_repair1/end_to_end_comparison.jpg": {
+    "sha256": "e6d4c9026c8eb65d882e1f8a22a503e5b8b22a9a5760671c5f2fb652b95cf71f",
+    "bytes": 55159
+  },
+  "evidence/toy_truck_pass_stop_repair1/end_to_end_comparison.mp4": {
+    "sha256": "b86d707b4ef9ffb87e696c9e139efd2cd5748af3c70c0c9b1cac26b0653790b2",
+    "bytes": 615465
+  },
+  "evidence/toy_truck_pass_stop_repair1/fit/report.json": {
+    "sha256": "f2c145eb65d000a3d789838ca9cc558d8b499a1c9c6b39573b4fd20c3daf9627",
+    "bytes": 6542
+  },
+  "evidence/toy_truck_pass_stop_repair1/inspection/comparison/decode_receipt.json": {
+    "sha256": "9180e593e218a0041a650848811b5cb5d5793e1fccadbfd7952d4ec091206bab",
+    "bytes": 1185
+  },
+  "evidence/toy_truck_pass_stop_repair1/inspection/comparison/frames_000_013.jpg": {
+    "sha256": "711565e9adc687ee3023ca652a76623bce53aa7ed5dd0b50ac02fb3451168726",
+    "bytes": 278366
+  },
+  "evidence/toy_truck_pass_stop_repair1/inspection/comparison/frames_014_027.jpg": {
+    "sha256": "39c23303b6a0c367b26a38b6dd963aacf82d148bbaa41a09b39a64d4fa5d666f",
+    "bytes": 286769
+  },
+  "evidence/toy_truck_pass_stop_repair1/inspection/comparison/frames_028_041.jpg": {
+    "sha256": "e6b3322c560173cb0e37edd1f5d0dd7bdf64038d696d61172405dd8485c2fa51",
+    "bytes": 286445
+  },
+  "evidence/toy_truck_pass_stop_repair1/inspection/comparison/frames_042_048.jpg": {
+    "sha256": "9f6d70140e5bca518c39e2dc8c948672e7daf4e2726187d9f9f5208657831186",
+    "bytes": 145011
+  },
+  "evidence/toy_truck_pass_stop_repair1/inspection/generated/decode_receipt.json": {
+    "sha256": "f522c2b5ab53608dce96d29b8387a8e3d3da4ea8879499e5f4ea2d9072d146ff",
+    "bytes": 1186
+  },
+  "evidence/toy_truck_pass_stop_repair1/inspection/generated/frames_000_027.jpg": {
+    "sha256": "969817ca4bd0577398c88dea91ac01722dc9bf35ba78114ba4b64e145d2219ee",
+    "bytes": 398093
+  },
+  "evidence/toy_truck_pass_stop_repair1/inspection/generated/frames_028_055.jpg": {
+    "sha256": "6adc3d09b7e3ddeeef278a69e4f081ecda1f3fb6e0fffd0d1a8e454a73276561",
+    "bytes": 399573
+  },
+  "evidence/toy_truck_pass_stop_repair1/inspection/generated/frames_056_083.jpg": {
+    "sha256": "40459a037092089b741e8a58ea9e803066f9edd86c8344c5b958bdeeba788629",
+    "bytes": 399522
+  },
+  "evidence/toy_truck_pass_stop_repair1/inspection/generated/frames_084_096.jpg": {
+    "sha256": "36bfcd6744dec9937071801d9c08eb9ab614f7ab400a012368ee382bcf263068",
+    "bytes": 187940
+  },
+  "evidence/toy_truck_pass_stop_repair1/render/comparison.mp4": {
+    "sha256": "01f0d2e6bd1b5a8c89780202a99ce174a508ef2cd4e2b6ea9e53a0d54edc3e34",
+    "bytes": 194885
+  },
+  "evidence/toy_truck_pass_stop_repair1/render/contact.jpg": {
+    "sha256": "6c51518e71400e4ea2409c15fa5b7895216673add5e3a40967690f48a4006424",
+    "bytes": 102806
+  },
+  "evidence/toy_truck_pass_stop_repair1/render/identity.mp4": {
+    "sha256": "e1a9b8f8dcc9995ce170442237e6ee20a3b2b6cda1404360e6dc34461ecefbba",
+    "bytes": 20432
+  },
+  "evidence/toy_truck_pass_stop_repair1/render/render_review.json": {
+    "sha256": "4bde1a5489fc0c3077c112d486a64bcf72aa1ddc5bedac0b599b38d08ab0e7bb",
+    "bytes": 7337
+  },
+  "evidence/toy_truck_pass_stop_repair1/render/white.mp4": {
+    "sha256": "d9001e20c43d60127cd24d0c7cc8eded71e0064883bfab556ae1e92228693c4b",
+    "bytes": 15782
+  },
+  "evidence/toy_truck_pass_stop_repair1/result.json": {
+    "sha256": "1b645b0885832489d533f1f2d52b04e2919306d09f7ceb0ba8926b163697fcf3",
+    "bytes": 1825
+  },
+  "evidence/toy_truck_pass_stop_repair1/review/after.jpg": {
+    "sha256": "b7151da055cd42bbf91788a2a51a90d8a545cf900849e7e84f753749ce1bdad8",
+    "bytes": 60198
+  },
+  "evidence/toy_truck_pass_stop_repair1/review/agent_request.json": {
+    "sha256": "5552ae82c1cd40fcb5f2d959fa3003b7d2e9e6981840f4aebc6ee02c6dc45479",
+    "bytes": 2325
+  },
+  "evidence/toy_truck_pass_stop_repair1/review/before.jpg": {
+    "sha256": "a57097c5169b08264fe9ceee739900ba9076b8377976c2eaf383bad5c17336f4",
+    "bytes": 60758
+  },
+  "evidence/toy_truck_pass_stop_repair1/review/review.json": {
+    "sha256": "1af1276f153ad5d63724bfc6300d516f3ac6edf6d3ffec6eac6a4041dcfde650",
+    "bytes": 294540
+  },
+  "evidence/toy_truck_pass_stop_repair1/source_action_quality.json": {
+    "sha256": "cf638cd9c151a144c7bbd74639c1816f168f410cc9c95add484ef2b2e3e0dec3",
+    "bytes": 5176
+  },
+  "evidence/toy_truck_pass_stop_repair1/toy_truck_pass_stop_n50/sam/candidate_contact.jpg": {
+    "sha256": "ae4876886c04cd6d6466016c85291861bcb81d8d7342cad4f2f2e95e14a83dd1",
+    "bytes": 95518
+  },
+  "evidence/toy_truck_pass_stop_repair1/toy_truck_pass_stop_n50/sam/summary.json": {
+    "sha256": "6ab84ef2d8d28a843d0e59d82e58d889289882113e8a7bfed506fab4733ede1f",
+    "bytes": 5570
+  }
+}

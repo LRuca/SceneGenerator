@@ -1,0 +1,14 @@
+{
+  "status": "succeed",
+  "status_message": "任务已提交，等待处理",
+  "usage": [
+    {
+      "model": "seedance-2.5-with-video-720p",
+      "sku_type": "completion_tokens",
+      "quantity": 173700
+    }
+  ],
+  "task_id": 8183350,
+  "queried_unix": 1795068400.1945941,
+  "training_accepted": false
+}

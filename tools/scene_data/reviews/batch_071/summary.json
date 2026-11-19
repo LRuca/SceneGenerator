@@ -1,0 +1,58 @@
+{
+  "schema": "scene_data.fresh_cases.v1",
+  "cases": {
+    "mechanical_wooden_box_open": {
+      "task_id": 8183350,
+      "provider_status": "succeed",
+      "actual_visual_review": "mechanical_box_downstream_review.json",
+      "semantic_control_usable": true,
+      "generated_sha256": "79de81648bf3695ce77194b06fd17cc5f945ee405557ac10fbb9373239dba684",
+      "scene": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/mechanical_wooden_box_open/fit/scene.json",
+        "sha256": "e63cbf832fc8309bd03b0df1963247e59f75dbcba7ad9ab9b467018e9de251bc"
+      },
+      "prompt_sha256": "a12a776b2df0fbf2fc8e90cb0a33aac702261243498cad453597afae3d2221ab",
+      "reference_video_sha256": "de65c45f9dfd1409c1ce209c2db8f4104a7e3b56f3fa4d3e1a783ed5be14e526",
+      "manifest_sha256": "d0a7377ad0c93453bed131f4755c3af9329f7103d5da510279bf9b0e6e991db5",
+      "fit_steps": 0,
+      "training_accepted": false
+    },
+    "toy_truck_pass_stop_repair1": {
+      "task_id": 8183368,
+      "provider_status": "succeed",
+      "actual_visual_review": "truck_downstream_review.json",
+      "semantic_control_usable": true,
+      "generated_sha256": "6e4400fce91933ed3d77475d4a0608639d4163480cea83527fa1694dd4500767",
+      "scene": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop_repair1/fit/scene.json",
+        "sha256": "959a1739d23686bc275bf3f34bcf4fa4a45e37c221639902563d1d75e80d7f0b"
+      },
+      "prompt_sha256": "ff3691791dda1110b55e18777fd7130a8583fc419049ee4168bb7e95887ba227",
+      "reference_video_sha256": "490a980b64b912b9239d35dd73e5fa3d5d9ff7c5b40fbf3d1694283c59a77b1a",
+      "manifest_sha256": "a64529f67f535eb2cee852bf9a0af5e5793f86275695c9c769aa31442fe4f022",
+      "fit_steps": 160,
+      "training_accepted": false
+    }
+  },
+  "outcome": "Both fresh cases completed full chain and were judged usable for coarse control, with framing/background/timing deviations documented.",
+  "counts": {
+    "source_generations": 2,
+    "source_generations_per_case": 1,
+    "gradient_fits": 1,
+    "gradient_fit_steps": 160,
+    "same_source_semantic_observation_repairs": 1,
+    "provider_submissions": 2,
+    "generated_outputs": 2,
+    "training_accepted_samples": 0
+  },
+  "review": "Actual Codex all-frame contact-page inspection; metrics advisory; not an automatic VLM service",
+  "prompt_policy": "Concise scene-first Chinese instructions in actual submitted prompt files; geometry/layout and appearance/fine-motion roles explicit",
+  "causal_prompt_comparison": false,
+  "limitations": [
+    "Two object-only cases do not establish human-motion or arbitrary-scene generalization.",
+    "Adaptive provider ratio returns16:9 from square reference; framing and background can change.",
+    "No old/new same-source prompt ablation; no proven causal prompt improvement.",
+    "Coarse usefulness does not certify precise 4D geometry/timing or automatically enroll samples for training."
+  ],
+  "execution_issue": "First repair package command omitted existing revision-parent; failed before package execution. Corrected invocation only, no generation/fit/provider retry."
+}

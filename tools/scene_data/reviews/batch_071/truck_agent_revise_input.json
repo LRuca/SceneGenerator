@@ -1,0 +1,18 @@
+{
+  "reviewer": "Codex actual source/segmentation review",
+  "decision": "revise",
+  "inspected": [
+    "source_video",
+    "observations/candidate_contact.jpg"
+  ],
+  "analysis": "The source contains one yellow truck and one blue pencil box, not two trucks. SAM candidate car:candidate_0 follows the truck, while car:candidate_1 incorrectly labels the blue stationary box in later frames. No rendered candidate exists because identity is ambiguous to the current constructor. Request one bounded same-source semantic observation repair, not source regeneration.",
+  "source_prompt_assessment": "Requested lateral motion and final stop are present. Source violates full visibility in f0–5: truck enters clipped from the left before becoming fully visible. Preserve this discrepancy; it does not invalidate testing coarse lateral control.",
+  "observations": [
+    "All49 source frames inspected. Truck travels left→right in the foreground and stops around f28; blue box remains behind.",
+    "SAM contact board shows candidate0 on yellow truck at f0/12/24/36/48 and candidate1 on blue box at f24/36/48."
+  ],
+  "uncertainties": [
+    "Initial hidden rear of truck cannot be measured directly."
+  ],
+  "revision": "Use the discriminating semantic query yellow toy truck, anchored at the middle of the clip where the entire vehicle is visible. Retain same source and geometry, reparse observations once. Select appearance from maximum visible area rather than the cropped first frame. No coordinates, fit weights, source seed or numeric quality thresholds change."
+}

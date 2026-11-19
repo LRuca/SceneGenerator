@@ -1,0 +1,32 @@
+{
+  "case": "mechanical_wooden_box_open",
+  "task_id": 8183350,
+  "reviewer": "Codex actual visual and temporal review",
+  "method": "Inspected all97 decoded generated frames in four ordered contact pages, compared with all49 source/proxy frames and actual appearance board; no real-time playback.",
+  "generated_sha256": "79de81648bf3695ce77194b06fd17cc5f945ee405557ac10fbb9373239dba684",
+  "decision": "usable_coarse_control_example_with_framing_and_timing_drift",
+  "semantic_control_usable": true,
+  "training_accepted": false,
+  "observations": [
+    "One wooden box, rear-hinged lid, empty dark cavity and tabletop appear as real materials; no yellow/gray proxy blocks remain.",
+    "Output f0 is nearly closed with a slight gap; lid opens continuously, becomes upright around f60 and holds open to f96. No closing reversal or extra people/objects.",
+    "Base remains stationary on table and camera is visually fixed.",
+    "Output reinterprets the shot: box is substantially smaller in frame than source/proxy, table fills the background instead of a gray wall, viewpoint is more elevated and lighting becomes strongly directional.",
+    "Output begins opening almost immediately, whereas proxy remains nearly shut for approximately its first third. Motion intent survives, exact start time does not.",
+    "Provider adaptive ratio returned1280x720 (16:9) despite720x720 conditioning video; aspect change accounts for part of the apparent framing/scale difference."
+  ],
+  "assessment": "The concise prompt yields a plausible photorealistic opening product shot and converts coarse geometry to real materials. It preserves event direction and final state but only approximate framing/scale and timing. This is a new-case observation, not proof that the changed prompt outperforms the old one.",
+  "uncertainties": [
+    "Precise camera, dimensions and hinge trajectory not quantitatively established.",
+    "Provider success and qualitative usability do not automatically enroll this sample for training."
+  ],
+  "media": {
+    "width": 1280,
+    "height": 720,
+    "frames": 97,
+    "fps": 24,
+    "conditioning_width": 720,
+    "conditioning_height": 720,
+    "provider_ratio": "adaptive"
+  }
+}

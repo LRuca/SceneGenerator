@@ -1,0 +1,543 @@
+{
+  "mechanical_wooden_box_open": {
+    "source_sha256": "7a028ec17a6126d0b191d398044210bafe4589d4f35a72d6aa38ac9a0525666e",
+    "source_generation_seconds": 434.68175695603713,
+    "peak_gpu_GiB": 64.57881546020508,
+    "source_reused": false,
+    "geometry_reused": false,
+    "result": {
+      "status": "agent_review_required",
+      "review_policy": "agent_review_v1",
+      "recipe": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/mechanical_wooden_box_open/recipe.json",
+        "sha256": "5d48389165536e89b6ecfe241590af88cafdeaf5cb23369adcd6ee29d68af438"
+      },
+      "seedance_submission_allowed": false,
+      "training_accepted": false,
+      "execution_budget": {
+        "candidate_fits": 1,
+        "fit_steps": 160,
+        "fit_resolution": 64,
+        "max_repairs": 1
+      },
+      "metrics_role": "advisory_only",
+      "automatic_retry": false,
+      "scene": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/mechanical_wooden_box_open/fit/scene.json",
+        "sha256": "e63cbf832fc8309bd03b0df1963247e59f75dbcba7ad9ab9b467018e9de251bc"
+      },
+      "candidate_available": true,
+      "diagnostics": {
+        "whole_scene": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/mechanical_wooden_box_open/review/review.json",
+          "sha256": "98611908f63a35031c454470daadffeb251df0500ef054a2d051db1167abf00f"
+        },
+        "components": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/mechanical_wooden_box_open/components.json",
+          "sha256": "34b1319883a55b30776300d9234adeb44248687b829f2f122964884b67fac5f0"
+        },
+        "source_action": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/mechanical_wooden_box_open/source_action_quality.json",
+          "sha256": "991be38f8f664e5c1dd9db3535ffec90d43cd3f0237c84f2e64d567df2938792"
+        }
+      },
+      "reason": "Agent judges coarse control usefulness from source/proxy imagery and time sequence; numeric failures do not reject this candidate"
+    },
+    "decision": {
+      "schema": "agent_review_v1",
+      "packet": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/mechanical_wooden_box_open/agent_review_packet.json",
+        "sha256": "493108e406628eb40656f2ea89b22d2425b462f0491ee9a496221c6d1d6fcef2"
+      },
+      "decision": "accept",
+      "reviewer": "Codex actual visual/temporal review",
+      "analysis": "Inspected every decoded source and synchronized comparison frame through ordered contact pages. One box remains supported on the tabletop; the lid begins closed, opens at the rear hinge and stays open without reclosing. Source/proxy framing, width, base height and event phases are useful for coarse downstream control. Approximate tabletop slab/hidden depth and a brief tiny initial lid-angle fluctuation are tolerated. No optimization was required for this articulated-only proposal.",
+      "inspected": [
+        "source_video",
+        "comparison",
+        "render/comparison.mp4"
+      ],
+      "observations": [
+        "f0–15: closed/near-closed box; both source and proxy maintain fixed base.",
+        "f16–27: rear-attached lid lifts progressively.",
+        "f28–48: lid stays open; no unexplained terminal closure.",
+        "All named objects remain visible, no person or extra object appears."
+      ],
+      "uncertainties": [
+        "Single-view hidden depth and exact hinge angle remain approximate.",
+        "Inspection uses every-frame contact pages, not real-time playback."
+      ],
+      "revision": null,
+      "source_prompt_assessment": "Source realizes closed→open→hold. Opening begins around f16 and reaches near upright around f28; proxy begins its substantive opening around f17 and becomes upright slightly sooner, around f24–26. Minor timing difference is retained.",
+      "control_prompt": "生成一个连续4秒的写实产品展示镜头：一只橡木收纳盒放在木桌上，盒盖由隐藏电机缓慢抬起，露出空的深色内部，随后保持打开直到结束。视频1是场面调度草图：带活动盖板的盒体代表同一只收纳盒，平面代表桌面；沿用其构图、相对大小、支撑关系和盒盖运动，盒底保持静止，盒盖始终连接后侧铰链。图片1给出木盒的真实外形与木纹，图片2只给出桌面材质；图片独立提供外观，不提供空间摆放。还原有厚度的木板、盒内空间和自然光影，避免把盒体理解成实心色块。固定相机，无人物、手、额外物体、文字、水印或音频。最终画面不保留代理颜色或草图背景。",
+      "repair_attempt": 0,
+      "training_accepted": false
+    },
+    "fit_report": {
+      "scope": "Initial coarse proxy; no optimizable selected entities",
+      "steps": 0
+    },
+    "stages": [
+      {
+        "stage": "geometry",
+        "producer": "e3b44d0d88275fae33b580b8ce8dadd7a9ad06a6",
+        "snapshot": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/mechanical_wooden_box_open/code_snapshot/snapshot.json",
+          "sha256": "fa8a898226f1c8a2810b9f38ca7e29e93dcee3e62bb6379b0a8bfb4721742ede"
+        },
+        "wall_seconds_approx": 47.003
+      },
+      {
+        "stage": "masks",
+        "producer": "e3b44d0d88275fae33b580b8ce8dadd7a9ad06a6",
+        "snapshot": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/mechanical_wooden_box_open/code_snapshot/snapshot.json",
+          "sha256": "fa8a898226f1c8a2810b9f38ca7e29e93dcee3e62bb6379b0a8bfb4721742ede"
+        },
+        "wall_seconds_approx": 34.951
+      },
+      {
+        "stage": "model",
+        "producer": "e3b44d0d88275fae33b580b8ce8dadd7a9ad06a6",
+        "snapshot": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/mechanical_wooden_box_open/code_snapshot/snapshot.json",
+          "sha256": "fa8a898226f1c8a2810b9f38ca7e29e93dcee3e62bb6379b0a8bfb4721742ede"
+        },
+        "wall_seconds_approx": 43.61
+      },
+      {
+        "stage": "package",
+        "producer": "e3b44d0d88275fae33b580b8ce8dadd7a9ad06a6",
+        "snapshot": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/mechanical_wooden_box_open/code_snapshot/snapshot.json",
+          "sha256": "fa8a898226f1c8a2810b9f38ca7e29e93dcee3e62bb6379b0a8bfb4721742ede"
+        },
+        "wall_seconds_approx": 2.519
+      },
+      {
+        "stage": "source",
+        "producer": "e3b44d0d88275fae33b580b8ce8dadd7a9ad06a6",
+        "snapshot": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/mechanical_wooden_box_open/code_snapshot/snapshot.json",
+          "sha256": "fa8a898226f1c8a2810b9f38ca7e29e93dcee3e62bb6379b0a8bfb4721742ede"
+        },
+        "wall_seconds_approx": 514.419
+      }
+    ]
+  },
+  "toy_truck_pass_stop": {
+    "source_sha256": "000f01883c00b2301d7410427ba1b5d7d83db794fc3d51bd877d52ac20079100",
+    "source_generation_seconds": 431.1121071879752,
+    "peak_gpu_GiB": 64.57881546020508,
+    "source_reused": false,
+    "geometry_reused": false,
+    "result": {
+      "status": "agent_review_required",
+      "review_policy": "agent_review_v1",
+      "recipe": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop/recipe.json",
+        "sha256": "2618fa41120efafc8d6aa886f196a0346a869edcdb9bd0a69f73165a472f07dc"
+      },
+      "seedance_submission_allowed": false,
+      "training_accepted": false,
+      "execution_budget": {
+        "candidate_fits": 1,
+        "fit_steps": 160,
+        "fit_resolution": 64,
+        "max_repairs": 1
+      },
+      "metrics_role": "advisory_only",
+      "automatic_retry": false,
+      "reason": "Ambiguous or absent candidate for car; no automatic identity guessing",
+      "candidate_available": false,
+      "construction_issue": "observation_or_initialization"
+    },
+    "decision": {
+      "schema": "agent_review_v1",
+      "packet": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop/agent_review_packet.json",
+        "sha256": "b620b528facc475346c67230311e1c9754d4de84eb2c59b2ebfe120146787bcb"
+      },
+      "decision": "revise",
+      "reviewer": "Codex actual source/segmentation review",
+      "analysis": "The source contains one yellow truck and one blue pencil box, not two trucks. SAM candidate car:candidate_0 follows the truck, while car:candidate_1 incorrectly labels the blue stationary box in later frames. No rendered candidate exists because identity is ambiguous to the current constructor. Request one bounded same-source semantic observation repair, not source regeneration.",
+      "inspected": [
+        "source_video",
+        "observations/candidate_contact.jpg"
+      ],
+      "observations": [
+        "All49 source frames inspected. Truck travels left→right in the foreground and stops around f28; blue box remains behind.",
+        "SAM contact board shows candidate0 on yellow truck at f0/12/24/36/48 and candidate1 on blue box at f24/36/48."
+      ],
+      "uncertainties": [
+        "Initial hidden rear of truck cannot be measured directly."
+      ],
+      "revision": "Use the discriminating semantic query yellow toy truck, anchored at the middle of the clip where the entire vehicle is visible. Retain same source and geometry, reparse observations once. Select appearance from maximum visible area rather than the cropped first frame. No coordinates, fit weights, source seed or numeric quality thresholds change.",
+      "source_prompt_assessment": "Requested lateral motion and final stop are present. Source violates full visibility in f0–5: truck enters clipped from the left before becoming fully visible. Preserve this discrepancy; it does not invalidate testing coarse lateral control.",
+      "control_prompt": null,
+      "repair_attempt": 0,
+      "training_accepted": false
+    },
+    "fit_report": null,
+    "stages": [
+      {
+        "stage": "geometry",
+        "producer": "e3b44d0d88275fae33b580b8ce8dadd7a9ad06a6",
+        "snapshot": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop/code_snapshot/snapshot.json",
+          "sha256": "fa8a898226f1c8a2810b9f38ca7e29e93dcee3e62bb6379b0a8bfb4721742ede"
+        },
+        "wall_seconds_approx": 43.583
+      },
+      {
+        "stage": "masks",
+        "producer": "e3b44d0d88275fae33b580b8ce8dadd7a9ad06a6",
+        "snapshot": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop/code_snapshot/snapshot.json",
+          "sha256": "fa8a898226f1c8a2810b9f38ca7e29e93dcee3e62bb6379b0a8bfb4721742ede"
+        },
+        "wall_seconds_approx": 36.275
+      },
+      {
+        "stage": "model",
+        "producer": "e3b44d0d88275fae33b580b8ce8dadd7a9ad06a6",
+        "snapshot": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop/code_snapshot/snapshot.json",
+          "sha256": "fa8a898226f1c8a2810b9f38ca7e29e93dcee3e62bb6379b0a8bfb4721742ede"
+        },
+        "wall_seconds_approx": 1.505
+      },
+      {
+        "stage": "source",
+        "producer": "e3b44d0d88275fae33b580b8ce8dadd7a9ad06a6",
+        "snapshot": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop/code_snapshot/snapshot.json",
+          "sha256": "fa8a898226f1c8a2810b9f38ca7e29e93dcee3e62bb6379b0a8bfb4721742ede"
+        },
+        "wall_seconds_approx": 513.207
+      }
+    ]
+  },
+  "toy_truck_pass_stop_repair1": {
+    "source_sha256": "000f01883c00b2301d7410427ba1b5d7d83db794fc3d51bd877d52ac20079100",
+    "source_generation_seconds": 431.1121071879752,
+    "peak_gpu_GiB": 64.57881546020508,
+    "source_reused": true,
+    "geometry_reused": true,
+    "result": {
+      "status": "agent_review_required",
+      "review_policy": "agent_review_v1",
+      "recipe": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop_repair1/recipe.json",
+        "sha256": "5c80030e229d1ec16651c3eab1c30173ccb1658f3124bcfb7b7b1277bbcbf024"
+      },
+      "seedance_submission_allowed": false,
+      "training_accepted": false,
+      "execution_budget": {
+        "candidate_fits": 1,
+        "fit_steps": 160,
+        "fit_resolution": 64,
+        "max_repairs": 1
+      },
+      "metrics_role": "advisory_only",
+      "automatic_retry": false,
+      "scene": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop_repair1/fit/scene.json",
+        "sha256": "959a1739d23686bc275bf3f34bcf4fa4a45e37c221639902563d1d75e80d7f0b"
+      },
+      "candidate_available": true,
+      "diagnostics": {
+        "whole_scene": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop_repair1/review/review.json",
+          "sha256": "1af1276f153ad5d63724bfc6300d516f3ac6edf6d3ffec6eac6a4041dcfde650"
+        },
+        "components": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop_repair1/components.json",
+          "sha256": "e5e9683d47f74ffe0c6ff45c8ed9109ff05b8ea80c5cd487f7ae94126a57315c"
+        },
+        "source_action": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop_repair1/source_action_quality.json",
+          "sha256": "cf638cd9c151a144c7bbd74639c1816f168f410cc9c95add484ef2b2e3e0dec3"
+        }
+      },
+      "reason": "Agent judges coarse control usefulness from source/proxy imagery and time sequence; numeric failures do not reject this candidate"
+    },
+    "decision": {
+      "schema": "agent_review_v1",
+      "packet": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop_repair1/agent_review_packet.json",
+        "sha256": "7c17adaceb5ce26f25b0d17b1e200a7e669e688bd45180b52e467f29397ec9f5"
+      },
+      "decision": "accept",
+      "reviewer": "Codex actual visual/temporal review",
+      "analysis": "Inspected all49 source frames and all49 synchronized source/white/identity comparison frames as contact pages after one same-source semantic query repair. The foreground vehicle proxy moves left→right, covers the lower part of the rear stationary box as it passes, then holds on the right. The two boxes remain distinct. No exact truck silhouette is needed: natural wheels/body are assigned to text and appearance. Proxy depth/height and margins are approximate, with slightly stronger occlusion and a large support slab, but shot intent remains usable. Accept for downstream coarse control without another fit.",
+      "inspected": [
+        "source_video",
+        "comparison",
+        "render/comparison.mp4",
+        "observations/candidate_contact.jpg"
+      ],
+      "observations": [
+        "f0–5: truck is cropped by left edge in source and proxy.",
+        "f6–27: truck moves continuously left→right in front of blue box; no identity swap.",
+        "f28–48: source and proxy vehicle remain near the right final position; rear box stays in place.",
+        "Repair used yellow toy truck at f24, yielding one car identity, with no new source or geometry generation."
+      ],
+      "uncertainties": [
+        "Small camera/scale wobble from predicted geometry remains; fixed camera is a target rather than recovered calibration truth.",
+        "Proxy body height and occlusion are approximate; downstream must generate real vehicle shape from the reference.",
+        "Inspected contact pages, not real-time playback."
+      ],
+      "revision": null,
+      "source_prompt_assessment": "Requested motion and terminal stop are present. Original source full-visibility requirement failed at f0–5; the actual control prompt explicitly describes entering from the left edge. This relabeling does not erase original instruction failure.",
+      "control_prompt": "生成一个连续4秒的写实桌面镜头：黄色玩具送货车起初从画面左边缘驶入，从左向右经过后方静止的蓝色文具盒，随后停住，结尾保持停止。视频1是场面调度草图：前方移动色块代表玩具车，后方静止盒体代表文具盒，平面代表木桌；沿用其构图、相对大小、前后遮挡和移动轨迹。图片1给出玩具车的真实外形与材质，图片2给出文具盒外观，图片3给出桌面材质；图片各自独立，不提供摆放位置。把移动代理生成为带车身与车轮的完整玩具车，车轮随行驶自然转动并接触桌面。固定相机，车辆完整驶入后保持在画面内，身份一致，无额外物体、文字、水印或音频。最终画面不保留代理色块、直角占位体或草图背景。",
+      "repair_attempt": 1,
+      "training_accepted": false
+    },
+    "fit_report": {
+      "surface_mode": "first_hit",
+      "visibility_capability": "shared per-frame primitive state; first-hit scene depth and soft observed pixel ownership; not a guarantee of true hidden geometry",
+      "joint_visibility": true,
+      "support_contacts": {},
+      "term_weights": {
+        "depth_order": 20.0
+      },
+      "history": [
+        {
+          "step": 0,
+          "loss": 1.7660918235778809,
+          "joint_visibility": 0.32392406463623047,
+          "surface": 0.202469602227211,
+          "depth": 0.04675108566880226,
+          "silhouette": 0.017651701346039772,
+          "free_space": 0.0012490469962358475,
+          "shape_prior": 0.0,
+          "motion": 0.002064354717731476,
+          "support": 0.00023969952599145472,
+          "landmark": 0.0,
+          "ownership": 0.35785505175590515,
+          "joint_prior": 0.0,
+          "coverage": 0.1253890097141266,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 20,
+          "loss": 1.6683423519134521,
+          "joint_visibility": 0.2947242856025696,
+          "surface": 0.19693653285503387,
+          "depth": 0.04340057820081711,
+          "silhouette": 0.016679953783750534,
+          "free_space": 0.0005853562033735216,
+          "shape_prior": 0.0,
+          "motion": 0.009400390088558197,
+          "support": 0.00027353118639439344,
+          "landmark": 0.0,
+          "ownership": 0.3480704128742218,
+          "joint_prior": 0.0,
+          "coverage": 0.12549440562725067,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 40,
+          "loss": 1.6630377769470215,
+          "joint_visibility": 0.293012797832489,
+          "surface": 0.1974525898694992,
+          "depth": 0.043368931859731674,
+          "silhouette": 0.016117699444293976,
+          "free_space": 0.0005421722307801247,
+          "shape_prior": 0.0,
+          "motion": 0.008433359675109386,
+          "support": 0.000266233371803537,
+          "landmark": 0.0,
+          "ownership": 0.34714338183403015,
+          "joint_prior": 0.0,
+          "coverage": 0.12541615962982178,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 60,
+          "loss": 1.6610015630722046,
+          "joint_visibility": 0.2928372323513031,
+          "surface": 0.19595403969287872,
+          "depth": 0.04316699504852295,
+          "silhouette": 0.015910478308796883,
+          "free_space": 0.0006009916542097926,
+          "shape_prior": 0.0,
+          "motion": 0.007911690510809422,
+          "support": 0.00025689403992146254,
+          "landmark": 0.0,
+          "ownership": 0.35228070616722107,
+          "joint_prior": 0.0,
+          "coverage": 0.12534955143928528,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 80,
+          "loss": 1.659818172454834,
+          "joint_visibility": 0.2927756905555725,
+          "surface": 0.19494949281215668,
+          "depth": 0.04313887655735016,
+          "silhouette": 0.01587161421775818,
+          "free_space": 0.0006113880081102252,
+          "shape_prior": 0.0,
+          "motion": 0.007445849012583494,
+          "support": 0.0002572012890595943,
+          "landmark": 0.0,
+          "ownership": 0.3529897630214691,
+          "joint_prior": 0.0,
+          "coverage": 0.12534292042255402,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 100,
+          "loss": 1.6597164869308472,
+          "joint_visibility": 0.29277700185775757,
+          "surface": 0.19487208127975464,
+          "depth": 0.04314257949590683,
+          "silhouette": 0.015866005793213844,
+          "free_space": 0.0006059474544599652,
+          "shape_prior": 0.0,
+          "motion": 0.007104954682290554,
+          "support": 0.00025652023032307625,
+          "landmark": 0.0,
+          "ownership": 0.35277003049850464,
+          "joint_prior": 0.0,
+          "coverage": 0.12534168362617493,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 120,
+          "loss": 1.659740686416626,
+          "joint_visibility": 0.29277774691581726,
+          "surface": 0.1948646754026413,
+          "depth": 0.043140385299921036,
+          "silhouette": 0.015872519463300705,
+          "free_space": 0.000610165938269347,
+          "shape_prior": 0.0,
+          "motion": 0.007042175158858299,
+          "support": 0.0002564263413660228,
+          "landmark": 0.0,
+          "ownership": 0.35305505990982056,
+          "joint_prior": 0.0,
+          "coverage": 0.12534131109714508,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 140,
+          "loss": 1.659752607345581,
+          "joint_visibility": 0.29277747869491577,
+          "surface": 0.19486598670482635,
+          "depth": 0.043148886412382126,
+          "silhouette": 0.01587088033556938,
+          "free_space": 0.0006121004116721451,
+          "shape_prior": 0.0,
+          "motion": 0.007005508057773113,
+          "support": 0.000256510655162856,
+          "landmark": 0.0,
+          "ownership": 0.3530760407447815,
+          "joint_prior": 0.0,
+          "coverage": 0.12534140050411224,
+          "depth_order": 0.0,
+          "components": 0.0
+        },
+        {
+          "step": 160,
+          "loss": 1.659686803817749,
+          "joint_visibility": 0.2927760183811188,
+          "surface": 0.19480739533901215,
+          "depth": 0.04313978925347328,
+          "silhouette": 0.015870533883571625,
+          "free_space": 0.0006120632751844823,
+          "shape_prior": 0.0,
+          "motion": 0.007024570368230343,
+          "support": 0.0002565961331129074,
+          "landmark": 0.0,
+          "ownership": 0.3531123995780945,
+          "joint_prior": 0.0,
+          "coverage": 0.12534208595752716,
+          "depth_order": 0.0,
+          "components": 0.0
+        }
+      ],
+      "best_loss": 1.6593451499938965,
+      "steps": 160,
+      "resolution_hw": [
+        64,
+        64
+      ],
+      "device": "cuda",
+      "anchor_ray_priors": {},
+      "optimized_entities": [
+        "car"
+      ],
+      "frozen_entities": [
+        "pencil_box",
+        "table"
+      ],
+      "seconds": 3.3757688279729337,
+      "known_pixel_fraction": 0.5568249821662903,
+      "camera_optimized": false,
+      "train_protocol": "all selected times; independent heldout evaluation not implemented",
+      "inputs": {
+        "scene": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop_repair1/initial/scene.json",
+          "sha256": "bcba14c6e1de4e675809f401e255eaf5480870c1fc834f922e37236c078885a2"
+        },
+        "geometry": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop/toy_truck_pass_stop_n50/geometry/manifest.json",
+          "sha256": "8346b87772a2cd4b76a7f0de13b7b6e20d00ea20daad2c7be3b64431bc546fa3"
+        },
+        "masks": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop_repair1/initial/masks/manifest.json",
+          "sha256": "c200d2d5613e8f592ded7a8363d7a2fd482f58fb47aebec209672dd34df19470"
+        }
+      }
+    },
+    "stages": [
+      {
+        "stage": "masks",
+        "producer": "35e8b04edb7e6e61f7651c25c0b2f9440fe7c186",
+        "snapshot": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop_repair1/code_snapshot/snapshot.json",
+          "sha256": "861b08d168744f96d755030855b56600f90ccac639935e18a3e44891ff6b02a8"
+        },
+        "wall_seconds_approx": 34.226
+      },
+      {
+        "stage": "model",
+        "producer": "35e8b04edb7e6e61f7651c25c0b2f9440fe7c186",
+        "snapshot": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop_repair1/code_snapshot/snapshot.json",
+          "sha256": "861b08d168744f96d755030855b56600f90ccac639935e18a3e44891ff6b02a8"
+        },
+        "wall_seconds_approx": 25.25
+      },
+      {
+        "stage": "package",
+        "producer": "35e8b04edb7e6e61f7651c25c0b2f9440fe7c186",
+        "snapshot": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop_repair1/code_snapshot/snapshot.json",
+          "sha256": "861b08d168744f96d755030855b56600f90ccac639935e18a3e44891ff6b02a8"
+        },
+        "wall_seconds_approx": 2.396
+      },
+      {
+        "stage": "source",
+        "producer": "35e8b04edb7e6e61f7651c25c0b2f9440fe7c186",
+        "snapshot": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_071/toy_truck_pass_stop_repair1/code_snapshot/snapshot.json",
+          "sha256": "861b08d168744f96d755030855b56600f90ccac639935e18a3e44891ff6b02a8"
+        },
+        "wall_seconds_approx": null,
+        "timing_note": "Source reuse writes no stage output; final log timestamp is not an elapsed-time measurement."
+      }
+    ]
+  }
+}

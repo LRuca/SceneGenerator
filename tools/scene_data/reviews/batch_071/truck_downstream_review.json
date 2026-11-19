@@ -1,0 +1,33 @@
+{
+  "case": "toy_truck_pass_stop",
+  "revision": "toy_truck_pass_stop_repair1",
+  "task_id": 8183368,
+  "reviewer": "Codex actual visual and temporal review",
+  "method": "Inspected all97 decoded output frames as four ordered contact pages, compared with all49 source/proxy frames and actual appearance board; not real-time playback.",
+  "generated_sha256": "6e4400fce91933ed3d77475d4a0608639d4163480cea83527fa1694dd4500767",
+  "decision": "usable_coarse_control_example",
+  "semantic_control_usable": true,
+  "training_accepted": false,
+  "observations": [
+    "One yellow toy truck enters cropped from the left, drives right in front of the blue stationary box, and stops at the right. It stays stopped through the final part.",
+    "Truck remains in front of rear blue box, and visible truck body, cab and wheels are rendered rather than a rectangular proxy. No proxy color/layout blocks remain.",
+    "Vehicle reaches its final area around f60 (2.5s), then holds to f96; source/proxy stop around normalized progress0.6. Approximate move/hold phases survive.",
+    "Truck identity/color and blue box remain stable; no extra people, hands or objects.",
+    "Camera looks fixed. Background is interpreted as continuous wood rather than gray wall above table; textures and depth/viewpoint differ. Output1280x720 is wider than720-square conditioning because provider ratio remains adaptive."
+  ],
+  "assessment": "Useful full-chain coarse spatial-control example. Foreground path, rear object, overlap ordering and terminal hold survive while coarse occupancy is realized as a truck. Background/framing and detailed timing are not exact.",
+  "media": {
+    "width": 960,
+    "height": 960,
+    "frames": 97,
+    "fps": 24.0,
+    "conditioning_width": 720,
+    "conditioning_height": 720,
+    "provider_ratio": "adaptive"
+  },
+  "uncertainties": [
+    "Wheel rotation cannot be certified from contact pages; wheel geometry is visible.",
+    "Fine trajectory/contact, camera calibration and full appearance fidelity are not quantitatively established.",
+    "No same-source old/new prompt comparison, so no causal claim that revised wording alone improved results."
+  ]
+}
