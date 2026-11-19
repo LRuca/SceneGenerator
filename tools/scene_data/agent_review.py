@@ -13,7 +13,8 @@ GUIDANCE='''核验目标是单视角粗白模能否为后续生成保留拍摄�
 人体允许球头盒身、无细肢体；细动作由prompt表达。不要要求精确解剖或隐藏几何真值。
 容忍不改变事件含义和下游控制的小偏差。只指出会误导生成的实质问题及其源帧证据。
 决定为accept（可做下游控制测试）、revise（一次有明确依据的修正）或skip（跳过此样本）。
-修正建议描述通用原因和语义/观测/结构，不提供单例坐标、权重、门限或seed搜索。
+修正建议描述通用原因和语义/观测/结构；允许提交源绑定的关键帧粗完整框/姿态作为可修订假设。
+图像假设与实测mask分开记录，不写单例世界坐标补丁、权重、门限或seed搜索。
 默认一次候选、至多一次修正；第二次仍有实质错误则skip，不继续loop。
 不确定处明确记录。接受控制测试不等于训练验收。'''
 
@@ -44,6 +45,10 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'comparison':out/'review/after.jpg','initial_comparison':out/'review/before.jpg',
         'whole_scene_diagnostics':out/'review/review.json','component_diagnostics':out/'components.json',
         'source_action_diagnostics':out/'source_action_quality.json',
+        'spatial_hypotheses':out/'spatial_hypotheses.json',
+        'spatial_feedback':out/'spatial_feedback/feedback.json',
+        'spatial_overlay':out/'spatial_feedback/overlay.mp4',
+        'spatial_preview':out/'spatial_feedback/contact.jpg',
     }.items():
         if path.is_file():evidence[name]=ref(path)
     sam=source_dir/'sam'

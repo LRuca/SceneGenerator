@@ -1,4 +1,4 @@
-"""Same-source observation initialization; no input scene or pixel annotations.
+"""Same-source observation initialization with optional agent image hypotheses.
 
 Agent plan chooses identity, representation and observation bindings. All metric
 coordinates are estimated here from mask/depth. Semantic shape priors are recorded.
@@ -17,8 +17,12 @@ from .articulated_proxy_v15 import human_transforms,SCHEMA,HUMAN_IDS,HUMAN_KINDS
 
 def initialize(plan_path,out):
     d=read_json(plan_path);gm=verify(d['geometry']);_,a=load_bundle(gm);n,H,W=a['depth'].shape;p=new_run(out)
-    allowed={'schema','actor','evidence','geometry','entities','relations','hinge_evidence_model'}
-    if set(d)-allowed:raise ValueError('Unknown plan fields; coordinates are not supported')
+    allowed={'schema','actor','evidence','geometry','entities','relations','hinge_evidence_model','spatial_hypotheses'}
+    if set(d)-allowed:raise ValueError('Unknown plan fields')
+    spatial={}
+    if d.get('spatial_hypotheses'):
+        from .temporal_occupancy import validate
+        spatial=validate(read_json(verify(d['spatial_hypotheses'])),d['geometry'],(n,H,W),[e['id'] for e in d['entities']])
     hinge_model=d.get('hinge_evidence_model','legacy')
     if hinge_model not in ('legacy','shared_surface','joint_visibility'):raise ValueError('Unsupported hinge evidence model')
     up=-a['c2w'][:,:3,1].mean(0);up/=np.linalg.norm(up)
@@ -79,6 +83,26 @@ def initialize(plan_path,out):
             T[0,:3,3]=R@center;thickness=max((hi[0]-lo[0])*.025,world_scale*.003)
             parts=[makepart('support_surface','box',[0,-thickness/2,0],[hi[0]-lo[0],thickness,hi[2]-lo[2]])]
             note['priors']=['hidden slab thickness is a bounded generic prior']
+        elif rep=='two_hinge_human' and eid in spatial:
+            from .temporal_occupancy import propagate,lift_human
+            if spatial[eid]['kind']!=rep:raise ValueError('Spatial hypothesis representation differs')
+            orient=spec.get('facing','image_right')
+            if orient=='camera':
+                bodyR=R@np.array([[0.,0.,1.],[0.,1.,0.],[-1.,0.,0.]])
+            elif orient=='image_right':bodyR=R
+            elif orient=='image_left':bodyR=R@np.diag([-1,1,-1])
+            else:raise ValueError('Unsupported semantic facing')
+            points,trajectory=propagate(spatial[eid],a,q)
+            roots,height,values,lift=lift_human(points,spatial[eid],a,q,bodyR)
+            angles=torch.as_tensor(values,dtype=torch.float64)
+            local,_=human_transforms(torch.tensor(height,dtype=torch.float64),angles)
+            T=np.tile(np.eye(4),(n,1,1));T[:,:3,:3]=bodyR;T[:,:3,3]=roots;motion='deformable'
+            parts=[dict(id=name,kind=kind,canonical_to_entity=local[0,j].tolist()) for j,(name,kind) in enumerate(zip(HUMAN_IDS,HUMAN_KINDS))]
+            deformation=dict(schema=SCHEMA,part_ids=HUMAN_IDS,part_kinds=HUMAN_KINDS,part_to_entity=local.tolist(),joint_names=['knee','waist'],joint_angles=angles.tolist(),body_height=height,state_source=['agent_hypothesis_bidirectional_observations_joint_reprojection']*n)
+            note.update(coordinate_source='source-bound agent image hypothesis plus bidirectional visible tracks',
+                spatial_hypotheses=d['spatial_hypotheses'],temporal_occupancy=trajectory,spatial_lift=lift,
+                priors=['shared body segment proportions','agent coarse key poses including offscreen hypotheses','hidden depth is approximate'],
+                whole_shape_inference='coarse body evidence and later frames; no mandatory complete head')
         elif rep=='two_hinge_human':
             headmask=mask(spec['head_observation']);headmask &=q
             from .amodal_anchor_v22 import estimate_spherical_anchor
@@ -194,10 +218,25 @@ def initialize(plan_path,out):
             if hinge_model=='joint_visibility':note['priors']+=['declared observed background components initialized first','bidirectional source-positive visibility rejects incompatible candidates at unchanged width160/min20/max.12 limits']
         elif rep=='box':
             note['priors']=['unobserved transverse extent uses conservative depth-quantile initialization; requires spatial review']
+            if eid in spatial:
+                from .temporal_occupancy import propagate,lift_box
+                if spatial[eid]['kind']!='box':raise ValueError('Spatial hypothesis representation differs')
+                boxes,trajectory=propagate(spatial[eid],a,q)
+                centers,size,lift=lift_box(boxes,a,q,R)
+                # Moving occupancy remains a full timeline, including static-looking intervals.
+                T=np.tile(np.eye(4),(n,1,1));T[:,:3,:3]=R;T[:,:3,3]=centers
+                parts=[makepart('occupancy','box',[0,0,0],size)]
+                note.update(coordinate_source='source-bound agent complete image boxes and visible anchor tracks',
+                    spatial_hypotheses=d['spatial_hypotheses'],temporal_occupancy=trajectory,spatial_lift=lift,
+                    priors=['agent complete occupancy offsets','shared physical dimensions','unobserved transverse thickness'])
         else:raise ValueError('Unsupported representation '+rep)
         entity=dict(id=eid,label=spec['label'],motion=motion,parts=parts,entity_to_world=T.tolist(),observed=q.any((1,2)).tolist(),renderable=[True]*n,fit_constraints={'lock_yaw':True},initialization=note)
         if 'semantic_style' in spec:entity['semantic_style']=copy.deepcopy(spec['semantic_style'])
         entity['fit_constraints'].update(spec.get('fit_constraints',{}))
+        if eid in spatial:
+            # The old visible-fragment surface objective would undo amodal placement.
+            # This entity has already undergone its joint image-space/3D solve.
+            entity['fit_constraints'].update(lock_shape=True,lock_root=True,lock_joint=True)
         if rep=='two_hinge_human':
             entity['fit_constraints']['lock_shape']=True
             if spec.get('root_motion')!='stationary':
@@ -208,7 +247,7 @@ def initialize(plan_path,out):
         if rep=='hollow_revolute':
             entity['component_observations']={'lid':spec['lid_observation']}
             entity['fit_constraints'].update(lock_shape=True,lock_root=True,lock_joint=True)
-        if rep=='two_hinge_human':entity['component_observations']={'head':spec['head_observation']}
+        if rep=='two_hinge_human' and spec.get('head_observation'):entity['component_observations']={'head':spec['head_observation']}
         if rep=='two_hinge_human':entity['observation_contract']={'silhouette_mode':'partial','omitted_parts':['fine limbs'],'evidence':'User-defined coarse body representation'}
         output.append(entity);notes.append(note);initialized[eid]=entity
     if hinge_model=='joint_visibility':
@@ -219,8 +258,8 @@ def initialize(plan_path,out):
     entities=[dict(id=e['id'],label=e['label'],motion=e['motion'],segmentation_prompt=e['label'],confidence=.5,parts=[dict(id=x['id'],kind=x['kind']) for x in e['parts']]) for e in output]
     hyp=dict(schema='scene_baseline.hypothesis.v1',actor=d['actor'],geometry_manifest_sha256=reference(gm)['sha256'],entities=entities,relations=d.get('relations',[]),tool_requests=[])
     write_json(p/'hypothesis.json',hyp);np.savez_compressed(p/'masks.npz',masks=np.array(masks),ids=np.array(ids));import_masks(gm,p/'hypothesis.json',p/'masks.npz',p/'masks')
-    scene=dict(schema='scene_baseline.scene.v1',geometry_manifest=reference(gm),hypothesis=reference(p/'hypothesis.json'),masks_manifest=reference(p/'masks/manifest.json'),coordinate_frame='VGGT world',ground_normal=up.tolist(),entities=output,relations=d.get('relations',[]),stage='automatic_observation_initialization_requires_review',limitations=['single-view predicted geometry is not truth','hidden proportions and topology are explicit semantic priors','no inherited scene, image landmarks or case-specific coordinate overrides'])
-    validate_scene(scene,n);write_json(p/'scene.json',scene);write_json(p/'initialization_provenance.json',dict(plan=reference(plan_path),source_geometry=reference(gm),observations=provenance,decisions=notes,inherited_scene=False,manual_pixel_coordinates=False,automatic_acceptance=False))
+    scene=dict(schema='scene_baseline.scene.v1',geometry_manifest=reference(gm),hypothesis=reference(p/'hypothesis.json'),masks_manifest=reference(p/'masks/manifest.json'),coordinate_frame='VGGT world',ground_normal=up.tolist(),entities=output,relations=d.get('relations',[]),stage='automatic_observation_initialization_requires_review',limitations=['single-view predicted geometry is not truth','hidden proportions and topology are explicit semantic priors','no inherited scene; optional source-bound agent image hypotheses are not measured hidden truth'])
+    validate_scene(scene,n);write_json(p/'scene.json',scene);write_json(p/'initialization_provenance.json',dict(plan=reference(plan_path),source_geometry=reference(gm),observations=provenance,decisions=notes,inherited_scene=False,manual_pixel_coordinates=False,agent_image_hypotheses=d.get('spatial_hypotheses'),automatic_acceptance=False))
     print('INITIALIZED',p,flush=True);return p/'scene.json'
 
 if __name__=='__main__':

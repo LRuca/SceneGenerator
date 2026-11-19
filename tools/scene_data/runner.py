@@ -41,10 +41,27 @@ def derive(run_dir,parent,exclude,entity,operation="subtract",agent_review=False
  doc={'geometry_manifest':ref(run_dir/'geometry/manifest.json'),'data':ref(out/'masks.npz'),'derivation':{'parent':bp,'exclude':be,'operation':operation}}
  write_json(out/'manifest.json',doc)
  return {'manifest':ref(out/'manifest.json'),'data':doc['data'],'candidate':entity+':derived'}
-def plan(recipe,run_dir,agent_review=False):
- observed={e['id']:binding(run_dir,e['id'],1 if agent_review else 10) for e in recipe['observations']}
- for name,definition in recipe.get('derived_observations',{}).items():observed[name]=derive(run_dir,definition['parent'],definition.get('exclude',definition.get('other')),name,definition.get('operation','subtract'),agent_review=agent_review)
+def plan(recipe,run_dir,agent_review=False,spatial_hypotheses=None):
  d=copy.deepcopy(recipe['scene_plan'])
+ if spatial_hypotheses:
+  spatial=json.loads(Path(spatial_hypotheses).read_text())
+  if spatial.get('source_video_sha256')!=ref(run_dir/'rgb.mp4')['sha256']:raise ValueError('Spatial hypotheses belong to another source video')
+  if spatial.get('geometry')!=ref(run_dir/'geometry/manifest.json'):raise ValueError('Spatial hypotheses belong to another geometry')
+  human_ids={e['id'] for e in spatial['entities'] if e['kind']=='two_hinge_human'}
+  for entity in d['entities']:
+   if entity['id'] in human_ids:entity.pop('head_observation',None)
+  d['spatial_hypotheses']=ref(spatial_hypotheses)
+ # Resolve only bindings actually required by this representation. A body-based
+ # agent hypothesis must not be blocked by an unused ambiguous head query.
+ fields=['observation','head_observation','base_observation','lid_observation']
+ needed={e[field] for e in d['entities'] for field in fields if field in e}
+ derived=recipe.get('derived_observations',{})
+ raw=set(needed)-set(derived)
+ for name in needed&set(derived):
+  definition=derived[name];raw.update([definition['parent'],definition.get('exclude',definition.get('other'))])
+ observed={name:binding(run_dir,name,1 if agent_review else 10) for name in sorted(raw)}
+ for name in sorted(needed&set(derived)):
+  definition=derived[name];observed[name]=derive(run_dir,definition['parent'],definition.get('exclude',definition.get('other')),name,definition.get('operation','subtract'),agent_review=agent_review)
  if recipe.get('hinge_evidence_model'):
   if recipe['hinge_evidence_model'] not in ('legacy','shared_surface','joint_visibility'):raise ValueError('Unsupported hinge evidence model')
   d['hinge_evidence_model']=recipe['hinge_evidence_model']
@@ -56,7 +73,8 @@ def plan(recipe,run_dir,agent_review=False):
 
 def main():
  ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');reuse=ap.add_mutually_exclusive_group();reuse.add_argument('--reuse-observations',action='store_true');reuse.add_argument('--reuse-geometry',action='store_true');ap.add_argument('--stage',choices=['source','geometry','masks','model','package'],required=True)
- ap.add_argument('--review-policy',choices=['agent','metric_legacy'],default='agent');ap.add_argument('--revision-parent');a=ap.parse_args()
+ ap.add_argument('--review-policy',choices=['agent','metric_legacy'],default='agent');ap.add_argument('--revision-parent');ap.add_argument('--spatial-hypotheses');a=ap.parse_args()
+ if a.spatial_hypotheses and a.review_policy!='agent':ap.error('Spatial hypotheses require agent review')
  if (a.reuse_geometry or a.reuse_observations) and not a.reuse_source:ap.error('Geometry/observation reuse requires --reuse-source')
  recipe=json.loads(Path(a.recipe).read_text());out=Path(a.out).resolve()
  if recipe.get('hinge_evidence_model','legacy') not in ('legacy','shared_surface','joint_visibility'):raise ValueError('Unsupported hinge evidence model')
@@ -130,7 +148,7 @@ def main():
  if a.stage=='model':
   if a.review_policy=='agent':
    from agent_model import model
-   model(recipe,out,run_dir,a.revision_parent);return
+   model(recipe,out,run_dir,a.revision_parent,a.spatial_hypotheses);return
   from scene_baseline.initialize_v21 import initialize
   from scene_baseline.fit_scene_v21 import fit
   from scene_baseline.review_scene_v16 import review

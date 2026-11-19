@@ -7,7 +7,7 @@ FIT_STEPS=160
 FIT_RESOLUTION=64
 
 
-def model(recipe,out,run_dir,revision_parent=None):
+def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None):
     from runner import plan,run,GF,binding
     from scene_baseline.initialize_v21 import initialize
     from scene_baseline.fit_scene_v21 import fit
@@ -31,7 +31,12 @@ def model(recipe,out,run_dir,revision_parent=None):
     # A unique track is needed to construct a candidate, but its duration does
     # not decide semantic quality. Missing identity is handed to the agent.
     try:
-        proposal=plan(recipe,run_dir,agent_review=True)
+        if spatial_hypotheses:
+            supplied=Path(spatial_hypotheses).read_bytes();saved=out/'spatial_hypotheses.json'
+            if saved.exists() and saved.read_bytes()!=supplied:raise ValueError('Spatial hypotheses changed; use a new revision')
+            if not saved.exists():saved.write_bytes(supplied)
+            proposal=plan(recipe,run_dir,agent_review=True,spatial_hypotheses=saved)
+        else:proposal=plan(recipe,run_dir,agent_review=True)
         # The older joint-visibility initializer prunes candidates with hard
         # semantic thresholds. In this flow the same surface solver proposes
         # a candidate and the agent inspects the joint scene instead.
@@ -61,17 +66,21 @@ def model(recipe,out,run_dir,revision_parent=None):
     # Avoid the historical400-step calibration +1000-step fit chain. Semantic
     # articulation stays as initialized; one bounded generic fit refines only
     # the represented human or declared moving rigid entities.
-    selected=[e['id'] for e in scene['entities'] if e['initialization']['representation']=='two_hinge_human'
-              or (e['motion']!='static' and e['initialization']['representation']=='box')]
+    selected=[e['id'] for e in scene['entities'] if not e['initialization'].get('spatial_hypotheses') and
+              (e['initialization']['representation']=='two_hinge_human'
+              or (e['motion']!='static' and e['initialization']['representation']=='box'))]
     if selected:
         fit(source,out/'fit',steps=FIT_STEPS,resolution=FIT_RESOLUTION,device='cuda',lr=.002,
             entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.})
     else:
         (out/'fit').mkdir();write(out/'fit/scene.json',scene)
-        write(out/'fit/report.json',dict(scope='Initial coarse proxy; no optimizable selected entities',steps=0))
+        write(out/'fit/report.json',dict(scope='Coarse proxy; spatial-hypothesis entities use their joint temporal/reprojection solve, not fragment surface fitting',steps=0))
     review(source,out/'fit/scene.json',out/'review')
     evaluate(out/'fit/scene.json',out/'components.json')
     run(GF,'-m','scene_baseline.render_proxy','--scene',out/'fit/scene.json','--out',out/'render','--width',256)
+    if spatial_hypotheses:
+        from scene_baseline.spatial_feedback import render as spatial_feedback
+        spatial_feedback(out/'fit/scene.json',out/'spatial_feedback')
     result.update(scene=ref(out/'fit/scene.json'),candidate_available=True,
         diagnostics=dict(whole_scene=ref(out/'review/review.json'),components=ref(out/'components.json'),source_action=ref(out/'source_action_quality.json')),
         reason='Agent judges coarse control usefulness from source/proxy imagery and time sequence; numeric failures do not reject this candidate')

@@ -1,0 +1,128 @@
+{
+  "schema": "scene_data.recipe.v1",
+  "source_family": "Independent dog walking behind a low crate; fresh synthetic source, not film footage",
+  "expected_action": "left_to_right",
+  "split": "fresh_semantic_style_animal_occlusion",
+  "observations": [
+    {
+      "id": "dog",
+      "label": "golden brown dog",
+      "query": "dog",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "actor"
+    },
+    {
+      "id": "crate",
+      "label": "low blue crate",
+      "query": "blue crate",
+      "query_frame": 0,
+      "motion": "static",
+      "kind": "box",
+      "role": "prop"
+    },
+    {
+      "id": "floor",
+      "label": "floor",
+      "query": "floor",
+      "query_frame": 0,
+      "motion": "static",
+      "kind": "plane",
+      "role": "support"
+    }
+  ],
+  "root_motion_checks": [
+    {
+      "entity": "dog",
+      "observation": "dog",
+      "terminal_hold": true
+    },
+    {
+      "entity": "crate",
+      "observation": "crate",
+      "expected": "stationary"
+    },
+    {
+      "entity": "floor",
+      "observation": "floor",
+      "expected": "stationary"
+    }
+  ],
+  "scene_plan": {
+    "entities": [
+      {
+        "id": "dog",
+        "label": "dog coarse occupancy",
+        "representation": "box",
+        "motion": "rigid",
+        "observation": "dog",
+        "fit_constraints": {
+          "lock_shape": true,
+          "lock_yaw": true
+        },
+        "semantic_style": {
+          "role": "primary",
+          "material": "fur",
+          "evidence": "Agent declared from shot intent and broad visible source category; not measured reflectance"
+        }
+      },
+      {
+        "id": "crate",
+        "label": "low crate",
+        "representation": "box",
+        "motion": "static",
+        "observation": "crate",
+        "semantic_style": {
+          "role": "key_prop",
+          "material": "plastic",
+          "evidence": "Agent declared from shot intent and broad visible source category; not measured reflectance"
+        }
+      },
+      {
+        "id": "floor",
+        "label": "floor",
+        "representation": "horizontal_surface",
+        "motion": "static",
+        "observation": "floor",
+        "semantic_style": {
+          "role": "support",
+          "material": "stone",
+          "evidence": "Agent declared from shot intent and broad visible source category; not measured reflectance"
+        }
+      }
+    ],
+    "relations": [
+      {
+        "subject": "dog",
+        "object": "crate",
+        "relation": "occludes",
+        "evidence": "Agent inspected all source frames: dog passes in front of carrier, contrary to requested behind/stop."
+      }
+    ]
+  },
+  "appearance": [
+    {
+      "entity": "dog",
+      "role": "appearance_only",
+      "largest_component": true,
+      "exclude_masks": [
+        "crate"
+      ]
+    },
+    {
+      "entity": "crate",
+      "role": "appearance_only",
+      "largest_component": true
+    },
+    {
+      "entity": "floor",
+      "role": "material_only"
+    }
+  ],
+  "source_prompt": "One continuous realistic wide side-view shot, fixed camera. One medium golden brown dog stands fully visible at the left side of a gray indoor studio floor, facing right. A low blue rectangular crate is stationary closer to the camera near the middle. The dog walks slowly a short distance to the right behind the crate, so the crate briefly hides part of the legs and lower torso while the head and upper back remain visible. The dog then stops to the right of the crate and stands still during the final third of the shot. Natural four-legged gait and fur, constant identity and scale, all endpoints inside the frame with generous margins. One dog, one low crate, plain gray background, soft indoor light. No humans, hands, leash, extra animals, camera motion, cuts or zoom.",
+  "downstream_prompt": "生成连续4秒的写实动物侧面镜头：金棕色的狗向右行走，从靠近镜头的低蓝色箱子后经过，腿和下半身短暂被箱子遮住，头和背部仍可见；随后走到箱子右边停住并站稳。视频1中的移动盒体是整只狗的粗占位，静止盒体是前景箱子，平面是地面；保留各自位置、大小、前后遮挡、路径和停止阶段。图片1提供狗的外形和毛发，图片2提供蓝箱外观，图片3提供地面材质。将狗的占位体生成为自然四足犬，结合动作生成颈部、头、腿、尾巴和真实步态，不把粗盒体当成身体轮廓。固定相机，保持同一只狗，无额外人或动物、文字、水印、音频，最终画面不保留代理色块。 代理色是实体身份和主次编码，不是目标物体的真实颜色；弱高光只表示粗材质类别，最终颜色、外形和纹理由外观图片与文字决定。",
+  "id": "dog_walk_behind_crate",
+  "seed": 72102,
+  "source_model": "Wan2.1-T2V-14B"
+}

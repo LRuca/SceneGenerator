@@ -1,0 +1,79 @@
+{
+  "schema": "scene_baseline.spatial_hypotheses.v1",
+  "geometry": {
+    "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/dog_walk_behind_crate/dog_walk_behind_crate_n50/geometry/manifest.json",
+    "sha256": "ce7ea55367b81264b57b10ee1d42864642a0e82b3f44b007adec46fa58c16a9c"
+  },
+  "source_video_sha256": "0448d4015bfb2b9163133ebe8eafab73f07c13403122a0485f2314ee9bebf405",
+  "coordinate_space": "normalized_image_edges",
+  "image_hw": [
+    518,
+    518
+  ],
+  "reviewer": "Codex visual agent",
+  "analysis": "Inspected all 49 source frames in two contact sheets and expanded keyframes. Coarse image hypotheses including offscreen extent, not hidden ground truth.",
+  "entities": [
+    {
+      "id": "dog",
+      "kind": "box",
+      "keyframes": [
+        {
+          "frame": 0,
+          "box": [
+            -0.63,
+            0.34,
+            0.16,
+            0.91
+          ],
+          "anchor": [
+            0.08,
+            0.45
+          ],
+          "evidence": "f0: head/muzzle visible; later f32/48 establishes body trailing behind and feet near floor. Dog passes in front of carrier. Tail extrema omitted from coarse body occupancy."
+        },
+        {
+          "frame": 16,
+          "box": [
+            -0.4,
+            0.35,
+            0.35,
+            0.93
+          ],
+          "anchor": [
+            0.28,
+            0.47
+          ],
+          "evidence": "f16: head/muzzle visible; later f32/48 establishes body trailing behind and feet near floor. Dog passes in front of carrier. Tail extrema omitted from coarse body occupancy."
+        },
+        {
+          "frame": 32,
+          "box": [
+            -0.05,
+            0.34,
+            0.7,
+            0.94
+          ],
+          "anchor": [
+            0.62,
+            0.5
+          ],
+          "evidence": "f32: head/muzzle visible; later f32/48 establishes body trailing behind and feet near floor. Dog passes in front of carrier. Tail extrema omitted from coarse body occupancy."
+        },
+        {
+          "frame": 48,
+          "box": [
+            0.19,
+            0.36,
+            0.94,
+            0.97
+          ],
+          "anchor": [
+            0.87,
+            0.53
+          ],
+          "evidence": "f48: head/muzzle visible; later f32/48 establishes body trailing behind and feet near floor. Dog passes in front of carrier. Tail extrema omitted from coarse body occupancy."
+        }
+      ]
+    }
+  ]
+}

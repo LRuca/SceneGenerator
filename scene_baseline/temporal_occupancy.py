@@ -1,0 +1,272 @@
+"""Agent image hypotheses -> bidirectional observations -> coarse whole occupancy.
+
+Coordinates are normalized image edges (pixel center u maps to (u+.5)/W).
+Offscreen hypotheses are allowed. They are priors, never segmentation truth.
+Tracking thresholds only select measurements; they never reject a scene.
+"""
+import itertools
+import numpy as np
+from scipy.optimize import least_squares
+from scipy.sparse import lil_matrix
+
+SCHEMA = 'scene_baseline.spatial_hypotheses.v1'
+LANDMARKS = ['head', 'waist', 'knee', 'ankle']
+
+
+def validate(document, geometry, shape, entity_ids):
+    n, h, w = shape
+    if document.get('schema') != SCHEMA or document.get('geometry') != geometry:
+        raise ValueError('Spatial hypotheses must bind the current geometry')
+    if document.get('coordinate_space') != 'normalized_image_edges' or document.get('image_hw') != [h, w]:
+        raise ValueError('Spatial hypothesis coordinate contract')
+    if not document.get('reviewer') or not document.get('analysis'):
+        raise ValueError('Spatial hypotheses require an agent and evidence analysis')
+    entities = document.get('entities', [])
+    ids = [e['id'] for e in entities]
+    if not ids or len(set(ids)) != len(ids) or not set(ids) <= set(entity_ids):
+        raise ValueError('Spatial hypothesis entity identity')
+    for entity in entities:
+        if entity.get('kind') not in ('box', 'two_hinge_human'):
+            raise ValueError('Unsupported coarse spatial hypothesis')
+        keys = entity.get('keyframes', [])
+        frames = [k['frame'] for k in keys]
+        if not frames or frames != sorted(set(frames)) or any(type(t) is not int or not 0 <= t < n for t in frames):
+            raise ValueError('Spatial keyframe indices')
+        for key in keys:
+            if not key.get('evidence'):
+                raise ValueError('Spatial keyframes need source-frame evidence')
+            if entity['kind'] == 'box':
+                box = np.asarray(key['box'], float)
+                if box.shape != (4,) or not np.isfinite(box).all() or np.any(box[2:] <= box[:2]):
+                    raise ValueError('Invalid complete occupancy box')
+                point = np.asarray(key['anchor'], float)
+                if point.shape != (2,) or not np.isfinite(point).all():
+                    raise ValueError('Invalid visible anchor')
+            else:
+                points = np.asarray([key['landmarks'][name] for name in LANDMARKS], float)
+                angles = np.asarray(key['angles'], float)
+                if points.shape != (4, 2) or angles.shape != (2,) or not np.isfinite(points).all() or not np.isfinite(angles).all():
+                    raise ValueError('Invalid coarse body hypothesis')
+                if not set(key.get('inferred', [])) <= set(LANDMARKS):
+                    raise ValueError('Unknown inferred body landmark')
+    return {e['id']: e for e in entities}
+
+
+def interpolate(frames, values, n):
+    values = np.asarray(values, float)
+    flat = values.reshape(len(frames), -1)
+    return np.stack([np.interp(np.arange(n), frames, column) for column in flat.T], -1).reshape((n,) + values.shape[1:])
+
+
+def joint_smooth(guide, observations):
+    """One offline solve: a later observation also changes preceding frames."""
+    guide = np.asarray(guide, float)
+    n = len(guide)
+    lhs = np.eye(n) * .08
+    rhs = guide.reshape(n, -1) * .08
+    for t, value, weight in observations:
+        lhs[t, t] += weight
+        rhs[t] += np.asarray(value).ravel() * weight
+    if n > 2:
+        second = np.diff(np.eye(n), n=2, axis=0)
+        lhs += .6 * second.T @ second
+    return np.linalg.solve(lhs, rhs).reshape(guide.shape)
+
+
+def track_patch(gray, masks, frame, point):
+    """Sparse LK patch translation in both directions, checked by reverse flow.
+
+    A joint/box anchor can be interior texture rather than a detected corner.
+    Track nearby visible pixels and apply their robust displacement to it.
+    No invisible point is declared measured, and no failed track is extrapolated.
+    """
+    import cv2
+    n, h, w = masks.shape
+    point = np.asarray(point, float)
+    if not (0 <= point[0] < w and 0 <= point[1] < h):
+        return []
+    radius = max(5, round(min(h, w) * .035))
+    yy, xx = np.mgrid[:h, :w]
+    region = masks[frame] & ((xx-point[0])**2 + (yy-point[1])**2 < radius**2)
+    seeds = cv2.goodFeaturesToTrack(gray[frame], maxCorners=16, qualityLevel=.015,
+                                   minDistance=3, mask=region.astype('uint8')*255)
+    if seeds is None:
+        return []
+    observations = []
+    for direction in (-1, 1):
+        previous = frame
+        points = seeds.copy()
+        center = point.copy()
+        for t in range(frame+direction, n if direction == 1 else -1, direction):
+            current, ok, _ = cv2.calcOpticalFlowPyrLK(gray[previous], gray[t], points, None,
+                winSize=(25, 25), maxLevel=3)
+            if current is None:
+                break
+            reverse, back_ok, _ = cv2.calcOpticalFlowPyrLK(gray[t], gray[previous], current, None,
+                winSize=(25, 25), maxLevel=3)
+            if reverse is None:
+                break
+            xy = current[:, 0]
+            inside = (xy[:, 0] >= 0) & (xy[:, 0] < w) & (xy[:, 1] >= 0) & (xy[:, 1] < h)
+            ix = np.clip(np.rint(xy[:, 0]).astype(int), 0, w-1)
+            iy = np.clip(np.rint(xy[:, 1]).astype(int), 0, h-1)
+            valid = ok.ravel().astype(bool) & back_ok.ravel().astype(bool) & inside
+            valid &= np.linalg.norm(reverse[:, 0]-points[:, 0], axis=1) < 1.5
+            valid &= masks[t, iy, ix]
+            if not valid.any():
+                break
+            shift = np.median(xy[valid]-points[valid, 0], axis=0)
+            center += shift
+            weight = min(1., valid.sum()/4) / (1+abs(t-frame)/12)
+            observations.append((t, center.copy(), weight))
+            points = current[valid].copy()
+            previous = t
+    return observations
+
+
+def propagate(spec, a, mask):
+    import cv2
+    n, h, w = mask.shape
+    rgb = np.asarray(a['rgb'])
+    gray = [cv2.cvtColor(np.clip(im*255, 0, 255).astype('uint8'), cv2.COLOR_RGB2GRAY) for im in rgb]
+    keys = spec['keyframes']
+    frames = [k['frame'] for k in keys]
+    names = ['anchor'] if spec['kind'] == 'box' else LANDMARKS
+    tracks, counts = [], {}
+    for name in names:
+        values = [(np.asarray(k['anchor'] if name == 'anchor' else k['landmarks'][name])*[w, h]-.5) for k in keys]
+        guide = interpolate(frames, values, n)
+        observations = []
+        for key, point in zip(keys, values):
+            inferred = name in key.get('inferred', [])
+            observations.append((key['frame'], point, 2. if inferred else 20.))
+            if not inferred:
+                observations += track_patch(gray, mask, key['frame'], point)
+        tracks.append(joint_smooth(guide, observations))
+        counts[name] = len(observations)-len(keys)
+    points = np.stack(tracks, 1)
+    report = dict(keyframes=frames, track_observations=counts,
+        method='bidirectional mask-supported LK patches and one offline weighted trajectory solve',
+        hidden_policy='failed/offscreen tracks are not observations; agent hypotheses and temporal interpolation remain priors')
+    if spec['kind'] == 'box':
+        # A later complete extent supplies the offset from a tracked fragment.
+        # Neither mask center nor visible area enters the complete-box dimensions.
+        boxes = np.array([k['box'] for k in keys])*[w, h, w, h]-.5
+        anchors = np.asarray(values)
+        offsets = (boxes[:, :2]+boxes[:, 2:])/2-anchors
+        sizes = boxes[:, 2:]-boxes[:, :2]
+        centers = points[:, 0]+interpolate(frames, offsets, n)
+        extents = interpolate(frames, sizes, n)
+        boxes = np.concatenate([centers-extents/2, centers+extents/2], -1)
+        report.update(boxes_uv=boxes.tolist(), anchor_uv=points[:, 0].tolist(),
+            whole_center_policy='tracked visible anchor plus agent complete-occupancy offset; future keys constrain earlier frames')
+        return boxes, report
+    report['landmarks_uv'] = points.tolist()
+    return points, report
+
+
+def visible_depth(a, mask):
+    values, frames = [], []
+    for t, q in enumerate(mask):
+        z = a['depth'][t][q]
+        z = z[np.isfinite(z) & (z > 0)]
+        if len(z):
+            values.append(np.median(z));frames.append(t)
+    if not frames:
+        raise ValueError('No depth observations to lift coarse occupancy')
+    return np.interp(np.arange(len(mask)), frames, values)
+
+
+def unproject(uv, depth, a):
+    rays = np.einsum('nij,nj->ni', np.linalg.inv(a['K']), np.c_[uv, np.ones(len(uv))])
+    return np.einsum('nij,nj->ni', a['c2w'][:, :3, :3], rays*depth[:, None])+a['c2w'][:, :3, 3]
+
+
+def project(world, a):
+    camera = np.linalg.inv(a['c2w'])
+    xyz = np.einsum('nij,npj->npi', camera[:, :3, :3], world)+camera[:, None, :3, 3]
+    pixels = np.einsum('nij,npj->npi', a['K'], xyz)
+    return pixels[..., :2]/np.maximum(xyz[..., 2:], 1e-6)
+
+
+def _sparsity(n, shared, local, per_frame, extra_shared=0):
+    """Residual layout: per-frame observations, shared prior, temporal second diff."""
+    rows = n*per_frame+extra_shared+max(0, n-2)*local
+    pattern = lil_matrix((rows, shared+n*local), dtype=int)
+    for t in range(n):
+        pattern[t*per_frame:(t+1)*per_frame, :shared] = 1
+        pattern[t*per_frame:(t+1)*per_frame, shared+t*local:shared+(t+1)*local] = 1
+    pattern[n*per_frame:n*per_frame+extra_shared, :shared] = 1
+    start = n*per_frame+extra_shared
+    for t in range(n-2):
+        pattern[start+t*local:start+(t+1)*local, shared+t*local:shared+(t+3)*local] = 1
+    return pattern.tocsr()
+
+
+def lift_box(boxes, a, mask, rotation):
+    n, h, w = mask.shape
+    surface = visible_depth(a, mask)
+    width = np.median((boxes[:, 2]-boxes[:, 0])*surface/a['K'][:, 0, 0])
+    height = np.median((boxes[:, 3]-boxes[:, 1])*surface/a['K'][:, 1, 1])
+    thickness = min(width, height)*.45  # explicitly unobserved transverse prior
+    depth = surface+thickness/2
+    centers0 = unproject((boxes[:, :2]+boxes[:, 2:])/2, depth, a)
+    scale = np.median(surface)
+    corners = np.array(list(itertools.product([-.5, .5], repeat=3)))
+    def residual(value):
+        size = np.r_[np.exp(value[:2]), thickness]
+        centers = value[2:].reshape(n, 3)
+        uv = project((corners*size)@rotation.T+centers[:, None], a)
+        predicted = np.concatenate([uv.min(1), uv.max(1)], -1)
+        # Depth is a weak lifting prior; image occupancy is the task constraint.
+        error = np.c_[(predicted-boxes)/max(h, w), (centers-centers0)/scale*.1]
+        return np.r_[error.ravel(), np.diff(centers, n=2, axis=0).ravel()/scale*.5]
+    fit = least_squares(residual, np.r_[np.log([width, height]), centers0.ravel()],
+        jac_sparsity=_sparsity(n, 2, 3, 7), max_nfev=60, loss='soft_l1', f_scale=.03)
+    centers = fit.x[2:].reshape(n, 3)
+    size = np.r_[np.exp(fit.x[:2]), thickness]
+    return centers, size, dict(lift='joint projected whole-box fit, shared physical dimensions, weak observed depth prior',
+        transverse_extent='unobserved 0.45 * min(width,height) prior', evaluations=fit.nfev,
+        reprojection_rms=float(np.sqrt(np.mean(residual(fit.x)[:n*7].reshape(n, 7)[:, :4]**2))))
+
+
+def body_landmarks(height, angles):
+    knee = np.tile([0., .28, 0.], (len(angles), 1))*height
+    def direction(theta):
+        return np.c_[-np.sin(theta), np.cos(theta), np.zeros(len(theta))]
+    waist = knee+direction(angles[:, 0])*(.25*height)
+    head = waist+direction(angles.sum(1))*(.39*height)
+    ankle = np.tile([0., .02, 0.], (len(angles), 1))*height
+    return np.stack([head, waist, knee, ankle], 1)
+
+
+def lift_human(points, spec, a, mask, rotation):
+    n, h, w = mask.shape
+    depth = visible_depth(a, mask)
+    roots0 = unproject(points[:, 3], depth, a)
+    shin = np.linalg.norm(points[:, 2]-points[:, 3], axis=1)
+    height0 = float(np.median(shin*depth/a['K'][:, 1, 1])/.26)
+    keys = spec['keyframes'];frames = [k['frame'] for k in keys]
+    angles0 = interpolate(frames, [k['angles'] for k in keys], n)
+    scale = np.median(depth)
+    initial = np.r_[np.log(height0), np.c_[roots0, angles0].ravel()]
+    def residual(value):
+        height = np.exp(value[0]);state = value[1:].reshape(n, 5)
+        local = body_landmarks(height, state[:, 3:])
+        world = local@rotation.T+state[:, None, :3]
+        uv = project(world, a)
+        error = np.c_[((uv-points)/max(h, w)).reshape(n, -1),
+                      (state[:, :3]-roots0)/scale*.08, (state[:, 3:]-angles0)*.025]
+        delta = np.diff(state, n=2, axis=0)/np.array([scale, scale, scale, 1., 1.])
+        return np.r_[error.ravel(), (value[0]-np.log(height0))*.1, delta.ravel()*.2]
+    # Broad representation bounds; not a semantic quality test.
+    lower = np.r_[np.log(height0*.5), np.tile([-np.inf]*3+[0., -2.9], n)]
+    upper = np.r_[np.log(height0*2), np.tile([np.inf]*3+[2.4, 1.], n)]
+    fit = least_squares(residual, initial, bounds=(lower, upper),
+        jac_sparsity=_sparsity(n, 1, 5, 13, 1), max_nfev=80, loss='soft_l1', f_scale=.025)
+    state = fit.x[1:].reshape(n, 5);height = float(np.exp(fit.x[0]))
+    uv = project(body_landmarks(height, state[:, 3:])@rotation.T+state[:, None, :3], a)
+    return state[:, :3], height, state[:, 3:], dict(lift='joint coarse body reprojection with shared segment lengths and weak depth/pose priors',
+        evaluations=fit.nfev, projected_landmarks_uv=uv.tolist(),
+        reprojection_rms=float(np.sqrt(np.mean(((uv-points)/max(h, w))**2))),
+        hidden_pose_status='agent coarse hypothesis refined by visible tracks; not recovered anatomy')

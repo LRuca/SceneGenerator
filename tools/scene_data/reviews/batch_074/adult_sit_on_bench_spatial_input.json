@@ -1,0 +1,166 @@
+{
+  "schema": "scene_baseline.spatial_hypotheses.v1",
+  "geometry": {
+    "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_072/adult_sit_on_bench/adult_sit_on_bench_n50/geometry/manifest.json",
+    "sha256": "cdc2481aea451e14d7ac0812d2a2fd4edf1af4dcdc2570a31b9bce661f1c2a1f"
+  },
+  "source_video_sha256": "852968a0e7478f7ecfcd9e47d2c120af53d6247110d44b97bdb9faf8ed5b3025",
+  "coordinate_space": "normalized_image_edges",
+  "image_hw": [
+    518,
+    518
+  ],
+  "reviewer": "Codex visual agent",
+  "analysis": "Inspected all 49 source frames in two contact sheets and expanded keyframes. Coarse image hypotheses including offscreen extent, not hidden ground truth.",
+  "entities": [
+    {
+      "id": "actor",
+      "kind": "two_hinge_human",
+      "keyframes": [
+        {
+          "frame": 0,
+          "landmarks": {
+            "head": [
+              0.69,
+              -0.18
+            ],
+            "waist": [
+              0.65,
+              0.33
+            ],
+            "knee": [
+              0.715,
+              0.64
+            ],
+            "ankle": [
+              0.735,
+              0.94
+            ]
+          },
+          "angles": [
+            0.0,
+            0.0
+          ],
+          "inferred": [
+            "head"
+          ],
+          "evidence": "f0: visible trousers/shin/feet and seat; head is offscreen prior informed by f21 and body proportions"
+        },
+        {
+          "frame": 10,
+          "landmarks": {
+            "head": [
+              1.01,
+              -0.06
+            ],
+            "waist": [
+              0.59,
+              0.37
+            ],
+            "knee": [
+              0.76,
+              0.62
+            ],
+            "ankle": [
+              0.76,
+              0.95
+            ]
+          },
+          "angles": [
+            0.6,
+            -1.3
+          ],
+          "inferred": [
+            "head"
+          ],
+          "evidence": "f10: visible trousers/shin/feet and seat; head is offscreen prior informed by f21 and body proportions"
+        },
+        {
+          "frame": 21,
+          "landmarks": {
+            "head": [
+              0.89,
+              0.1
+            ],
+            "waist": [
+              0.49,
+              0.55
+            ],
+            "knee": [
+              0.78,
+              0.64
+            ],
+            "ankle": [
+              0.75,
+              0.95
+            ]
+          },
+          "angles": [
+            1.3,
+            -2.05
+          ],
+          "inferred": [],
+          "evidence": "f21: visible trousers/shin/feet and seat; head is visible, torso leans forward"
+        },
+        {
+          "frame": 32,
+          "landmarks": {
+            "head": [
+              0.6,
+              -0.06
+            ],
+            "waist": [
+              0.48,
+              0.56
+            ],
+            "knee": [
+              0.79,
+              0.62
+            ],
+            "ankle": [
+              0.77,
+              0.95
+            ]
+          },
+          "angles": [
+            1.45,
+            -1.65
+          ],
+          "inferred": [
+            "head"
+          ],
+          "evidence": "f32: visible trousers/shin/feet and seat; head is offscreen prior informed by f21 and body proportions"
+        },
+        {
+          "frame": 48,
+          "landmarks": {
+            "head": [
+              0.61,
+              -0.15
+            ],
+            "waist": [
+              0.48,
+              0.55
+            ],
+            "knee": [
+              0.8,
+              0.63
+            ],
+            "ankle": [
+              0.8,
+              0.95
+            ]
+          },
+          "angles": [
+            1.45,
+            -1.5
+          ],
+          "inferred": [
+            "head"
+          ],
+          "evidence": "f48: visible trousers/shin/feet and seat; head is offscreen prior informed by f21 and body proportions"
+        }
+      ]
+    }
+  ]
+}
