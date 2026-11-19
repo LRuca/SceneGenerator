@@ -1,0 +1,26 @@
+{
+  "hypothesis": "Completing the hidden base footprint symmetrically around the visible-surface envelope moves the observed front surface toward the camera. Preserve the observed near envelope when expanding the axis from the common lid footprint, then inspect whether fixed-base ownership improves without any state or local-shape edits.",
+  "inputs": [
+    {
+      "scene": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_054_open_wooden_chest/proposed_scene.json",
+      "plan": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_054_open_wooden_chest/plan.json"
+    },
+    {
+      "scene": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_054_open_red_toolbox/proposed_scene.json",
+      "plan": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_054_open_red_toolbox/plan.json"
+    },
+    {
+      "scene": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_057_wan14/proposed_scene.json",
+      "plan": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_057_wan14/plan.json"
+    }
+  ],
+  "fixed": [
+    "exact original source/cameras/depth/observations",
+    "all component local transforms, dimensions and joint angles",
+    "all other entities and their roots",
+    "source ownership and original acceptance thresholds"
+  ],
+  "change": "One shared assembly translation derived from reconstructed source base bounds, inferred lid footprint and observed camera sidedness. Retain observed near envelope instead of preserving observed-envelope midpoint.",
+  "stop_rule": "Exactly one deterministic counterfactual per case. No grid, scalar tuning, state solver, initializer, calibration, human fit, diffusion/provider/parser call. Reject unsupported two-sided evidence or shrinking observed bounds. A counterfactual improvement is not sample acceptance or proof of a true hidden center.",
+  "training_accepted": false
+}
