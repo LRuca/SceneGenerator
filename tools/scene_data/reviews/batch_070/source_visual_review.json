@@ -1,0 +1,20 @@
+{
+  "case": "silver_equipment_close",
+  "reviewer": "Codex actual visual review",
+  "method": "Decoded every frame of source.mp4 into a 7x7 contact sheet; inspected all 49 frames in temporal order, not real-time playback.",
+  "source_sha256": "9ddc5a4d09f00810ce98dce767907d2648a70904bdbc7a5892875bcee61cf5bf",
+  "contact_sheet_sha256": "4930ddeca8c2575ce81a7df08d28febcdbf5396a6916c996bf62adf3d66712b3",
+  "source_prompt_assessment": "Core requested shot and close-then-hold action present. One adult behind wooden tabletop, silver case in front, full head and whole case in frame, locked camera. Small shirt lettering is present despite no extra objects wording; it does not affect coarse control.",
+  "observations": [
+    "Frames 0–6: lid begins open and descends; head remains fully visible above it.",
+    "Frames 7–22: the lid approaches closed; black gap gradually narrows.",
+    "Frames 23–48: case remains closed with no reopening; hands stay near its side edges.",
+    "Actor is behind case, case supported on tabletop; framing and apparent identity stable throughout."
+  ],
+  "uncertainties": [
+    "Lower body is occluded by table; seated pose comes from prompt/context, not direct leg evidence.",
+    "The precise hinge axis and hidden cavity geometry cannot be established from this single view."
+  ],
+  "decision": "continue_to_proxy_review",
+  "training_accepted": false
+}

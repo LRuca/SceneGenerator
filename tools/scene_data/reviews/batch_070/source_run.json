@@ -1,0 +1,73 @@
+{
+  "model": "Wan2.1-T2V-14B",
+  "model_installation": {
+    "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/weights/Wan-AI/Wan2.1-T2V-14B/install_manifest.json",
+    "sha256": "1957f8c82a57f12ca6c56befc6e9436507674b5a9409b6a4d9bd153b5d73453d"
+  },
+  "runtime": {
+    "negative_prompt": "\u8272\u8c03\u8273\u4e3d\uff0c\u8fc7\u66dd\uff0c\u9759\u6001\uff0c\u7ec6\u8282\u6a21\u7cca\u4e0d\u6e05\uff0c\u5b57\u5e55\uff0c\u98ce\u683c\uff0c\u4f5c\u54c1\uff0c\u753b\u4f5c\uff0c\u753b\u9762\uff0c\u9759\u6b62\uff0c\u6574\u4f53\u53d1\u7070\uff0c\u6700\u5dee\u8d28\u91cf\uff0c\u4f4e\u8d28\u91cf\uff0cJPEG\u538b\u7f29\u6b8b\u7559\uff0c\u4e11\u964b\u7684\uff0c\u6b8b\u7f3a\u7684\uff0c\u591a\u4f59\u7684\u624b\u6307\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u624b\u90e8\uff0c\u753b\u5f97\u4e0d\u597d\u7684\u8138\u90e8\uff0c\u7578\u5f62\u7684\uff0c\u6bc1\u5bb9\u7684\uff0c\u5f62\u6001\u7578\u5f62\u7684\u80a2\u4f53\uff0c\u624b\u6307\u878d\u5408\uff0c\u9759\u6b62\u4e0d\u52a8\u7684\u753b\u9762\uff0c\u6742\u4e71\u7684\u80cc\u666f\uff0c\u4e09\u6761\u817f\uff0c\u80cc\u666f\u4eba\u5f88\u591a\uff0c\u5012\u7740\u8d70",
+    "negative_prompt_policy": "unchanged_model_default",
+    "config_name": "Config: Wan T2V 14B",
+    "text_len": 512,
+    "num_train_timesteps": 1000,
+    "param_dtype": "torch.bfloat16",
+    "implementation_files": [
+      {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/__init__.py",
+        "sha256": "0af8a5a3374058b1b21f0b2408fc109062c55589e4441bcae25fcfa005d3c9d0"
+      },
+      {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/shared_config.py",
+        "sha256": "a942b6f0a1d1a4ec9a7893c17a6218651ce272953b90d012ce5cdd19d15e45f7"
+      },
+      {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_i2v_14B.py",
+        "sha256": "86704d4a08fd3b7e71b8256a001cca4fa8c065abd189c67f9f19eb348606ab88"
+      },
+      {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_t2v_14B.py",
+        "sha256": "99aadb67eec94e28c2a02db45c178c07f7488b7e1b3c148aae1e23e908fe580f"
+      },
+      {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/configs/wan_t2v_1_3B.py",
+        "sha256": "6976ec4c03f737b69ae17afe13339b32905739205d4c19f16c8b329f9f06e986"
+      },
+      {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/model.py",
+        "sha256": "c1572ade3bf7345bd4c00d4a19535788fab62f9c08b5aeb15f6d01f4435bb47a"
+      },
+      {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/t5.py",
+        "sha256": "8b0cebf3192c542f92a344255a06c203df3ba24160715899a055cc8de0cd930f"
+      },
+      {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/modules/vae.py",
+        "sha256": "4912ffd7a9fbb17ceef9a17d4a9c4b8aee36ec37c32594f54e57693b29909498"
+      },
+      {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/pre-analysis/Wan2.1/wan/text2video.py",
+        "sha256": "169f0929b273b27a7bc0e094d15a01d48183adc529a1dbce626b179dced29fe8"
+      }
+    ],
+    "scope": "Conditioning and selected installed implementation files observed at generator setup; external dependencies are not a frozen environment."
+  },
+  "case": "silver_equipment_close",
+  "film": "Independent cinematic sound-technician equipment-packing situation; synthetic source, not film footage",
+  "source_url": "",
+  "prompt": "One continuous locked frontal medium-wide shot, centered with generous margins. Exactly one seated adult behind the wooden tabletop and exactly one hinged rectangular container on that support. The entire head and entire container remain inside the frame throughout. The container base stays on the support. The adult woman wearing a dark blue work shirt sits behind the silver aluminum equipment case with black edge trim. The container starts open. The adult lowers its lid around the rear hinge until it is closed, then keeps it closed through the end of the shot. Keep the adult seated and looking at the container. The lid stays attached to its rear hinge. No camera motion, cuts, zoom, extra people or objects. Natural hands and ordinary indoor lighting.",
+  "seed": 70101,
+  "frames": 49,
+  "fps": 16,
+  "size": [
+    480,
+    480
+  ],
+  "steps": 50,
+  "cfg": 5.0,
+  "shift": 5,
+  "solver": "unipc",
+  "artifact": "final clean-endpoint output after full declared schedule; not an early x0 preview",
+  "seconds": 432.48346913815476,
+  "peak_gpu_GiB": 64.57881546020508,
+  "rgb_sha256": "a2da6f5aae8cb497dd5e1318d4bd8610acae6c7a6286d3873d0e8046f5d4f60e"
+}

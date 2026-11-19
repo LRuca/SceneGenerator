@@ -1,0 +1,65 @@
+{
+  "schema": "scene_data.end_to_end_case.v1",
+  "case": "silver_equipment_close",
+  "status": "downstream_provider_failed",
+  "end_to_end_passed": false,
+  "training_accepted": false,
+  "new_training_accepted_samples": 0,
+  "producer_commit": "af595fc6b0c9010cdfc12498f23d5c72921939f8",
+  "source": "fresh Wan2.1-T2V-14B synthetic, 50 steps, seed70101, 49 frames, 480x480,16fps",
+  "counts": {
+    "source_generations": 1,
+    "candidate_fits": 1,
+    "fit_steps": 160,
+    "fit_height": 64,
+    "same_source_repairs": 0,
+    "provider_submissions": 1,
+    "final_generated_videos": 0
+  },
+  "review": {
+    "actor": "actual Codex agent",
+    "method": "All49 decoded frames from source/comparison/white/identity videos inspected as contact sheets; no real-time playback or independent VLM service claimed.",
+    "decision": "accept_for_downstream_control_test_with_explicit_limitations",
+    "preserved": [
+      "main entities",
+      "fixed frontal framing",
+      "head visibility",
+      "case in front of actor",
+      "table support",
+      "initial lid descent and no reopening"
+    ],
+    "limitations": [
+      "case front substantially too tall; torso more occluded",
+      "lid observed only frames0–4; close duration compressed and terminal7.5 degree pose is continued",
+      "not suitable as validated precise action-timing or geometric training supervision"
+    ]
+  },
+  "provider": {
+    "status": "failed",
+    "status_message": "{\"error\":{\"code\":\"InputImageSensitiveContentDetected.PrivacyInformation\",\"message\":\"The request failed because the input image 'content[1]' may contain real person. Request id: 021795065954858f4adc67380408827a42ccf664af7aaa247a8fc\",\"param\":\"content[1]\",\"type\":\"BadRequest\"}}",
+    "usage": null,
+    "task_id": 8183192,
+    "queried_unix": 1795066005.55566,
+    "training_accepted": false
+  },
+  "conclusion": "Fresh upstream execution, evidence-bound Agent review and v18 package were exercised successfully, but output quality could not be assessed because provider rejected the person reference image. This is not an end-to-end success.",
+  "next_general_issues": [
+    "Part observations can disappear when pose/appearance changes. Missing masks must remain distinct from invisible parts; Agent can request additional semantic observations at event keyframes instead of more fits or seeds.",
+    "Predicted single-view depth and parent-minus-part masks can yield an overly bulky base. Review joint projected height/occlusion, while tolerating unobservable shape uncertainty.",
+    "Provider input compatibility must be established for the requested appearance asset format. Do not resubmit rejected images or cosmetically transform them to evade rejection."
+  ],
+  "cost_notes": {
+    "source_generation_seconds_excluding_load": 432.48346913815476,
+    "source_peak_gpu_GiB": 64.57881546020508,
+    "hardware": "one H20 on wkx-8; other GPUs not used for this case",
+    "stage_wall_seconds_approx": {
+      "geometry": 44.54,
+      "masks": 72.21,
+      "model": 51.82,
+      "package": 2.48,
+      "source": 507.21
+    },
+    "training_compute_estimate": false
+  },
+  "remote_run": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_070/silver_equipment_close"
+}

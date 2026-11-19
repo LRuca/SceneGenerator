@@ -1,0 +1,8 @@
+{
+  "status": "failed",
+  "status_message": "{\"error\":{\"code\":\"InputImageSensitiveContentDetected.PrivacyInformation\",\"message\":\"The request failed because the input image 'content[1]' may contain real person. Request id: 021795065954858f4adc67380408827a42ccf664af7aaa247a8fc\",\"param\":\"content[1]\",\"type\":\"BadRequest\"}}",
+  "usage": null,
+  "task_id": 8183192,
+  "queried_unix": 1795066005.55566,
+  "training_accepted": false
+}

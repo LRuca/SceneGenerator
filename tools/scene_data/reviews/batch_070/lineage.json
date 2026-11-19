@@ -1,0 +1,21 @@
+{
+  "case": "silver_equipment_close",
+  "producer_commit": "af595fc6b0c9010cdfc12498f23d5c72921939f8",
+  "source_sha256": "9ddc5a4d09f00810ce98dce767907d2648a70904bdbc7a5892875bcee61cf5bf",
+  "scene_sha256": "efc91cc604731cd6fb92d968eafab37db5c71a8410706485f549b02e8942f8bc",
+  "agent_review_sha256": "1d73c28c2ff01217476a4c22adfeaa377ec724b09d032482611c9f653f0a6c91",
+  "reference_video_sha256": "351155118e74b51e4fe3c0f8147f291dd9d3b1d234f80105791bc7106e289068",
+  "prompt_sha256": "0a52c0ce3f57a43095baf037fa6d7bf6d961f7016ef6b05c1e63541fa56ad885",
+  "submission": {
+    "task_id": 8183192,
+    "model": "seedance-2.5",
+    "status": "pending"
+  },
+  "counts": {
+    "source_generations": 1,
+    "candidate_fits": 1,
+    "same_source_repairs": 0,
+    "provider_submissions": 1
+  },
+  "training_accepted": false
+}

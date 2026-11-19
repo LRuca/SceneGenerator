@@ -1,0 +1,27 @@
+{
+  "reviewer": "Codex actual visual and temporal review",
+  "decision": "accept",
+  "inspected": [
+    "source_video",
+    "comparison",
+    "observations/candidate_contact.jpg",
+    "render/comparison.mp4",
+    "render/white.mp4",
+    "render/identity.mp4",
+    "source_action_diagnostics"
+  ],
+  "analysis": "Accept only for a downstream coarse-control experiment. I inspected all 49 decoded frames of source, synchronized comparison, white and identity renders as temporal contact sheets, plus the source/proxy after.jpg and SAM board. One person, one hinged case and tabletop remain in a fixed frontal composition; head stays visible; case is in front of torso and on tabletop; lid visibly descends initially and stays down, with no reopening. The representation is usable to test whether Seedance can realize this coarse shot. It is not a faithful geometric or timing reconstruction: the case front is appreciably too tall, torso is correspondingly more occluded, and lid motion is compressed to frames 0–4, much faster than source. Those are explicit experimental limitations, not evidence of training acceptance. No numeric failed flag is used to veto or certify this test.",
+  "source_prompt_assessment": "The source does realize open→close→hold and preserves requested subjects/framing. Original prompt discrepancy is in the proxy: its inferred terminal hinge angle is 7.5 degrees and the close occurs too early. The control prompt remains the requested close-and-hold action; natural hand motion and final closure are downstream semantic instructions, not proof that source timing was recovered.",
+  "observations": [
+    "Source f0–22: visible gradual closing; f23–48 remains closed. Proxy f0–4: lid descends; f5–48: stable near-shut top with no reopening.",
+    "Head is visible above the box at every frame; no actor/case identity swap or foreground/background reversal.",
+    "Proxy preserves case width and head placement approximately, but box front height is visibly overestimated and hides more torso than the source.",
+    "SAM lid track covers only f0–4; after f4 the geometry continues last inferred pose. Diagnostics explain timing loss but do not replace frame inspection."
+  ],
+  "uncertainties": [
+    "No claim of exact closure contact, hidden body pose, true depth or thickness.",
+    "Downstream may inherit a bulky case or a rapid closure; this test is specifically recorded to reveal that sensitivity.",
+    "Viewing method is all-frame contact sheets, not real-time playback."
+  ],
+  "control_prompt": "Create one continuous four-second photorealistic shot. Video 1 supplies spatial bounding volumes, scale, depth, camera framing, support and trajectories. Replace every proxy surface with realistic appearance. The sphere and attached boxes represent one seated adult. The articulated hollow box represents the hinged container. Image 1 supplies only the appearance of the adult woman wearing a dark blue work shirt. Image 2 supplies only the appearance of the silver aluminum equipment case with black edge trim. Image 3 supplies only the material of the wooden tabletop. Images are independent normalized appearance references and supply no spatial layout. The container starts open. The adult lowers its lid around the rear hinge until it is closed, then keeps it closed through the end of the shot. Keep the silver aluminum equipment case with black edge trim supported by the wooden tabletop, following Video 1. Preserve the occlusion of the adult woman wearing a dark blue work shirt by the silver aluminum equipment case with black edge trim, following Video 1. Preserve the head path, component trajectories, relative scale and visibility of Video 1. Generate natural hands and omitted limbs from the action, keeping the adult seated. Fixed camera, fixed identities, no additional people or objects, no proxy blocks or proxy colors, no labels, no watermark, no audio."
+}

@@ -1,0 +1,37 @@
+[
+  {
+    "stage": "geometry",
+    "start_unix": 1795065552.2079425,
+    "log_finished_unix": 1795065596.7476928,
+    "wall_seconds_approx": 44.53975033760071,
+    "timing_method": "execution receipt creation to final log write; excludes subsequent process teardown"
+  },
+  {
+    "stage": "masks",
+    "start_unix": 1795065597.8809075,
+    "log_finished_unix": 1795065670.0937471,
+    "wall_seconds_approx": 72.21283960342407,
+    "timing_method": "execution receipt creation to final log write; excludes subsequent process teardown"
+  },
+  {
+    "stage": "model",
+    "start_unix": 1795065671.5475988,
+    "log_finished_unix": 1795065723.362697,
+    "wall_seconds_approx": 51.81509804725647,
+    "timing_method": "execution receipt creation to final log write; excludes subsequent process teardown"
+  },
+  {
+    "stage": "package",
+    "start_unix": 1795065868.2459204,
+    "log_finished_unix": 1795065870.727776,
+    "wall_seconds_approx": 2.481855630874634,
+    "timing_method": "execution receipt creation to final log write; excludes subsequent process teardown"
+  },
+  {
+    "stage": "source",
+    "start_unix": 1795065042.411465,
+    "log_finished_unix": 1795065549.6180356,
+    "wall_seconds_approx": 507.2065706253052,
+    "timing_method": "execution receipt creation to final log write; excludes subsequent process teardown"
+  }
+]
