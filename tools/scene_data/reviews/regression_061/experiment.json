@@ -1,0 +1,16 @@
+{
+  "hypothesis": "The conditional first-hit depth correction removes a fictitious missing-ray statistic discontinuity. Check whether the same common shared-shape model now survives full joint scene calibration and independent quality gates.",
+  "inputs": ["batch_054/open_wooden_chest", "batch_054/open_red_toolbox", "batch_057/wan14"],
+  "precheck": "state_solver_060 used exactly these fixed initialized observations: all original action contracts pass; red max step 42.5 to 27.5 degrees. That solver-only comparison did not certify scene geometry or visibility.",
+  "fixed": ["exact original RGB/metadata/geometry/SAM and original recipes", "all semantic instructions, seed, human priors and anchor policies", "same shared thickness/angle/side candidate set", "same root calibration and 1000-step human fitting budget", "all original quality thresholds and critical-state gate"],
+  "change_from_059": "Depth residual is conditional on defined ray intersections. Occupancy misses remain in silhouette IoU. No transition weight, angle threshold, per-case parameter or source prompt changed.",
+  "execution": "One full immutable --reuse-observations pipeline call per case through first rejection or visual gate. Original data/results remain unchanged. Use the generic run_fixed_regression.py driver.",
+  "stop_rule": "No retry within this protocol, no source/parser generation, no seed/prompt search. No acceptance or provider before independent geometry/action/key-state and visual approval. Old privacy-rejected human assets remain prohibited from resubmission.",
+  "limitations": ["Same-source generic-method regression, not new-source transfer.", "Initialized lid geometry is still assessed before shared-root calibration; a source-action pass cannot override a later joint-visibility failure."],
+  "source_generation_calls": 0,
+  "geometry_prediction_calls": 0,
+  "segmentation_calls": 0,
+  "planned_model_invocations": 3,
+  "seedance_calls": 0,
+  "training_accepted": false
+}
