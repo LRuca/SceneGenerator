@@ -46,6 +46,8 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'whole_scene_diagnostics':out/'review/review.json','component_diagnostics':out/'components.json',
         'source_action_diagnostics':out/'source_action_quality.json',
         'spatial_hypotheses':out/'spatial_hypotheses.json',
+        'interaction_hypotheses':out/'interaction_hypotheses.json',
+        'interaction_diagnostics':out/'fit/report.json',
         'spatial_feedback':out/'spatial_feedback/feedback.json',
         'spatial_overlay':out/'spatial_feedback/overlay.mp4',
         'spatial_preview':out/'spatial_feedback/contact.jpg',

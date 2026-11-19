@@ -1,0 +1,89 @@
+"""Source/prompt separation and a real optimizer/independent-render regression."""
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import numpy as np
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scene_baseline.interaction_refinement import validate, refine, SCHEMA
+from scene_baseline.storage import reference
+from scene_baseline.geometry import box_matrix, scene_parts, render_parts
+
+
+class InteractionTests(unittest.TestCase):
+    def fixture(self, root):
+        n=5;h=w=48
+        source=root/'rgb.mp4';source.write_bytes(b'synthetic source identity')
+        recipe=root/'recipe.json';recipe.write_text(json.dumps(dict(source_prompt='Two people hold a visible parcel above a counter.')))
+        geometry=root/'geometry.json';geometry.write_text('{}')
+        scene_path=root/'input_scene.json'
+        def entity(eid,center,size,motion='static'):
+            poses=np.tile(np.eye(4),(1 if motion=='static' else n,1,1));poses[:,:3,3]=center
+            return dict(id=eid,motion=motion,entity_to_world=poses.tolist(),renderable=[True]*n,
+                parts=[dict(id='occupancy',kind='box',canonical_to_entity=box_matrix([0,0,0],size).tolist())],
+                initialization=dict(representation='box'))
+        scene=dict(schema='scene_baseline.scene.v1',ground_normal=[0,-1,0],geometry_manifest=reference(geometry),
+            hypothesis=reference(geometry),masks_manifest=reference(geometry),entities=[
+                entity('parcel',[0,0,4.25],[.6,.3,.2],'rigid'),
+                entity('counter',[0,.25,4],[2,1.5,.5]),
+                entity('background',[-2,0,6],[.3,1,.3])])
+        scene_path.write_text(json.dumps(scene))
+        a=dict(depth=np.full((n,h,w),4.),K=np.tile([[65,0,23.5],[0,65,23.5],[0,0,1]],(n,1,1)),
+            c2w=np.tile(np.eye(4),(n,1,1)))
+        solo=[]
+        for t in range(n):
+            _,labels=render_parts([p for p in scene_parts(scene,t) if p['entity_id']=='parcel'],a['K'][t],a['c2w'][t],h,w)
+            solo.append(labels>=0)
+        masks=np.stack([solo,np.zeros((n,h,w),bool),np.zeros((n,h,w),bool)])
+        doc=dict(schema=SCHEMA,reviewer='test Agent',analysis='Source visibly contains a parcel; test initial wrong counter occlusion.',
+            recipe=reference(recipe),source_video=reference(source),geometry=reference(geometry),
+            prompt_assessment=[dict(quote='visible parcel',status='supported',evidence='source-positive parcel observation')],
+            groups=[dict(evidence='full synthetic clip',members=[dict(entity='parcel',adjust=['root']),dict(entity='counter',adjust=['root'])],
+                phases=[dict(frames=[0,n-1],evidence='visible throughout',relations=[dict(kind='visible',subject='parcel',basis='observed',evidence='source positive pixels',evidence_frames=[0,n-1])])])])
+        interactions=root/'interactions.json';interactions.write_text(json.dumps(doc))
+        return scene, a, masks, doc, (scene_path,interactions,recipe,source,root/'refined')
+
+    def test_binding_and_prompt_only_geometry_rejected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scene,a,masks,doc,args=self.fixture(Path(folder))
+            def check(d):return validate(d,args[2],args[3],Path(scene['geometry_manifest']['path']),{'parcel','counter','background'},5)
+            check(doc)
+            wrong=copy.deepcopy(doc);wrong['recipe']['sha256']='other prompt'
+            with self.assertRaises(ValueError):check(wrong)
+            wrong=copy.deepcopy(doc);wrong['groups'][0]['phases'][0]['relations'][0]['basis']='prompt_only'
+            with self.assertRaises(ValueError):check(wrong)
+            wrong=copy.deepcopy(doc);wrong['prompt_assessment'][0]['quote']='Not in the original prompt'
+            with self.assertRaises(ValueError):check(wrong)
+
+    def test_contradicted_prompt_is_recorded_but_does_not_create_geometry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scene,a,masks,doc,args=self.fixture(Path(folder))
+            doc['prompt_assessment'].append(dict(quote='Two people hold',status='contradicted',evidence='not completed'))
+            semantic=dict(kind='semantic',subject='parcel',basis='prompt_only',evidence='desired event, not a measured pose',evidence_frames=[0])
+            doc['groups'][0]['phases'][0]['relations'].append(semantic)
+            validate(doc,args[2],args[3],Path(scene['geometry_manifest']['path']),{'parcel','counter','background'},5)
+
+    def test_joint_solver_recovers_visible_parcel_and_preserves_unrelated_entity(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scene,a,masks,doc,args=self.fixture(Path(folder))
+            original=copy.deepcopy(scene)
+            with patch('scene_baseline.scene.load_scene',return_value=(scene,None,a)), \
+                 patch('scene_baseline.scene.load_observations',return_value=(None,None,None,None,masks,['parcel','counter','background'])):
+                result=refine(*args,steps=60,device='cpu')
+            corrected=json.loads(result.read_text())
+            self.assertEqual(scene,original)
+            self.assertEqual(corrected['entities'][2],original['entities'][2])
+            self.assertEqual(len(corrected['entities'][1]['entity_to_world']),1)
+            def coverage(s):
+                parts=scene_parts(s,2);_,labels=render_parts(parts,a['K'][2],a['c2w'][2],48,48)
+                visible=np.isin(labels,[i for i,p in enumerate(parts) if p['entity_id']=='parcel'])
+                return (visible&masks[0,2]).sum()/masks[0,2].sum()
+            self.assertGreater(coverage(corrected),coverage(original)+.5)
+            for before,after in zip(original['entities'],corrected['entities']):self.assertEqual(before['parts'],after['parts'])
+            self.assertFalse(json.loads((args[-1]/'report.json').read_text())['automatic_acceptance'])
+
+
+if __name__=='__main__':unittest.main()

@@ -73,8 +73,9 @@ def plan(recipe,run_dir,agent_review=False,spatial_hypotheses=None):
 
 def main():
  ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');reuse=ap.add_mutually_exclusive_group();reuse.add_argument('--reuse-observations',action='store_true');reuse.add_argument('--reuse-geometry',action='store_true');ap.add_argument('--stage',choices=['source','geometry','masks','model','package'],required=True)
- ap.add_argument('--review-policy',choices=['agent','metric_legacy'],default='agent');ap.add_argument('--revision-parent');ap.add_argument('--spatial-hypotheses');a=ap.parse_args()
+ ap.add_argument('--review-policy',choices=['agent','metric_legacy'],default='agent');ap.add_argument('--revision-parent');ap.add_argument('--spatial-hypotheses');ap.add_argument('--interaction-hypotheses');a=ap.parse_args()
  if a.spatial_hypotheses and a.review_policy!='agent':ap.error('Spatial hypotheses require agent review')
+ if a.interaction_hypotheses and a.review_policy!='agent':ap.error('Interaction hypotheses require agent review')
  if (a.reuse_geometry or a.reuse_observations) and not a.reuse_source:ap.error('Geometry/observation reuse requires --reuse-source')
  recipe=json.loads(Path(a.recipe).read_text());out=Path(a.out).resolve()
  if recipe.get('hinge_evidence_model','legacy') not in ('legacy','shared_surface','joint_visibility'):raise ValueError('Unsupported hinge evidence model')
@@ -148,7 +149,7 @@ def main():
  if a.stage=='model':
   if a.review_policy=='agent':
    from agent_model import model
-   model(recipe,out,run_dir,a.revision_parent,a.spatial_hypotheses);return
+   model(recipe,out,run_dir,a.revision_parent,a.spatial_hypotheses,a.interaction_hypotheses);return
   from scene_baseline.initialize_v21 import initialize
   from scene_baseline.fit_scene_v21 import fit
   from scene_baseline.review_scene_v16 import review

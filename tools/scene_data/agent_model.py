@@ -7,7 +7,7 @@ FIT_STEPS=160
 FIT_RESOLUTION=64
 
 
-def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None):
+def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,interaction_hypotheses=None):
     from runner import plan,run,GF,binding
     from scene_baseline.initialize_v21 import initialize
     from scene_baseline.fit_scene_v21 import fit
@@ -28,6 +28,16 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None):
     def finish():
         write(out/'result.json',result);prepare(out,recipe,result,run_dir,revision_parent)
         print('AGENT REVIEW REQUIRED',out,flush=True)
+    if interaction_hypotheses:
+        supplied=Path(interaction_hypotheses).read_bytes();saved_interactions=out/'interaction_hypotheses.json'
+        if saved_interactions.exists() and saved_interactions.read_bytes()!=supplied:
+            raise ValueError('Interaction hypotheses changed; use a new revision')
+        if not saved_interactions.exists():saved_interactions.write_bytes(supplied)
+        # Validate source/prompt bindings before constructing or fitting a scene.
+        from scene_baseline.interaction_refinement import validate
+        metadata=json.loads((run_dir/'run.json').read_text())
+        validate(json.loads(supplied),out/'recipe.json',run_dir/'rgb.mp4',run_dir/'geometry/manifest.json',
+                 {e['id'] for e in recipe['scene_plan']['entities']},metadata['frames'])
     # A unique track is needed to construct a candidate, but its duration does
     # not decide semantic quality. Missing identity is handed to the agent.
     try:
@@ -69,12 +79,17 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None):
     selected=[e['id'] for e in scene['entities'] if not e['initialization'].get('spatial_hypotheses') and
               (e['initialization']['representation']=='two_hinge_human'
               or (e['motion']!='static' and e['initialization']['representation']=='box'))]
+    coarse=out/('occupancy_fit' if interaction_hypotheses else 'fit')
     if selected:
-        fit(source,out/'fit',steps=FIT_STEPS,resolution=FIT_RESOLUTION,device='cuda',lr=.002,
+        fit(source,coarse,steps=FIT_STEPS,resolution=FIT_RESOLUTION,device='cuda',lr=.002,
             entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.})
     else:
-        (out/'fit').mkdir();write(out/'fit/scene.json',scene)
-        write(out/'fit/report.json',dict(scope='Coarse proxy; spatial-hypothesis entities use their joint temporal/reprojection solve, not fragment surface fitting',steps=0))
+        coarse.mkdir();write(coarse/'scene.json',scene)
+        write(coarse/'report.json',dict(scope='Coarse proxy; spatial-hypothesis entities use their joint temporal/reprojection solve, not fragment surface fitting',steps=0))
+    if interaction_hypotheses:
+        from scene_baseline.interaction_refinement import refine
+        refine(coarse/'scene.json',saved_interactions,out/'recipe.json',run_dir/'rgb.mp4',out/'fit',steps=FIT_STEPS)
+        result['interaction_policy']='prompt_assessed_source_positive_group_refinement_v1'
     review(source,out/'fit/scene.json',out/'review')
     evaluate(out/'fit/scene.json',out/'components.json')
     run(GF,'-m','scene_baseline.render_proxy','--scene',out/'fit/scene.json','--out',out/'render','--width',256)

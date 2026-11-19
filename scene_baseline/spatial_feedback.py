@@ -47,7 +47,13 @@ def render(scene_path, out):
                     uv=project(world[None],single)[0]*scale+shift
                     lo,hi=uv.min(0),uv.max(0);d.rectangle(tuple(np.r_[lo,hi]),outline=(255,90,75),width=2)
             else:
-                for values,color in [(trajectory['landmarks_uv'],(30,230,235)),(record['lift']['projected_landmarks_uv'],(255,90,75))]:
+                from .temporal_occupancy import body_landmarks
+                deformation=e['deformation']
+                body=body_landmarks(deformation['body_height'],np.asarray(deformation['joint_angles']))
+                root=np.asarray(e['entity_to_world'])
+                world=np.einsum('nij,npj->npi',root[:,:3,:3],body)+root[:,None,:3,3]
+                current_projection=project(world,a)
+                for values,color in [(trajectory['landmarks_uv'],(30,230,235)),(current_projection,(255,90,75))]:
                     uv=np.asarray(values[t])*scale+shift
                     d.line([tuple(x) for x in uv],fill=color,width=2)
                     for x,y in uv:d.ellipse((x-3,y-3,x+3,y+3),fill=color)

@@ -1,0 +1,297 @@
+"""Prompt-aware Agent relations and a bounded group solve preserving whole occupancy.
+
+No VLM calls or quality verdicts. Source-positive rays are fixed observations;
+semantic events without represented geometry remain text for the next generator.
+"""
+import argparse
+import copy
+import time
+import numpy as np
+import torch
+from .storage import read_json, reference, verify, write_json, new_run
+
+SCHEMA = 'scene_baseline.interaction_hypotheses.v1'
+KINDS = {'visible', 'above', 'occludes', 'semantic'}
+
+
+def validate(document, recipe_path, source_video, geometry, entity_ids, n):
+    if document.get('schema') != SCHEMA:
+        raise ValueError('Unknown interaction hypothesis schema')
+    for name, path in [('recipe', recipe_path), ('source_video', source_video), ('geometry', geometry)]:
+        if document.get(name) != reference(path):
+            raise ValueError('Interaction hypotheses have another ' + name)
+    if not document.get('reviewer') or not document.get('analysis'):
+        raise ValueError('Agent review and analysis required')
+    recipe = read_json(recipe_path)
+    claims = document.get('prompt_assessment', [])
+    if not claims:
+        raise ValueError('Assess original prompt before geometric correction')
+    for claim in claims:
+        if (not claim.get('quote') or claim['quote'] not in recipe['source_prompt'] or
+            claim.get('status') not in ('supported', 'contradicted', 'unknown') or not claim.get('evidence')):
+            raise ValueError('Prompt claim must quote the original and record evidence/status')
+    members = set()
+    groups = document.get('groups', [])
+    if not groups:
+        raise ValueError('No Agent interaction group')
+    for group in groups:
+        if not group.get('evidence') or not group.get('members'):
+            raise ValueError('Group evidence and members required')
+        for member in group['members']:
+            eid = member['entity']
+            if eid not in entity_ids or eid in members:
+                raise ValueError('Unknown or repeated interaction entity')
+            members.add(eid)
+            if not set(member.get('adjust', [])) <= {'root', 'box_extent'}:
+                raise ValueError('Unsupported group degree of freedom')
+        phases = group.get('phases', [])
+        if not phases:
+            raise ValueError('Group needs observed phases')
+        for phase in phases:
+            start, end = phase['frames']
+            if any(type(t) is not int for t in (start, end)) or not 0 <= start <= end < n or not phase.get('evidence'):
+                raise ValueError('Invalid observed phase')
+            for rel in phase.get('relations', []):
+                if rel.get('kind') not in KINDS or rel.get('basis') not in ('observed', 'inferred', 'prompt_only') or not rel.get('evidence'):
+                    raise ValueError('Relation kind, basis and evidence required')
+                if rel['kind'] != 'semantic' and rel['basis'] == 'prompt_only':
+                    raise ValueError('Prompt-only desired relations cannot override source geometry')
+                if rel.get('subject') not in {m['entity'] for m in group['members']}:
+                    raise ValueError('Relation subject outside group')
+                if rel['kind'] in ('above', 'occludes') and (rel.get('object') not in entity_ids or rel['object'] == rel['subject']):
+                    raise ValueError('Relation object invalid')
+                evidence = rel.get('evidence_frames', [])
+                if not evidence or any(type(t) is not int or not start <= t <= end for t in evidence):
+                    raise ValueError('Relation needs phase-local visual evidence frames')
+    return groups
+
+
+def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=160, device='cuda'):
+    from .scene import load_scene, load_observations, validate_scene
+    from .geometry import scene_parts, render_parts
+    from .joint_visibility_v20 import soft_hit
+    scene, _, a = load_scene(scene_path)
+    n, H, W = a['depth'].shape
+    if not 1 <= steps <= 1000:
+        raise ValueError('Invalid interaction compute budget')
+    document = read_json(interaction_path)
+    groups = validate(document, recipe_path, source_video, verify(scene['geometry_manifest']),
+                      {e['id'] for e in scene['entities']}, n)
+    _, _, _, _, masks, ids = load_observations(verify(scene['geometry_manifest']), verify(scene['hypothesis']), verify(scene['masks_manifest']))
+    p = new_run(out)
+    torch.set_num_threads(8)
+    start = time.monotonic()
+    f = lambda value: torch.as_tensor(np.asarray(value), dtype=torch.float32, device=device)
+    scale = float(np.median(a['depth']))
+    entities = {e['id']: e for e in scene['entities']}
+    freedoms = {m['entity']: m.get('adjust', []) for g in groups for m in g['members']}
+    corners = f(np.array(np.meshgrid(*[[-.5, .5]]*3)).reshape(3, -1).T)
+    camera = f(np.linalg.inv(a['c2w']))
+    K = f(a['K'])
+    up = f(scene['ground_normal'])
+    states = {}; parameters = []
+    for eid, e in entities.items():
+        root = np.asarray(e['entity_to_world'])
+        static = len(root) == 1
+        if static:
+            root = np.repeat(root, n, axis=0)
+        parts = np.asarray(e.get('deformation', {}).get('part_to_entity', [[v['canonical_to_entity'] for v in e['parts']]]))
+        if len(parts) == 1:
+            parts = np.repeat(parts, n, axis=0)
+        adjust = freedoms.get(eid, [])
+        if 'box_extent' in adjust and (e['motion'] == 'deformable' or len(e['parts']) != 1 or e['parts'][0]['kind'] != 'box'):
+            raise ValueError('Extent refinement requires one rigid occupancy box')
+        # Sparse time knots, shared static root, no per-case coordinates or rates.
+        keys = sorted(set([0, n-1] + e.get('initialization', {}).get('temporal_occupancy', {}).get('keyframes', [])))
+        if static:
+            basis = np.ones((n, 1))
+        else:
+            basis = np.stack([np.interp(np.arange(n), keys, np.eye(len(keys))[:, j]) for j in range(len(keys))], -1)
+        delta = torch.nn.Parameter(f(np.zeros((basis.shape[1], 3))), requires_grad='root' in adjust)
+        extent = torch.nn.Parameter(f(np.zeros(3)), requires_grad='box_extent' in adjust)
+        parameters.extend(v for v in (delta, extent) if v.requires_grad)
+        states[eid] = dict(root=f(root), local=f(parts), basis=f(basis), delta=delta, extent=extent,
+                           static=static, kinds=[v['kind'] for v in e['parts']])
+    if not parameters:
+        raise ValueError('No adjustable interaction variables')
+
+    def matrices():
+        result = {}
+        for eid, state in states.items():
+            root = state['root'].clone()
+            root[:, :3, 3] = root[:, :3, 3] + state['basis'] @ state['delta'] * scale
+            local = state['local'].clone()
+            local[:, :, :3, :3] = local[:, :, :3, :3] * torch.exp(state['extent'])[None, None, None, :]
+            result[eid] = root[:, None] @ local
+        return result
+
+    def vertices(matrix):
+        return torch.einsum('npij,vj->npvi', matrix[:, :, :3, :3], corners) + matrix[:, :, None, :3, 3]
+
+    def project(world):
+        xyz = torch.einsum('nij,npvj->npvi', camera[:, :3, :3], world) + camera[:, None, None, :3, 3]
+        uv = torch.einsum('nij,npvj->npvi', K, xyz)
+        return uv[..., :2] / uv[..., 2:].clamp_min(1e-5) / f([W, H])
+
+    initial = matrices()
+    initial_uv = {eid: project(vertices(value)).detach() for eid, value in initial.items() if eid in freedoms}
+    relations = []
+    for g in groups:
+        for phase in g['phases']:
+            gate = torch.zeros(n, dtype=torch.bool, device=device);gate[phase['frames'][0]:phase['frames'][1]+1] = True
+            for rel in phase['relations']:
+                relations.append((rel, gate))
+    # Fixed source-positive pixels: cannot shrink the denominator by moving a box.
+    targets = {}
+    for rel, gate in relations:
+        if rel['kind'] not in ('visible', 'occludes'):
+            continue
+        eid = rel['subject']
+        if eid not in ids:
+            raise ValueError('Visible interaction entity lacks a bound observation')
+        mask = masks[ids.index(eid)].copy()
+        if entities[eid].get('initialization', {}).get('representation') == 'two_hinge_human':
+            # Fixed initial coarse support excludes omitted arms from supervision.
+            for t in range(n):
+                own = [part for part in scene_parts(scene, t) if part['entity_id'] == eid]
+                _, labels = render_parts(own, a['K'][t], a['c2w'][t], H, W)
+                mask[t] &= labels >= 0
+        other = masks.sum(0) > 1
+        points = []; valid = []
+        for t in range(n):
+            yy, xx = np.nonzero(mask[t] & ~other[t])
+            count = min(96, len(xx))
+            index = np.linspace(0, len(xx)-1, count).round().astype(int) if count else []
+            xy = np.zeros((96, 2));active = np.zeros(96, bool)
+            if count:
+                xy[:count] = np.c_[xx[index], yy[index]];active[:count] = True
+            points.append(xy);valid.append(active)
+        xy = np.asarray(points)
+        invK = np.linalg.inv(a['K'])
+        local_ray = np.einsum('nij,nsj->nsi', invK, np.concatenate([xy, np.ones((n, 96, 1))], -1))
+        directions = np.einsum('nij,nsj->nsi', a['c2w'][:, :3, :3], local_ray)
+        targets[eid] = dict(directions=f(directions), origin=f(a['c2w'][:, :3, 3])[:, None],
+                            valid=torch.as_tensor(np.asarray(valid), device=device))
+
+    def ray_layers(allmat, target):
+        alphas = []; depths = []; owners = []
+        for eid, matrix in allmat.items():
+            for j, kind in enumerate(states[eid]['kinds']):
+                inv = torch.linalg.inv(matrix[:, j])
+                o = torch.einsum('nij,nsj->nsi', inv[:, :3, :3], target['origin']) + inv[:, None, :3, 3]
+                d = torch.einsum('nij,nsj->nsi', inv[:, :3, :3], target['directions'])
+                alpha, z = soft_hit(o, d, kind, scale)
+                alphas.append(alpha);depths.append(z);owners.append(eid)
+        return torch.stack(alphas), torch.stack(depths), owners
+
+    def objective(allmat):
+        zero = next(iter(allmat.values())).sum()*0
+        occupancy = zero; prior = zero; smooth = zero; relation_loss = zero; visibility = zero; depth_order = zero
+        for eid in freedoms:
+            uv = project(vertices(allmat[eid]))
+            # Preserve every projected part envelope; human silhouette lacks arms.
+            lo, hi = uv.min(-2).values, uv.max(-2).values
+            target = initial_uv[eid]
+            occupancy = occupancy + ((lo-target.min(-2).values).square().mean() + (hi-target.max(-2).values).square().mean())
+            s = states[eid]
+            prior = prior + (s['basis'] @ s['delta']).square().mean() + .1*s['extent'].square().mean()
+            if len(s['delta']) > 2:
+                smooth = smooth + torch.diff(s['delta'], n=2, dim=0).square().mean()
+        cached = {}
+        for rel, gate in relations:
+            kind = rel['kind'];eid = rel['subject']
+            if kind == 'semantic':
+                continue
+            if kind in ('visible', 'occludes'):
+                target = targets[eid]
+                if eid not in cached:
+                    cached[eid] = ray_layers(allmat, target)
+                aa, zz, owners = cached[eid]
+                indices = [j for j, owner in enumerate(owners) if owner == eid]
+                visible = zero + torch.zeros_like(aa[0])
+                for j in indices:
+                    trans = torch.ones_like(aa[j])
+                    for k, owner in enumerate(owners):
+                        if owner == eid or (kind == 'occludes' and owner != rel['object']):
+                            continue
+                        front = torch.sigmoid((zz[j]-zz[k])/(scale*.005))
+                        trans = trans * (1-aa[k]*front)
+                    visible = visible + aa[j]*trans
+                active = target['valid'] & gate[:, None]
+                per_frame = ((1-visible.clamp(0, 1)).square()*active).sum(-1)/active.sum(-1).clamp_min(1)
+                known = active.any(-1)
+                visibility = visibility + (per_frame*known).sum()/known.sum().clamp_min(1)
+                # A fully hidden object saturates soft compositing. A normalized
+                # depth residual on the SAME fixed source rays supplies a usable
+                # gradient, without inventing global center-depth order.
+                own_z = torch.where(aa[indices].detach() > .5, zz[indices], torch.full_like(zz[indices], 1e4)).min(0).values
+                own_z = torch.where(own_z < 1e3, own_z, zz[indices].min(0).values)
+                for k, owner in enumerate(owners):
+                    if owner == eid or (kind == 'occludes' and owner != rel['object']):
+                        continue
+                    violation = torch.relu((own_z-zz[k])/scale+.005).square()*aa[k]
+                    depth_order = depth_order + (violation*active).sum()/active.sum().clamp_min(1)
+            elif kind == 'above':
+                bottom = (vertices(allmat[eid])*up).sum(-1).amin((1, 2))
+                top = (vertices(allmat[rel['object']])*up).sum(-1).amax((1, 2))
+                # Above/on is an inequality, never exact support or hidden hand contact.
+                gap = torch.relu((top-bottom)/scale)
+                relation_loss = relation_loss + gap[gate].square().mean()
+        total = 100*occupancy + visibility + 10*depth_order + 10*relation_loss + .1*prior + .2*smooth
+        return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order, above=relation_loss, prior=prior, smooth=smooth)
+
+    optimizer = torch.optim.Adam(parameters, lr=.01)
+    history = []; best = None; best_loss = float('inf')
+    for step in range(steps+1):
+        optimizer.zero_grad()
+        allmat = matrices();loss, pieces = objective(allmat)
+        if not torch.isfinite(loss):
+            raise ValueError('Nonfinite interaction objective')
+        value = float(loss.detach())
+        if value < best_loss:
+            best_loss = value;best = {eid: (s['delta'].detach().clone(), s['extent'].detach().clone()) for eid, s in states.items()}
+        if step % 20 == 0 or step == steps:
+            history.append(dict(step=step, loss=value, **{k:float(v.detach()) for k,v in pieces.items()}))
+        if step == steps:
+            break
+        loss.backward();optimizer.step()
+        with torch.no_grad():
+            for s in states.values():
+                # Shared representation limits, not per-case quality thresholds.
+                s['delta'].clamp_(-.25, .25);s['extent'].clamp_(-.35, .35)
+    result = copy.deepcopy(scene)
+    changes = {}
+    for e in result['entities']:
+        eid = e['id'];s = states[eid]
+        if eid not in freedoms:
+            continue
+        delta, extent = best[eid]
+        root = s['root'].detach().cpu().numpy().copy()
+        movement = (s['basis'] @ delta * scale).detach().cpu().numpy()
+        root[:, :3, 3] += movement
+        e['entity_to_world'] = (root[:1] if s['static'] else root).tolist()
+        factor = torch.exp(extent).cpu().numpy()
+        if 'box_extent' in freedoms[eid]:
+            part = np.asarray(e['parts'][0]['canonical_to_entity']);part[:3, :3] *= factor[None]
+            e['parts'][0]['canonical_to_entity'] = part.tolist()
+        changes[eid] = dict(max_root_displacement=float(np.linalg.norm(movement, axis=-1).max()), extent_factors=factor.tolist())
+    result['interaction_refinement'] = dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
+        scope='Source-positive group visibility with whole-part image priors; articulated shape/joints unchanged', automatic_acceptance=False)
+    validate_scene(result, n)
+    write_json(p/'scene.json', result)
+    write_json(p/'report.json', dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
+        producer=reference(__file__), output_scene=reference(p/'scene.json'), steps=steps, seconds=time.monotonic()-start,
+        history=history, changes=changes, best_loss=best_loss,
+        weights=dict(whole_part_projection=100, source_visibility=1, ray_depth_order=10, above=10, minimum_change=.1, temporal=.2),
+        scope='Agent relations remain hypotheses; fixed visible source pixels; no contact/ownership event inferred from omitted arms',
+        metrics_role='advisory_only', automatic_acceptance=False))
+    return p/'scene.json'
+
+
+if __name__ == '__main__':
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--scene', required=True);ap.add_argument('--interactions', required=True)
+    ap.add_argument('--recipe', required=True);ap.add_argument('--source-video', required=True)
+    ap.add_argument('--out', required=True);ap.add_argument('--steps', type=int, default=160);ap.add_argument('--device', default='cuda')
+    args=ap.parse_args()
+    refine(args.scene,args.interactions,args.recipe,args.source_video,args.out,args.steps,args.device)
