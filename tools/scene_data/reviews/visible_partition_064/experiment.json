@@ -1,0 +1,15 @@
+{
+  "hypothesis": "063 constrained only declared observed background components while silhouette scoring rendered the lid alone. Partition the saved selected geometry to distinguish visible-surface scoring error, fixed base/root mismatch, source binding discrepancy, and coarse-human support mismatch before another solver or fitting run.",
+  "scenes": [
+    "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_054_open_wooden_chest/proposed_scene.json",
+    "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_054_open_red_toolbox/proposed_scene.json",
+    "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_057_wan14/proposed_scene.json"
+  ],
+  "fixed": [
+    "all source/camera/depth/masks/transforms/joints/shapes",
+    "independent raster width160 and original.12/20 ownership evidence limits"
+  ],
+  "execution": "One read-only full-timeline hard-render audit for each saved selected scene. Partition solo/assembly/scene-visible component support and each ownership error by source component and render part.",
+  "stop_rule": "No candidate search, solver, initialization, calibration, human fit, source/geometry/segmentation/provider call. This attribution cannot accept data or relax gates.",
+  "training_accepted": false
+}
