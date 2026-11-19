@@ -1,0 +1,4393 @@
+{
+  "schema": "scene_data.visible_surface_partition.v1",
+  "scene": {
+    "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/source_constraints_068/batch_054_open_red_toolbox/fit/scene.json",
+    "sha256": "02d351e8f1208c190e49b0e645221eb9aa043f4f3ecc1b8302a7367258451cf0"
+  },
+  "geometry": {
+    "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_016/open_red_toolbox/open_red_toolbox_n50/geometry/manifest.json",
+    "sha256": "491ceff46539b14ef10c0df27d778906697eb938ed1dca7fbfc83a7851b6ec9f"
+  },
+  "entity_masks": {
+    "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_054_open_red_toolbox/initial/masks/manifest.json",
+    "sha256": "8586bf87248bb6e126ba48a6d772094266d1612aee45fbf6259f7efee2f977d4"
+  },
+  "component_observations": {
+    "actor/head": {
+      "manifest": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_054_open_red_toolbox/open_red_toolbox_n50/derived/whole_head/manifest.json",
+        "sha256": "51e077c0d7e69915e33eee10511ffda6002633bc42b440ea6e5ce3bdc5214faa"
+      },
+      "data": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_054_open_red_toolbox/open_red_toolbox_n50/derived/whole_head/masks.npz",
+        "sha256": "81b98a2b1108b3080b57a6e658302fe05389130d1af3a447d9fdedb6493d4e22"
+      },
+      "candidate": "whole_head:derived"
+    },
+    "case/lid": {
+      "manifest": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_016/open_red_toolbox/open_red_toolbox_n50/sam/lid/manifest.json",
+        "sha256": "e60a807abf6d4167875af140366a7a191fc6e0525a964e1c2bbd19bdf3715b2c"
+      },
+      "data": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/batch_016/open_red_toolbox/open_red_toolbox_n50/sam/lid/masks.npz",
+        "sha256": "9043675f83ec769a27a92c8156146d953caa05913b1e49aca80d24603594aaa4"
+      },
+      "candidate": "lid:candidate_0"
+    }
+  },
+  "code": {
+    "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/SceneGenerator_worktrees/general-scene-data/tools/scene_data/audit_visible_surfaces.py",
+    "sha256": "02048a3915284522119f795703025c7e1324514a27520a56a645d25b991e08f1"
+  },
+  "width": 160,
+  "components": [
+    {
+      "frame": 0,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1650,
+        "proxy_pixels": 2252,
+        "intersection": 1593,
+        "false_positive": 659,
+        "false_negative": 57,
+        "coverage": 0.9654545454545455,
+        "iou": 0.6899090515374621
+      },
+      "assembly_visible": {
+        "source_pixels": 1650,
+        "proxy_pixels": 2252,
+        "intersection": 1593,
+        "false_positive": 659,
+        "false_negative": 57,
+        "coverage": 0.9654545454545455,
+        "iou": 0.6899090515374621
+      },
+      "scene_visible": {
+        "source_pixels": 1650,
+        "proxy_pixels": 2252,
+        "intersection": 1593,
+        "false_positive": 659,
+        "false_negative": 57,
+        "coverage": 0.9654545454545455,
+        "iou": 0.6899090515374621
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 0,
+      "false_positive_source_owners": {
+        "actor": 71,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 588,
+      "missing_by_part": {
+        "actor/torso": 57
+      }
+    },
+    {
+      "frame": 0,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 1805,
+        "proxy_pixels": 2794,
+        "intersection": 1680,
+        "false_positive": 1114,
+        "false_negative": 125,
+        "coverage": 0.9307479224376731,
+        "iou": 0.5755395683453237
+      },
+      "assembly_visible": {
+        "source_pixels": 1805,
+        "proxy_pixels": 2794,
+        "intersection": 1680,
+        "false_positive": 1114,
+        "false_negative": 125,
+        "coverage": 0.9307479224376731,
+        "iou": 0.5755395683453237
+      },
+      "scene_visible": {
+        "source_pixels": 1805,
+        "proxy_pixels": 2005,
+        "intersection": 1680,
+        "false_positive": 325,
+        "false_negative": 125,
+        "coverage": 0.9307479224376731,
+        "iou": 0.7887323943661971
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 789,
+      "source_component_outside_entity": 2,
+      "false_positive_source_owners": {
+        "actor": 264,
+        "case": 40,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 21,
+      "missing_by_part": {
+        "case/bottom": 53,
+        "case/left": 1,
+        "case/right": 3
+      }
+    },
+    {
+      "frame": 1,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1656,
+        "proxy_pixels": 2273,
+        "intersection": 1604,
+        "false_positive": 669,
+        "false_negative": 52,
+        "coverage": 0.9685990338164251,
+        "iou": 0.6898924731182796
+      },
+      "assembly_visible": {
+        "source_pixels": 1656,
+        "proxy_pixels": 2273,
+        "intersection": 1604,
+        "false_positive": 669,
+        "false_negative": 52,
+        "coverage": 0.9685990338164251,
+        "iou": 0.6898924731182796
+      },
+      "scene_visible": {
+        "source_pixels": 1656,
+        "proxy_pixels": 2273,
+        "intersection": 1604,
+        "false_positive": 669,
+        "false_negative": 52,
+        "coverage": 0.9685990338164251,
+        "iou": 0.6898924731182796
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 7,
+      "false_positive_source_owners": {
+        "actor": 64,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 605,
+      "missing_by_part": {
+        "actor/torso": 50
+      }
+    },
+    {
+      "frame": 1,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 1806,
+        "proxy_pixels": 2800,
+        "intersection": 1689,
+        "false_positive": 1111,
+        "false_negative": 117,
+        "coverage": 0.9352159468438538,
+        "iou": 0.5790195406239287
+      },
+      "assembly_visible": {
+        "source_pixels": 1806,
+        "proxy_pixels": 2800,
+        "intersection": 1689,
+        "false_positive": 1111,
+        "false_negative": 117,
+        "coverage": 0.9352159468438538,
+        "iou": 0.5790195406239287
+      },
+      "scene_visible": {
+        "source_pixels": 1806,
+        "proxy_pixels": 1996,
+        "intersection": 1689,
+        "false_positive": 307,
+        "false_negative": 117,
+        "coverage": 0.9352159468438538,
+        "iou": 0.7993374349266446
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 804,
+      "source_component_outside_entity": 11,
+      "false_positive_source_owners": {
+        "actor": 245,
+        "case": 33,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 29,
+      "missing_by_part": {
+        "case/bottom": 51,
+        "case/left": 1,
+        "case/right": 3
+      }
+    },
+    {
+      "frame": 2,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1661,
+        "proxy_pixels": 2283,
+        "intersection": 1609,
+        "false_positive": 674,
+        "false_negative": 52,
+        "coverage": 0.9686935580975317,
+        "iou": 0.6890792291220557
+      },
+      "assembly_visible": {
+        "source_pixels": 1661,
+        "proxy_pixels": 2283,
+        "intersection": 1609,
+        "false_positive": 674,
+        "false_negative": 52,
+        "coverage": 0.9686935580975317,
+        "iou": 0.6890792291220557
+      },
+      "scene_visible": {
+        "source_pixels": 1661,
+        "proxy_pixels": 2283,
+        "intersection": 1609,
+        "false_positive": 674,
+        "false_negative": 52,
+        "coverage": 0.9686935580975317,
+        "iou": 0.6890792291220557
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 0,
+      "false_positive_source_owners": {
+        "actor": 71,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 603,
+      "missing_by_part": {
+        "actor/torso": 50
+      }
+    },
+    {
+      "frame": 2,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 1786,
+        "proxy_pixels": 2796,
+        "intersection": 1667,
+        "false_positive": 1129,
+        "false_negative": 119,
+        "coverage": 0.9333706606942889,
+        "iou": 0.571869639794168
+      },
+      "assembly_visible": {
+        "source_pixels": 1786,
+        "proxy_pixels": 2796,
+        "intersection": 1667,
+        "false_positive": 1129,
+        "false_negative": 119,
+        "coverage": 0.9333706606942889,
+        "iou": 0.571869639794168
+      },
+      "scene_visible": {
+        "source_pixels": 1786,
+        "proxy_pixels": 1990,
+        "intersection": 1667,
+        "false_positive": 323,
+        "false_negative": 119,
+        "coverage": 0.9333706606942889,
+        "iou": 0.7904220009483167
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 806,
+      "source_component_outside_entity": 3,
+      "false_positive_source_owners": {
+        "actor": 266,
+        "case": 33,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 24,
+      "missing_by_part": {
+        "case/bottom": 51,
+        "case/left": 1,
+        "case/right": 2,
+        "table/part_11": 1
+      }
+    },
+    {
+      "frame": 3,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1665,
+        "proxy_pixels": 2286,
+        "intersection": 1614,
+        "false_positive": 672,
+        "false_negative": 51,
+        "coverage": 0.9693693693693693,
+        "iou": 0.6906290115532734
+      },
+      "assembly_visible": {
+        "source_pixels": 1665,
+        "proxy_pixels": 2286,
+        "intersection": 1614,
+        "false_positive": 672,
+        "false_negative": 51,
+        "coverage": 0.9693693693693693,
+        "iou": 0.6906290115532734
+      },
+      "scene_visible": {
+        "source_pixels": 1665,
+        "proxy_pixels": 2286,
+        "intersection": 1614,
+        "false_positive": 672,
+        "false_negative": 51,
+        "coverage": 0.9693693693693693,
+        "iou": 0.6906290115532734
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 12,
+      "false_positive_source_owners": {
+        "actor": 68,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 604,
+      "missing_by_part": {
+        "actor/torso": 49
+      }
+    },
+    {
+      "frame": 3,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 1774,
+        "proxy_pixels": 2797,
+        "intersection": 1664,
+        "false_positive": 1133,
+        "false_negative": 110,
+        "coverage": 0.9379932356257046,
+        "iou": 0.5724114207086344
+      },
+      "assembly_visible": {
+        "source_pixels": 1774,
+        "proxy_pixels": 2797,
+        "intersection": 1664,
+        "false_positive": 1133,
+        "false_negative": 110,
+        "coverage": 0.9379932356257046,
+        "iou": 0.5724114207086344
+      },
+      "scene_visible": {
+        "source_pixels": 1774,
+        "proxy_pixels": 1983,
+        "intersection": 1664,
+        "false_positive": 319,
+        "false_negative": 110,
+        "coverage": 0.9379932356257046,
+        "iou": 0.7950310559006211
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 814,
+      "source_component_outside_entity": 1,
+      "false_positive_source_owners": {
+        "actor": 253,
+        "case": 32,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 34,
+      "missing_by_part": {
+        "case/bottom": 39,
+        "case/right": 5,
+        "table/part_11": 1
+      }
+    },
+    {
+      "frame": 4,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1668,
+        "proxy_pixels": 2281,
+        "intersection": 1615,
+        "false_positive": 666,
+        "false_negative": 53,
+        "coverage": 0.9682254196642686,
+        "iou": 0.6919451585261354
+      },
+      "assembly_visible": {
+        "source_pixels": 1668,
+        "proxy_pixels": 2281,
+        "intersection": 1615,
+        "false_positive": 666,
+        "false_negative": 53,
+        "coverage": 0.9682254196642686,
+        "iou": 0.6919451585261354
+      },
+      "scene_visible": {
+        "source_pixels": 1668,
+        "proxy_pixels": 2281,
+        "intersection": 1615,
+        "false_positive": 666,
+        "false_negative": 53,
+        "coverage": 0.9682254196642686,
+        "iou": 0.6919451585261354
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 2,
+      "false_positive_source_owners": {
+        "actor": 68,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 598,
+      "missing_by_part": {
+        "actor/torso": 51
+      }
+    },
+    {
+      "frame": 4,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 1743,
+        "proxy_pixels": 2793,
+        "intersection": 1647,
+        "false_positive": 1146,
+        "false_negative": 96,
+        "coverage": 0.9449225473321858,
+        "iou": 0.5700934579439252
+      },
+      "assembly_visible": {
+        "source_pixels": 1743,
+        "proxy_pixels": 2793,
+        "intersection": 1647,
+        "false_positive": 1146,
+        "false_negative": 96,
+        "coverage": 0.9449225473321858,
+        "iou": 0.5700934579439252
+      },
+      "scene_visible": {
+        "source_pixels": 1743,
+        "proxy_pixels": 1967,
+        "intersection": 1647,
+        "false_positive": 320,
+        "false_negative": 96,
+        "coverage": 0.9449225473321858,
+        "iou": 0.7983519146873486
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 826,
+      "source_component_outside_entity": 0,
+      "false_positive_source_owners": {
+        "actor": 253,
+        "case": 40,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 27,
+      "missing_by_part": {
+        "case/bottom": 30,
+        "case/left": 1,
+        "case/right": 3
+      }
+    },
+    {
+      "frame": 5,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1668,
+        "proxy_pixels": 2225,
+        "intersection": 1602,
+        "false_positive": 623,
+        "false_negative": 66,
+        "coverage": 0.960431654676259,
+        "iou": 0.699257965953732
+      },
+      "assembly_visible": {
+        "source_pixels": 1668,
+        "proxy_pixels": 2225,
+        "intersection": 1602,
+        "false_positive": 623,
+        "false_negative": 66,
+        "coverage": 0.960431654676259,
+        "iou": 0.699257965953732
+      },
+      "scene_visible": {
+        "source_pixels": 1668,
+        "proxy_pixels": 2225,
+        "intersection": 1602,
+        "false_positive": 623,
+        "false_negative": 66,
+        "coverage": 0.960431654676259,
+        "iou": 0.699257965953732
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 2,
+      "false_positive_source_owners": {
+        "actor": 61,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 562,
+      "missing_by_part": {
+        "actor/torso": 56
+      }
+    },
+    {
+      "frame": 5,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 1804,
+        "proxy_pixels": 2770,
+        "intersection": 1701,
+        "false_positive": 1069,
+        "false_negative": 103,
+        "coverage": 0.9429046563192904,
+        "iou": 0.5920640445527323
+      },
+      "assembly_visible": {
+        "source_pixels": 1804,
+        "proxy_pixels": 2770,
+        "intersection": 1701,
+        "false_positive": 1069,
+        "false_negative": 103,
+        "coverage": 0.9429046563192904,
+        "iou": 0.5920640445527323
+      },
+      "scene_visible": {
+        "source_pixels": 1804,
+        "proxy_pixels": 2061,
+        "intersection": 1701,
+        "false_positive": 360,
+        "false_negative": 103,
+        "coverage": 0.9429046563192904,
+        "iou": 0.7860443622920518
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 709,
+      "source_component_outside_entity": 3,
+      "false_positive_source_owners": {
+        "actor": 247,
+        "case": 48,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 65,
+      "missing_by_part": {
+        "case/bottom": 27,
+        "case/right": 2
+      }
+    },
+    {
+      "frame": 6,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1670,
+        "proxy_pixels": 2156,
+        "intersection": 1587,
+        "false_positive": 569,
+        "false_negative": 83,
+        "coverage": 0.9502994011976048,
+        "iou": 0.7087985707905314
+      },
+      "assembly_visible": {
+        "source_pixels": 1670,
+        "proxy_pixels": 2156,
+        "intersection": 1587,
+        "false_positive": 569,
+        "false_negative": 83,
+        "coverage": 0.9502994011976048,
+        "iou": 0.7087985707905314
+      },
+      "scene_visible": {
+        "source_pixels": 1670,
+        "proxy_pixels": 2156,
+        "intersection": 1587,
+        "false_positive": 569,
+        "false_negative": 83,
+        "coverage": 0.9502994011976048,
+        "iou": 0.7087985707905314
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 1,
+      "false_positive_source_owners": {
+        "actor": 53,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 516,
+      "missing_by_part": {
+        "actor/torso": 67
+      }
+    },
+    {
+      "frame": 6,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 1922,
+        "proxy_pixels": 2692,
+        "intersection": 1768,
+        "false_positive": 924,
+        "false_negative": 154,
+        "coverage": 0.9198751300728408,
+        "iou": 0.6212227687983134
+      },
+      "assembly_visible": {
+        "source_pixels": 1922,
+        "proxy_pixels": 2692,
+        "intersection": 1768,
+        "false_positive": 924,
+        "false_negative": 154,
+        "coverage": 0.9198751300728408,
+        "iou": 0.6212227687983134
+      },
+      "scene_visible": {
+        "source_pixels": 1922,
+        "proxy_pixels": 2126,
+        "intersection": 1768,
+        "false_positive": 358,
+        "false_negative": 154,
+        "coverage": 0.9198751300728408,
+        "iou": 0.775438596491228
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 566,
+      "source_component_outside_entity": 7,
+      "false_positive_source_owners": {
+        "actor": 239,
+        "case": 57,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 62,
+      "missing_by_part": {
+        "case/bottom": 64,
+        "case/right": 2
+      }
+    },
+    {
+      "frame": 7,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1671,
+        "proxy_pixels": 2156,
+        "intersection": 1588,
+        "false_positive": 568,
+        "false_negative": 83,
+        "coverage": 0.9503291442250149,
+        "iou": 0.7092451987494417
+      },
+      "assembly_visible": {
+        "source_pixels": 1671,
+        "proxy_pixels": 2156,
+        "intersection": 1588,
+        "false_positive": 568,
+        "false_negative": 83,
+        "coverage": 0.9503291442250149,
+        "iou": 0.7092451987494417
+      },
+      "scene_visible": {
+        "source_pixels": 1671,
+        "proxy_pixels": 2156,
+        "intersection": 1588,
+        "false_positive": 568,
+        "false_negative": 83,
+        "coverage": 0.9503291442250149,
+        "iou": 0.7092451987494417
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 3,
+      "false_positive_source_owners": {
+        "actor": 53,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 515,
+      "missing_by_part": {
+        "actor/torso": 67
+      }
+    },
+    {
+      "frame": 7,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 1794,
+        "proxy_pixels": 2381,
+        "intersection": 1632,
+        "false_positive": 749,
+        "false_negative": 162,
+        "coverage": 0.9096989966555183,
+        "iou": 0.6417616987809673
+      },
+      "assembly_visible": {
+        "source_pixels": 1794,
+        "proxy_pixels": 2381,
+        "intersection": 1632,
+        "false_positive": 749,
+        "false_negative": 162,
+        "coverage": 0.9096989966555183,
+        "iou": 0.6417616987809673
+      },
+      "scene_visible": {
+        "source_pixels": 1794,
+        "proxy_pixels": 1878,
+        "intersection": 1632,
+        "false_positive": 246,
+        "false_negative": 162,
+        "coverage": 0.9096989966555183,
+        "iou": 0.8
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 503,
+      "source_component_outside_entity": 2,
+      "false_positive_source_owners": {
+        "actor": 170,
+        "case": 21,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 55,
+      "missing_by_part": {
+        "case/bottom": 94
+      }
+    },
+    {
+      "frame": 8,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1672,
+        "proxy_pixels": 1933,
+        "intersection": 1515,
+        "false_positive": 418,
+        "false_negative": 157,
+        "coverage": 0.9061004784688995,
+        "iou": 0.7248803827751196
+      },
+      "assembly_visible": {
+        "source_pixels": 1672,
+        "proxy_pixels": 1933,
+        "intersection": 1515,
+        "false_positive": 418,
+        "false_negative": 157,
+        "coverage": 0.9061004784688995,
+        "iou": 0.7248803827751196
+      },
+      "scene_visible": {
+        "source_pixels": 1672,
+        "proxy_pixels": 1933,
+        "intersection": 1515,
+        "false_positive": 418,
+        "false_negative": 157,
+        "coverage": 0.9061004784688995,
+        "iou": 0.7248803827751196
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 3,
+      "false_positive_source_owners": {
+        "actor": 30,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 388,
+      "missing_by_part": {
+        "actor/torso": 102
+      }
+    },
+    {
+      "frame": 8,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 2134,
+        "proxy_pixels": 2218,
+        "intersection": 1902,
+        "false_positive": 316,
+        "false_negative": 232,
+        "coverage": 0.8912839737582006,
+        "iou": 0.7763265306122449
+      },
+      "assembly_visible": {
+        "source_pixels": 2134,
+        "proxy_pixels": 2218,
+        "intersection": 1902,
+        "false_positive": 316,
+        "false_negative": 232,
+        "coverage": 0.8912839737582006,
+        "iou": 0.7763265306122449
+      },
+      "scene_visible": {
+        "source_pixels": 2134,
+        "proxy_pixels": 2149,
+        "intersection": 1902,
+        "false_positive": 247,
+        "false_negative": 232,
+        "coverage": 0.8912839737582006,
+        "iou": 0.7988240235195296
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 69,
+      "source_component_outside_entity": 3,
+      "false_positive_source_owners": {
+        "actor": 215,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 32,
+      "missing_by_part": {
+        "case/bottom": 106,
+        "case/left": 2,
+        "case/right": 6
+      }
+    },
+    {
+      "frame": 9,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1667,
+        "proxy_pixels": 1872,
+        "intersection": 1485,
+        "false_positive": 387,
+        "false_negative": 182,
+        "coverage": 0.8908218356328734,
+        "iou": 0.7229795520934762
+      },
+      "assembly_visible": {
+        "source_pixels": 1667,
+        "proxy_pixels": 1872,
+        "intersection": 1485,
+        "false_positive": 387,
+        "false_negative": 182,
+        "coverage": 0.8908218356328734,
+        "iou": 0.7229795520934762
+      },
+      "scene_visible": {
+        "source_pixels": 1667,
+        "proxy_pixels": 1872,
+        "intersection": 1485,
+        "false_positive": 387,
+        "false_negative": 182,
+        "coverage": 0.8908218356328734,
+        "iou": 0.7229795520934762
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 3,
+      "false_positive_source_owners": {
+        "actor": 25,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 362,
+      "missing_by_part": {
+        "actor/torso": 112
+      }
+    },
+    {
+      "frame": 9,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 1914,
+        "proxy_pixels": 1749,
+        "intersection": 1685,
+        "false_positive": 64,
+        "false_negative": 229,
+        "coverage": 0.880355276907001,
+        "iou": 0.8518705763397371
+      },
+      "assembly_visible": {
+        "source_pixels": 1914,
+        "proxy_pixels": 1749,
+        "intersection": 1685,
+        "false_positive": 64,
+        "false_negative": 229,
+        "coverage": 0.880355276907001,
+        "iou": 0.8518705763397371
+      },
+      "scene_visible": {
+        "source_pixels": 1914,
+        "proxy_pixels": 1749,
+        "intersection": 1685,
+        "false_positive": 64,
+        "false_negative": 229,
+        "coverage": 0.880355276907001,
+        "iou": 0.8518705763397371
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 23,
+      "false_positive_source_owners": {
+        "actor": 2,
+        "case": 1,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 61,
+      "missing_by_part": {
+        "actor/torso": 1,
+        "case/bottom": 85,
+        "case/left": 1
+      }
+    },
+    {
+      "frame": 10,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1661,
+        "proxy_pixels": 1842,
+        "intersection": 1468,
+        "false_positive": 374,
+        "false_negative": 193,
+        "coverage": 0.8838049367850692,
+        "iou": 0.7213759213759213
+      },
+      "assembly_visible": {
+        "source_pixels": 1661,
+        "proxy_pixels": 1842,
+        "intersection": 1468,
+        "false_positive": 374,
+        "false_negative": 193,
+        "coverage": 0.8838049367850692,
+        "iou": 0.7213759213759213
+      },
+      "scene_visible": {
+        "source_pixels": 1661,
+        "proxy_pixels": 1842,
+        "intersection": 1468,
+        "false_positive": 374,
+        "false_negative": 193,
+        "coverage": 0.8838049367850692,
+        "iou": 0.7213759213759213
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 1,
+      "false_positive_source_owners": {
+        "actor": 26,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 348,
+      "missing_by_part": {
+        "actor/torso": 118
+      }
+    },
+    {
+      "frame": 10,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 1859,
+        "proxy_pixels": 1461,
+        "intersection": 1460,
+        "false_positive": 1,
+        "false_negative": 399,
+        "coverage": 0.78536847767617,
+        "iou": 0.7849462365591398
+      },
+      "assembly_visible": {
+        "source_pixels": 1859,
+        "proxy_pixels": 1461,
+        "intersection": 1460,
+        "false_positive": 1,
+        "false_negative": 399,
+        "coverage": 0.78536847767617,
+        "iou": 0.7849462365591398
+      },
+      "scene_visible": {
+        "source_pixels": 1859,
+        "proxy_pixels": 1461,
+        "intersection": 1460,
+        "false_positive": 1,
+        "false_negative": 399,
+        "coverage": 0.78536847767617,
+        "iou": 0.7849462365591398
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 17,
+      "false_positive_source_owners": {
+        "actor": 0,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 1,
+      "missing_by_part": {
+        "actor/torso": 142,
+        "case/bottom": 40,
+        "case/left": 9,
+        "case/rear": 44
+      }
+    },
+    {
+      "frame": 11,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1676,
+        "proxy_pixels": 1851,
+        "intersection": 1482,
+        "false_positive": 369,
+        "false_negative": 194,
+        "coverage": 0.8842482100238663,
+        "iou": 0.7246943765281174
+      },
+      "assembly_visible": {
+        "source_pixels": 1676,
+        "proxy_pixels": 1851,
+        "intersection": 1482,
+        "false_positive": 369,
+        "false_negative": 194,
+        "coverage": 0.8842482100238663,
+        "iou": 0.7246943765281174
+      },
+      "scene_visible": {
+        "source_pixels": 1676,
+        "proxy_pixels": 1851,
+        "intersection": 1482,
+        "false_positive": 369,
+        "false_negative": 194,
+        "coverage": 0.8842482100238663,
+        "iou": 0.7246943765281174
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 0,
+      "false_positive_source_owners": {
+        "actor": 26,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 343,
+      "missing_by_part": {
+        "actor/torso": 116
+      }
+    },
+    {
+      "frame": 11,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 1782,
+        "proxy_pixels": 618,
+        "intersection": 598,
+        "false_positive": 20,
+        "false_negative": 1184,
+        "coverage": 0.33557800224466894,
+        "iou": 0.3318534961154273
+      },
+      "assembly_visible": {
+        "source_pixels": 1782,
+        "proxy_pixels": 618,
+        "intersection": 598,
+        "false_positive": 20,
+        "false_negative": 1184,
+        "coverage": 0.33557800224466894,
+        "iou": 0.3318534961154273
+      },
+      "scene_visible": {
+        "source_pixels": 1782,
+        "proxy_pixels": 618,
+        "intersection": 598,
+        "false_positive": 20,
+        "false_negative": 1184,
+        "coverage": 0.33557800224466894,
+        "iou": 0.3318534961154273
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 12,
+      "false_positive_source_owners": {
+        "actor": 14,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 6,
+      "missing_by_part": {
+        "actor/torso": 2,
+        "case/left": 25,
+        "case/right": 46,
+        "case/rear": 898
+      }
+    },
+    {
+      "frame": 12,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1673,
+        "proxy_pixels": 1838,
+        "intersection": 1477,
+        "false_positive": 361,
+        "false_negative": 196,
+        "coverage": 0.8828451882845189,
+        "iou": 0.7261553588987217
+      },
+      "assembly_visible": {
+        "source_pixels": 1673,
+        "proxy_pixels": 1838,
+        "intersection": 1477,
+        "false_positive": 361,
+        "false_negative": 196,
+        "coverage": 0.8828451882845189,
+        "iou": 0.7261553588987217
+      },
+      "scene_visible": {
+        "source_pixels": 1673,
+        "proxy_pixels": 1838,
+        "intersection": 1477,
+        "false_positive": 361,
+        "false_negative": 196,
+        "coverage": 0.8828451882845189,
+        "iou": 0.7261553588987217
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 0,
+      "false_positive_source_owners": {
+        "actor": 27,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 334,
+      "missing_by_part": {
+        "actor/torso": 116
+      }
+    },
+    {
+      "frame": 12,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 2040,
+        "proxy_pixels": 792,
+        "intersection": 776,
+        "false_positive": 16,
+        "false_negative": 1264,
+        "coverage": 0.3803921568627451,
+        "iou": 0.377431906614786
+      },
+      "assembly_visible": {
+        "source_pixels": 2040,
+        "proxy_pixels": 792,
+        "intersection": 776,
+        "false_positive": 16,
+        "false_negative": 1264,
+        "coverage": 0.3803921568627451,
+        "iou": 0.377431906614786
+      },
+      "scene_visible": {
+        "source_pixels": 2040,
+        "proxy_pixels": 792,
+        "intersection": 776,
+        "false_positive": 16,
+        "false_negative": 1264,
+        "coverage": 0.3803921568627451,
+        "iou": 0.377431906614786
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 9,
+      "false_positive_source_owners": {
+        "actor": 12,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 4,
+      "missing_by_part": {
+        "actor/torso": 3,
+        "case/left": 16,
+        "case/right": 52,
+        "case/rear": 1007
+      }
+    },
+    {
+      "frame": 13,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1660,
+        "proxy_pixels": 1820,
+        "intersection": 1463,
+        "false_positive": 357,
+        "false_negative": 197,
+        "coverage": 0.8813253012048192,
+        "iou": 0.7253346554288548
+      },
+      "assembly_visible": {
+        "source_pixels": 1660,
+        "proxy_pixels": 1820,
+        "intersection": 1463,
+        "false_positive": 357,
+        "false_negative": 197,
+        "coverage": 0.8813253012048192,
+        "iou": 0.7253346554288548
+      },
+      "scene_visible": {
+        "source_pixels": 1660,
+        "proxy_pixels": 1820,
+        "intersection": 1463,
+        "false_positive": 357,
+        "false_negative": 197,
+        "coverage": 0.8813253012048192,
+        "iou": 0.7253346554288548
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 0,
+      "false_positive_source_owners": {
+        "actor": 24,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 333,
+      "missing_by_part": {
+        "actor/torso": 116
+      }
+    },
+    {
+      "frame": 13,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 2333,
+        "proxy_pixels": 1251,
+        "intersection": 1231,
+        "false_positive": 20,
+        "false_negative": 1102,
+        "coverage": 0.5276468066866695,
+        "iou": 0.5231619209519762
+      },
+      "assembly_visible": {
+        "source_pixels": 2333,
+        "proxy_pixels": 1251,
+        "intersection": 1231,
+        "false_positive": 20,
+        "false_negative": 1102,
+        "coverage": 0.5276468066866695,
+        "iou": 0.5231619209519762
+      },
+      "scene_visible": {
+        "source_pixels": 2333,
+        "proxy_pixels": 1251,
+        "intersection": 1231,
+        "false_positive": 20,
+        "false_negative": 1102,
+        "coverage": 0.5276468066866695,
+        "iou": 0.5231619209519762
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 14,
+      "false_positive_source_owners": {
+        "actor": 8,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 12,
+      "missing_by_part": {
+        "actor/torso": 9,
+        "case/left": 34,
+        "case/right": 48,
+        "case/rear": 833
+      }
+    },
+    {
+      "frame": 14,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1669,
+        "proxy_pixels": 1770,
+        "intersection": 1449,
+        "false_positive": 321,
+        "false_negative": 220,
+        "coverage": 0.8681845416417017,
+        "iou": 0.728140703517588
+      },
+      "assembly_visible": {
+        "source_pixels": 1669,
+        "proxy_pixels": 1770,
+        "intersection": 1449,
+        "false_positive": 321,
+        "false_negative": 220,
+        "coverage": 0.8681845416417017,
+        "iou": 0.728140703517588
+      },
+      "scene_visible": {
+        "source_pixels": 1669,
+        "proxy_pixels": 1770,
+        "intersection": 1449,
+        "false_positive": 321,
+        "false_negative": 220,
+        "coverage": 0.8681845416417017,
+        "iou": 0.728140703517588
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 4,
+      "false_positive_source_owners": {
+        "actor": 19,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 302,
+      "missing_by_part": {
+        "actor/torso": 129
+      }
+    },
+    {
+      "frame": 14,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 3278,
+        "proxy_pixels": 1953,
+        "intersection": 1918,
+        "false_positive": 35,
+        "false_negative": 1360,
+        "coverage": 0.5851128737034778,
+        "iou": 0.5789314820404468
+      },
+      "assembly_visible": {
+        "source_pixels": 3278,
+        "proxy_pixels": 1953,
+        "intersection": 1918,
+        "false_positive": 35,
+        "false_negative": 1360,
+        "coverage": 0.5851128737034778,
+        "iou": 0.5789314820404468
+      },
+      "scene_visible": {
+        "source_pixels": 3278,
+        "proxy_pixels": 1953,
+        "intersection": 1918,
+        "false_positive": 35,
+        "false_negative": 1360,
+        "coverage": 0.5851128737034778,
+        "iou": 0.5789314820404468
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 1,
+      "false_positive_source_owners": {
+        "actor": 21,
+        "case": 1,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 13,
+      "missing_by_part": {
+        "actor/torso": 63,
+        "case/left": 43,
+        "case/right": 48,
+        "case/rear": 1018
+      }
+    },
+    {
+      "frame": 15,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1624,
+        "proxy_pixels": 1716,
+        "intersection": 1435,
+        "false_positive": 281,
+        "false_negative": 189,
+        "coverage": 0.8836206896551724,
+        "iou": 0.7532808398950132
+      },
+      "assembly_visible": {
+        "source_pixels": 1624,
+        "proxy_pixels": 1716,
+        "intersection": 1435,
+        "false_positive": 281,
+        "false_negative": 189,
+        "coverage": 0.8836206896551724,
+        "iou": 0.7532808398950132
+      },
+      "scene_visible": {
+        "source_pixels": 1624,
+        "proxy_pixels": 1716,
+        "intersection": 1435,
+        "false_positive": 281,
+        "false_negative": 189,
+        "coverage": 0.8836206896551724,
+        "iou": 0.7532808398950132
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 1,
+      "false_positive_source_owners": {
+        "actor": 15,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 266,
+      "missing_by_part": {
+        "actor/torso": 97
+      }
+    },
+    {
+      "frame": 15,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 3611,
+        "proxy_pixels": 2262,
+        "intersection": 2226,
+        "false_positive": 36,
+        "false_negative": 1385,
+        "coverage": 0.616449736914982,
+        "iou": 0.6103646833013435
+      },
+      "assembly_visible": {
+        "source_pixels": 3611,
+        "proxy_pixels": 2262,
+        "intersection": 2226,
+        "false_positive": 36,
+        "false_negative": 1385,
+        "coverage": 0.616449736914982,
+        "iou": 0.6103646833013435
+      },
+      "scene_visible": {
+        "source_pixels": 3611,
+        "proxy_pixels": 2262,
+        "intersection": 2226,
+        "false_positive": 36,
+        "false_negative": 1385,
+        "coverage": 0.616449736914982,
+        "iou": 0.6103646833013435
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 1,
+      "false_positive_source_owners": {
+        "actor": 28,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 8,
+      "missing_by_part": {
+        "actor/torso": 98,
+        "case/left": 41,
+        "case/right": 44,
+        "case/rear": 999
+      }
+    },
+    {
+      "frame": 16,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1418,
+        "proxy_pixels": 1746,
+        "intersection": 1330,
+        "false_positive": 416,
+        "false_negative": 88,
+        "coverage": 0.9379407616361072,
+        "iou": 0.7251908396946565
+      },
+      "assembly_visible": {
+        "source_pixels": 1418,
+        "proxy_pixels": 1746,
+        "intersection": 1330,
+        "false_positive": 416,
+        "false_negative": 88,
+        "coverage": 0.9379407616361072,
+        "iou": 0.7251908396946565
+      },
+      "scene_visible": {
+        "source_pixels": 1418,
+        "proxy_pixels": 1466,
+        "intersection": 1201,
+        "false_positive": 265,
+        "false_negative": 217,
+        "coverage": 0.8469675599435825,
+        "iou": 0.7136066547831253
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 280,
+      "source_component_outside_entity": 1,
+      "false_positive_source_owners": {
+        "actor": 4,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 261,
+      "missing_by_part": {
+        "case/lid": 129
+      }
+    },
+    {
+      "frame": 16,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4224,
+        "proxy_pixels": 3467,
+        "intersection": 2931,
+        "false_positive": 536,
+        "false_negative": 1293,
+        "coverage": 0.6938920454545454,
+        "iou": 0.6157563025210084
+      },
+      "assembly_visible": {
+        "source_pixels": 4224,
+        "proxy_pixels": 3467,
+        "intersection": 2931,
+        "false_positive": 536,
+        "false_negative": 1293,
+        "coverage": 0.6938920454545454,
+        "iou": 0.6157563025210084
+      },
+      "scene_visible": {
+        "source_pixels": 4224,
+        "proxy_pixels": 3467,
+        "intersection": 2931,
+        "false_positive": 536,
+        "false_negative": 1293,
+        "coverage": 0.6938920454545454,
+        "iou": 0.6157563025210084
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 8,
+      "false_positive_source_owners": {
+        "actor": 184,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 352,
+      "missing_by_part": {
+        "case/left": 42,
+        "case/right": 44,
+        "case/rear": 945
+      }
+    },
+    {
+      "frame": 17,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1325,
+        "proxy_pixels": 1626,
+        "intersection": 1199,
+        "false_positive": 427,
+        "false_negative": 126,
+        "coverage": 0.9049056603773585,
+        "iou": 0.6843607305936074
+      },
+      "assembly_visible": {
+        "source_pixels": 1325,
+        "proxy_pixels": 1626,
+        "intersection": 1199,
+        "false_positive": 427,
+        "false_negative": 126,
+        "coverage": 0.9049056603773585,
+        "iou": 0.6843607305936074
+      },
+      "scene_visible": {
+        "source_pixels": 1325,
+        "proxy_pixels": 1254,
+        "intersection": 1074,
+        "false_positive": 180,
+        "false_negative": 251,
+        "coverage": 0.810566037735849,
+        "iou": 0.7136212624584718
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 372,
+      "source_component_outside_entity": 5,
+      "false_positive_source_owners": {
+        "actor": 1,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 179,
+      "missing_by_part": {
+        "case/lid": 125
+      }
+    },
+    {
+      "frame": 17,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4532,
+        "proxy_pixels": 3679,
+        "intersection": 3213,
+        "false_positive": 466,
+        "false_negative": 1319,
+        "coverage": 0.7089585172109444,
+        "iou": 0.6428571428571429
+      },
+      "assembly_visible": {
+        "source_pixels": 4532,
+        "proxy_pixels": 3679,
+        "intersection": 3213,
+        "false_positive": 466,
+        "false_negative": 1319,
+        "coverage": 0.7089585172109444,
+        "iou": 0.6428571428571429
+      },
+      "scene_visible": {
+        "source_pixels": 4532,
+        "proxy_pixels": 3679,
+        "intersection": 3213,
+        "false_positive": 466,
+        "false_negative": 1319,
+        "coverage": 0.7089585172109444,
+        "iou": 0.6428571428571429
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 17,
+      "false_positive_source_owners": {
+        "actor": 134,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 332,
+      "missing_by_part": {
+        "case/left": 39,
+        "case/right": 43,
+        "case/rear": 944
+      }
+    },
+    {
+      "frame": 18,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1298,
+        "proxy_pixels": 1713,
+        "intersection": 1189,
+        "false_positive": 524,
+        "false_negative": 109,
+        "coverage": 0.9160246533127889,
+        "iou": 0.6525795828759605
+      },
+      "assembly_visible": {
+        "source_pixels": 1298,
+        "proxy_pixels": 1713,
+        "intersection": 1189,
+        "false_positive": 524,
+        "false_negative": 109,
+        "coverage": 0.9160246533127889,
+        "iou": 0.6525795828759605
+      },
+      "scene_visible": {
+        "source_pixels": 1298,
+        "proxy_pixels": 1310,
+        "intersection": 1092,
+        "false_positive": 218,
+        "false_negative": 206,
+        "coverage": 0.8412942989214176,
+        "iou": 0.7203166226912929
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 403,
+      "source_component_outside_entity": 8,
+      "false_positive_source_owners": {
+        "actor": 2,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 216,
+      "missing_by_part": {
+        "case/lid": 97
+      }
+    },
+    {
+      "frame": 18,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4610,
+        "proxy_pixels": 3679,
+        "intersection": 3310,
+        "false_positive": 369,
+        "false_negative": 1300,
+        "coverage": 0.7180043383947939,
+        "iou": 0.6647921269331191
+      },
+      "assembly_visible": {
+        "source_pixels": 4610,
+        "proxy_pixels": 3679,
+        "intersection": 3310,
+        "false_positive": 369,
+        "false_negative": 1300,
+        "coverage": 0.7180043383947939,
+        "iou": 0.6647921269331191
+      },
+      "scene_visible": {
+        "source_pixels": 4610,
+        "proxy_pixels": 3679,
+        "intersection": 3310,
+        "false_positive": 369,
+        "false_negative": 1300,
+        "coverage": 0.7180043383947939,
+        "iou": 0.6647921269331191
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 13,
+      "false_positive_source_owners": {
+        "actor": 103,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 266,
+      "missing_by_part": {
+        "case/left": 40,
+        "case/right": 44,
+        "case/rear": 937
+      }
+    },
+    {
+      "frame": 19,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1260,
+        "proxy_pixels": 1602,
+        "intersection": 1126,
+        "false_positive": 476,
+        "false_negative": 134,
+        "coverage": 0.8936507936507937,
+        "iou": 0.6486175115207373
+      },
+      "assembly_visible": {
+        "source_pixels": 1260,
+        "proxy_pixels": 1602,
+        "intersection": 1126,
+        "false_positive": 476,
+        "false_negative": 134,
+        "coverage": 0.8936507936507937,
+        "iou": 0.6486175115207373
+      },
+      "scene_visible": {
+        "source_pixels": 1260,
+        "proxy_pixels": 1340,
+        "intersection": 1118,
+        "false_positive": 222,
+        "false_negative": 142,
+        "coverage": 0.8873015873015873,
+        "iou": 0.7543859649122807
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 262,
+      "source_component_outside_entity": 7,
+      "false_positive_source_owners": {
+        "actor": 1,
+        "case": 21,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 200,
+      "missing_by_part": {
+        "case/lid": 8
+      }
+    },
+    {
+      "frame": 19,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4692,
+        "proxy_pixels": 3481,
+        "intersection": 3416,
+        "false_positive": 65,
+        "false_negative": 1276,
+        "coverage": 0.7280477408354646,
+        "iou": 0.7180996426319108
+      },
+      "assembly_visible": {
+        "source_pixels": 4692,
+        "proxy_pixels": 3481,
+        "intersection": 3416,
+        "false_positive": 65,
+        "false_negative": 1276,
+        "coverage": 0.7280477408354646,
+        "iou": 0.7180996426319108
+      },
+      "scene_visible": {
+        "source_pixels": 4692,
+        "proxy_pixels": 3481,
+        "intersection": 3416,
+        "false_positive": 65,
+        "false_negative": 1276,
+        "coverage": 0.7280477408354646,
+        "iou": 0.7180996426319108
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 18,
+      "false_positive_source_owners": {
+        "actor": 18,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 47,
+      "missing_by_part": {
+        "actor/head": 21,
+        "case/left": 41,
+        "case/right": 42,
+        "case/rear": 931
+      }
+    },
+    {
+      "frame": 20,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1242,
+        "proxy_pixels": 1349,
+        "intersection": 1036,
+        "false_positive": 313,
+        "false_negative": 206,
+        "coverage": 0.8341384863123994,
+        "iou": 0.6662379421221865
+      },
+      "assembly_visible": {
+        "source_pixels": 1242,
+        "proxy_pixels": 1349,
+        "intersection": 1036,
+        "false_positive": 313,
+        "false_negative": 206,
+        "coverage": 0.8341384863123994,
+        "iou": 0.6662379421221865
+      },
+      "scene_visible": {
+        "source_pixels": 1242,
+        "proxy_pixels": 1147,
+        "intersection": 1036,
+        "false_positive": 111,
+        "false_negative": 206,
+        "coverage": 0.8341384863123994,
+        "iou": 0.7657058388765706
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 202,
+      "source_component_outside_entity": 2,
+      "false_positive_source_owners": {
+        "actor": 1,
+        "case": 10,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 100,
+      "missing_by_part": {}
+    },
+    {
+      "frame": 20,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4717,
+        "proxy_pixels": 3526,
+        "intersection": 3468,
+        "false_positive": 58,
+        "false_negative": 1249,
+        "coverage": 0.7352130591477634,
+        "iou": 0.726282722513089
+      },
+      "assembly_visible": {
+        "source_pixels": 4717,
+        "proxy_pixels": 3526,
+        "intersection": 3468,
+        "false_positive": 58,
+        "false_negative": 1249,
+        "coverage": 0.7352130591477634,
+        "iou": 0.726282722513089
+      },
+      "scene_visible": {
+        "source_pixels": 4717,
+        "proxy_pixels": 3526,
+        "intersection": 3468,
+        "false_positive": 58,
+        "false_negative": 1249,
+        "coverage": 0.7352130591477634,
+        "iou": 0.726282722513089
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 18,
+      "false_positive_source_owners": {
+        "actor": 9,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 49,
+      "missing_by_part": {
+        "actor/head": 11,
+        "case/left": 41,
+        "case/right": 41,
+        "case/rear": 927
+      }
+    },
+    {
+      "frame": 21,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1217,
+        "proxy_pixels": 1196,
+        "intersection": 957,
+        "false_positive": 239,
+        "false_negative": 260,
+        "coverage": 0.7863599013968776,
+        "iou": 0.6572802197802198
+      },
+      "assembly_visible": {
+        "source_pixels": 1217,
+        "proxy_pixels": 1196,
+        "intersection": 957,
+        "false_positive": 239,
+        "false_negative": 260,
+        "coverage": 0.7863599013968776,
+        "iou": 0.6572802197802198
+      },
+      "scene_visible": {
+        "source_pixels": 1217,
+        "proxy_pixels": 1007,
+        "intersection": 957,
+        "false_positive": 50,
+        "false_negative": 260,
+        "coverage": 0.7863599013968776,
+        "iou": 0.755327545382794
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 189,
+      "source_component_outside_entity": 0,
+      "false_positive_source_owners": {
+        "actor": 3,
+        "case": 8,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 39,
+      "missing_by_part": {}
+    },
+    {
+      "frame": 21,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4736,
+        "proxy_pixels": 3605,
+        "intersection": 3502,
+        "false_positive": 103,
+        "false_negative": 1234,
+        "coverage": 0.7394425675675675,
+        "iou": 0.7237032444719983
+      },
+      "assembly_visible": {
+        "source_pixels": 4736,
+        "proxy_pixels": 3605,
+        "intersection": 3502,
+        "false_positive": 103,
+        "false_negative": 1234,
+        "coverage": 0.7394425675675675,
+        "iou": 0.7237032444719983
+      },
+      "scene_visible": {
+        "source_pixels": 4736,
+        "proxy_pixels": 3605,
+        "intersection": 3502,
+        "false_positive": 103,
+        "false_negative": 1234,
+        "coverage": 0.7394425675675675,
+        "iou": 0.7237032444719983
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 11,
+      "false_positive_source_owners": {
+        "actor": 15,
+        "case": 1,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 87,
+      "missing_by_part": {
+        "actor/head": 9,
+        "case/left": 39,
+        "case/right": 43,
+        "case/rear": 923
+      }
+    },
+    {
+      "frame": 22,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1211,
+        "proxy_pixels": 1280,
+        "intersection": 980,
+        "false_positive": 300,
+        "false_negative": 231,
+        "coverage": 0.8092485549132948,
+        "iou": 0.6485771012574454
+      },
+      "assembly_visible": {
+        "source_pixels": 1211,
+        "proxy_pixels": 1280,
+        "intersection": 980,
+        "false_positive": 300,
+        "false_negative": 231,
+        "coverage": 0.8092485549132948,
+        "iou": 0.6485771012574454
+      },
+      "scene_visible": {
+        "source_pixels": 1211,
+        "proxy_pixels": 1062,
+        "intersection": 980,
+        "false_positive": 82,
+        "false_negative": 231,
+        "coverage": 0.8092485549132948,
+        "iou": 0.7579273008507347
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 218,
+      "source_component_outside_entity": 0,
+      "false_positive_source_owners": {
+        "actor": 2,
+        "case": 10,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 70,
+      "missing_by_part": {}
+    },
+    {
+      "frame": 22,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4772,
+        "proxy_pixels": 3592,
+        "intersection": 3553,
+        "false_positive": 39,
+        "false_negative": 1219,
+        "coverage": 0.7445515507124896,
+        "iou": 0.7385159010600707
+      },
+      "assembly_visible": {
+        "source_pixels": 4772,
+        "proxy_pixels": 3592,
+        "intersection": 3553,
+        "false_positive": 39,
+        "false_negative": 1219,
+        "coverage": 0.7445515507124896,
+        "iou": 0.7385159010600707
+      },
+      "scene_visible": {
+        "source_pixels": 4772,
+        "proxy_pixels": 3592,
+        "intersection": 3553,
+        "false_positive": 39,
+        "false_negative": 1219,
+        "coverage": 0.7445515507124896,
+        "iou": 0.7385159010600707
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 65,
+      "false_positive_source_owners": {
+        "actor": 16,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 23,
+      "missing_by_part": {
+        "actor/head": 18,
+        "case/left": 38,
+        "case/right": 43,
+        "case/rear": 903
+      }
+    },
+    {
+      "frame": 23,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1212,
+        "proxy_pixels": 1261,
+        "intersection": 973,
+        "false_positive": 288,
+        "false_negative": 239,
+        "coverage": 0.8028052805280528,
+        "iou": 0.6486666666666666
+      },
+      "assembly_visible": {
+        "source_pixels": 1212,
+        "proxy_pixels": 1261,
+        "intersection": 973,
+        "false_positive": 288,
+        "false_negative": 239,
+        "coverage": 0.8028052805280528,
+        "iou": 0.6486666666666666
+      },
+      "scene_visible": {
+        "source_pixels": 1212,
+        "proxy_pixels": 1050,
+        "intersection": 973,
+        "false_positive": 77,
+        "false_negative": 239,
+        "coverage": 0.8028052805280528,
+        "iou": 0.7548487199379363
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 211,
+      "source_component_outside_entity": 3,
+      "false_positive_source_owners": {
+        "actor": 0,
+        "case": 10,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 67,
+      "missing_by_part": {}
+    },
+    {
+      "frame": 23,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4775,
+        "proxy_pixels": 3602,
+        "intersection": 3555,
+        "false_positive": 47,
+        "false_negative": 1220,
+        "coverage": 0.7445026178010471,
+        "iou": 0.7372459560348403
+      },
+      "assembly_visible": {
+        "source_pixels": 4775,
+        "proxy_pixels": 3602,
+        "intersection": 3555,
+        "false_positive": 47,
+        "false_negative": 1220,
+        "coverage": 0.7445026178010471,
+        "iou": 0.7372459560348403
+      },
+      "scene_visible": {
+        "source_pixels": 4775,
+        "proxy_pixels": 3602,
+        "intersection": 3555,
+        "false_positive": 47,
+        "false_negative": 1220,
+        "coverage": 0.7445026178010471,
+        "iou": 0.7372459560348403
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 62,
+      "false_positive_source_owners": {
+        "actor": 13,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 34,
+      "missing_by_part": {
+        "actor/head": 17,
+        "case/left": 38,
+        "case/right": 42,
+        "case/rear": 908
+      }
+    },
+    {
+      "frame": 24,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1212,
+        "proxy_pixels": 1315,
+        "intersection": 989,
+        "false_positive": 326,
+        "false_negative": 223,
+        "coverage": 0.816006600660066,
+        "iou": 0.6430429128738622
+      },
+      "assembly_visible": {
+        "source_pixels": 1212,
+        "proxy_pixels": 1315,
+        "intersection": 989,
+        "false_positive": 326,
+        "false_negative": 223,
+        "coverage": 0.816006600660066,
+        "iou": 0.6430429128738622
+      },
+      "scene_visible": {
+        "source_pixels": 1212,
+        "proxy_pixels": 1086,
+        "intersection": 989,
+        "false_positive": 97,
+        "false_negative": 223,
+        "coverage": 0.816006600660066,
+        "iou": 0.7555385790679908
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 229,
+      "source_component_outside_entity": 2,
+      "false_positive_source_owners": {
+        "actor": 4,
+        "case": 10,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 83,
+      "missing_by_part": {}
+    },
+    {
+      "frame": 24,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4778,
+        "proxy_pixels": 3604,
+        "intersection": 3558,
+        "false_positive": 46,
+        "false_negative": 1220,
+        "coverage": 0.7446630389284219,
+        "iou": 0.7375621890547264
+      },
+      "assembly_visible": {
+        "source_pixels": 4778,
+        "proxy_pixels": 3604,
+        "intersection": 3558,
+        "false_positive": 46,
+        "false_negative": 1220,
+        "coverage": 0.7446630389284219,
+        "iou": 0.7375621890547264
+      },
+      "scene_visible": {
+        "source_pixels": 4778,
+        "proxy_pixels": 3604,
+        "intersection": 3558,
+        "false_positive": 46,
+        "false_negative": 1220,
+        "coverage": 0.7446630389284219,
+        "iou": 0.7375621890547264
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 58,
+      "false_positive_source_owners": {
+        "actor": 16,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 30,
+      "missing_by_part": {
+        "actor/head": 18,
+        "case/left": 39,
+        "case/right": 42,
+        "case/rear": 908
+      }
+    },
+    {
+      "frame": 25,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1213,
+        "proxy_pixels": 1347,
+        "intersection": 998,
+        "false_positive": 349,
+        "false_negative": 215,
+        "coverage": 0.8227535037098104,
+        "iou": 0.6389244558258643
+      },
+      "assembly_visible": {
+        "source_pixels": 1213,
+        "proxy_pixels": 1347,
+        "intersection": 998,
+        "false_positive": 349,
+        "false_negative": 215,
+        "coverage": 0.8227535037098104,
+        "iou": 0.6389244558258643
+      },
+      "scene_visible": {
+        "source_pixels": 1213,
+        "proxy_pixels": 1103,
+        "intersection": 998,
+        "false_positive": 105,
+        "false_negative": 215,
+        "coverage": 0.8227535037098104,
+        "iou": 0.7572078907435509
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 244,
+      "source_component_outside_entity": 0,
+      "false_positive_source_owners": {
+        "actor": 4,
+        "case": 10,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 91,
+      "missing_by_part": {}
+    },
+    {
+      "frame": 25,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4789,
+        "proxy_pixels": 3591,
+        "intersection": 3554,
+        "false_positive": 37,
+        "false_negative": 1235,
+        "coverage": 0.7421173522656087,
+        "iou": 0.7364276833816825
+      },
+      "assembly_visible": {
+        "source_pixels": 4789,
+        "proxy_pixels": 3591,
+        "intersection": 3554,
+        "false_positive": 37,
+        "false_negative": 1235,
+        "coverage": 0.7421173522656087,
+        "iou": 0.7364276833816825
+      },
+      "scene_visible": {
+        "source_pixels": 4789,
+        "proxy_pixels": 3591,
+        "intersection": 3554,
+        "false_positive": 37,
+        "false_negative": 1235,
+        "coverage": 0.7421173522656087,
+        "iou": 0.7364276833816825
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 48,
+      "false_positive_source_owners": {
+        "actor": 15,
+        "case": 2,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 20,
+      "missing_by_part": {
+        "actor/head": 18,
+        "case/left": 40,
+        "case/right": 43,
+        "case/rear": 924
+      }
+    },
+    {
+      "frame": 26,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1216,
+        "proxy_pixels": 1277,
+        "intersection": 977,
+        "false_positive": 300,
+        "false_negative": 239,
+        "coverage": 0.803453947368421,
+        "iou": 0.6444591029023746
+      },
+      "assembly_visible": {
+        "source_pixels": 1216,
+        "proxy_pixels": 1277,
+        "intersection": 977,
+        "false_positive": 300,
+        "false_negative": 239,
+        "coverage": 0.803453947368421,
+        "iou": 0.6444591029023746
+      },
+      "scene_visible": {
+        "source_pixels": 1216,
+        "proxy_pixels": 1022,
+        "intersection": 959,
+        "false_positive": 63,
+        "false_negative": 257,
+        "coverage": 0.7886513157894737,
+        "iou": 0.7498045347928068
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 255,
+      "source_component_outside_entity": 0,
+      "false_positive_source_owners": {
+        "actor": 2,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 61,
+      "missing_by_part": {
+        "case/lid": 18
+      }
+    },
+    {
+      "frame": 26,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4774,
+        "proxy_pixels": 3681,
+        "intersection": 3554,
+        "false_positive": 127,
+        "false_negative": 1220,
+        "coverage": 0.744449099287809,
+        "iou": 0.7251581309936748
+      },
+      "assembly_visible": {
+        "source_pixels": 4774,
+        "proxy_pixels": 3681,
+        "intersection": 3554,
+        "false_positive": 127,
+        "false_negative": 1220,
+        "coverage": 0.744449099287809,
+        "iou": 0.7251581309936748
+      },
+      "scene_visible": {
+        "source_pixels": 4774,
+        "proxy_pixels": 3681,
+        "intersection": 3554,
+        "false_positive": 127,
+        "false_negative": 1220,
+        "coverage": 0.744449099287809,
+        "iou": 0.7251581309936748
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 41,
+      "false_positive_source_owners": {
+        "actor": 32,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 95,
+      "missing_by_part": {
+        "actor/head": 8,
+        "case/left": 39,
+        "case/right": 43,
+        "case/rear": 924
+      }
+    },
+    {
+      "frame": 27,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1220,
+        "proxy_pixels": 1283,
+        "intersection": 982,
+        "false_positive": 301,
+        "false_negative": 238,
+        "coverage": 0.8049180327868852,
+        "iou": 0.6456278763971072
+      },
+      "assembly_visible": {
+        "source_pixels": 1220,
+        "proxy_pixels": 1283,
+        "intersection": 982,
+        "false_positive": 301,
+        "false_negative": 238,
+        "coverage": 0.8049180327868852,
+        "iou": 0.6456278763971072
+      },
+      "scene_visible": {
+        "source_pixels": 1220,
+        "proxy_pixels": 1064,
+        "intersection": 982,
+        "false_positive": 82,
+        "false_negative": 238,
+        "coverage": 0.8049180327868852,
+        "iou": 0.7542242703533026
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 219,
+      "source_component_outside_entity": 1,
+      "false_positive_source_owners": {
+        "actor": 2,
+        "case": 14,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 66,
+      "missing_by_part": {}
+    },
+    {
+      "frame": 27,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4775,
+        "proxy_pixels": 3602,
+        "intersection": 3550,
+        "false_positive": 52,
+        "false_negative": 1225,
+        "coverage": 0.743455497382199,
+        "iou": 0.7354464470685727
+      },
+      "assembly_visible": {
+        "source_pixels": 4775,
+        "proxy_pixels": 3602,
+        "intersection": 3550,
+        "false_positive": 52,
+        "false_negative": 1225,
+        "coverage": 0.743455497382199,
+        "iou": 0.7354464470685727
+      },
+      "scene_visible": {
+        "source_pixels": 4775,
+        "proxy_pixels": 3602,
+        "intersection": 3550,
+        "false_positive": 52,
+        "false_negative": 1225,
+        "coverage": 0.743455497382199,
+        "iou": 0.7354464470685727
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 41,
+      "false_positive_source_owners": {
+        "actor": 15,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 37,
+      "missing_by_part": {
+        "actor/head": 18,
+        "case/left": 39,
+        "case/right": 44,
+        "case/rear": 923
+      }
+    },
+    {
+      "frame": 28,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1221,
+        "proxy_pixels": 1295,
+        "intersection": 988,
+        "false_positive": 307,
+        "false_negative": 233,
+        "coverage": 0.8091728091728092,
+        "iou": 0.6465968586387435
+      },
+      "assembly_visible": {
+        "source_pixels": 1221,
+        "proxy_pixels": 1295,
+        "intersection": 988,
+        "false_positive": 307,
+        "false_negative": 233,
+        "coverage": 0.8091728091728092,
+        "iou": 0.6465968586387435
+      },
+      "scene_visible": {
+        "source_pixels": 1221,
+        "proxy_pixels": 1076,
+        "intersection": 988,
+        "false_positive": 88,
+        "false_negative": 233,
+        "coverage": 0.8091728091728092,
+        "iou": 0.7547746371275783
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 219,
+      "source_component_outside_entity": 0,
+      "false_positive_source_owners": {
+        "actor": 2,
+        "case": 15,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 71,
+      "missing_by_part": {}
+    },
+    {
+      "frame": 28,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4775,
+        "proxy_pixels": 3602,
+        "intersection": 3552,
+        "false_positive": 50,
+        "false_negative": 1223,
+        "coverage": 0.7438743455497382,
+        "iou": 0.7361658031088083
+      },
+      "assembly_visible": {
+        "source_pixels": 4775,
+        "proxy_pixels": 3602,
+        "intersection": 3552,
+        "false_positive": 50,
+        "false_negative": 1223,
+        "coverage": 0.7438743455497382,
+        "iou": 0.7361658031088083
+      },
+      "scene_visible": {
+        "source_pixels": 4775,
+        "proxy_pixels": 3602,
+        "intersection": 3552,
+        "false_positive": 50,
+        "false_negative": 1223,
+        "coverage": 0.7438743455497382,
+        "iou": 0.7361658031088083
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 41,
+      "false_positive_source_owners": {
+        "actor": 14,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 36,
+      "missing_by_part": {
+        "actor/head": 18,
+        "case/left": 39,
+        "case/right": 42,
+        "case/rear": 926
+      }
+    },
+    {
+      "frame": 29,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1218,
+        "proxy_pixels": 1295,
+        "intersection": 989,
+        "false_positive": 306,
+        "false_negative": 229,
+        "coverage": 0.8119868637110016,
+        "iou": 0.6489501312335958
+      },
+      "assembly_visible": {
+        "source_pixels": 1218,
+        "proxy_pixels": 1295,
+        "intersection": 989,
+        "false_positive": 306,
+        "false_negative": 229,
+        "coverage": 0.8119868637110016,
+        "iou": 0.6489501312335958
+      },
+      "scene_visible": {
+        "source_pixels": 1218,
+        "proxy_pixels": 1077,
+        "intersection": 989,
+        "false_positive": 88,
+        "false_negative": 229,
+        "coverage": 0.8119868637110016,
+        "iou": 0.7572741194486983
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 218,
+      "source_component_outside_entity": 0,
+      "false_positive_source_owners": {
+        "actor": 3,
+        "case": 14,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 71,
+      "missing_by_part": {}
+    },
+    {
+      "frame": 29,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4761,
+        "proxy_pixels": 3599,
+        "intersection": 3543,
+        "false_positive": 56,
+        "false_negative": 1218,
+        "coverage": 0.7441713925645873,
+        "iou": 0.7355200332156944
+      },
+      "assembly_visible": {
+        "source_pixels": 4761,
+        "proxy_pixels": 3599,
+        "intersection": 3543,
+        "false_positive": 56,
+        "false_negative": 1218,
+        "coverage": 0.7441713925645873,
+        "iou": 0.7355200332156944
+      },
+      "scene_visible": {
+        "source_pixels": 4761,
+        "proxy_pixels": 3599,
+        "intersection": 3543,
+        "false_positive": 56,
+        "false_negative": 1218,
+        "coverage": 0.7441713925645873,
+        "iou": 0.7355200332156944
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 36,
+      "false_positive_source_owners": {
+        "actor": 17,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 39,
+      "missing_by_part": {
+        "actor/head": 18,
+        "case/left": 42,
+        "case/right": 45,
+        "case/rear": 922
+      }
+    },
+    {
+      "frame": 30,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1220,
+        "proxy_pixels": 1290,
+        "intersection": 986,
+        "false_positive": 304,
+        "false_negative": 234,
+        "coverage": 0.8081967213114755,
+        "iou": 0.6469816272965879
+      },
+      "assembly_visible": {
+        "source_pixels": 1220,
+        "proxy_pixels": 1290,
+        "intersection": 986,
+        "false_positive": 304,
+        "false_negative": 234,
+        "coverage": 0.8081967213114755,
+        "iou": 0.6469816272965879
+      },
+      "scene_visible": {
+        "source_pixels": 1220,
+        "proxy_pixels": 1074,
+        "intersection": 986,
+        "false_positive": 88,
+        "false_negative": 234,
+        "coverage": 0.8081967213114755,
+        "iou": 0.753822629969419
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 216,
+      "source_component_outside_entity": 0,
+      "false_positive_source_owners": {
+        "actor": 3,
+        "case": 15,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 70,
+      "missing_by_part": {}
+    },
+    {
+      "frame": 30,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4764,
+        "proxy_pixels": 3602,
+        "intersection": 3549,
+        "false_positive": 53,
+        "false_negative": 1215,
+        "coverage": 0.7449622166246851,
+        "iou": 0.7367656217562798
+      },
+      "assembly_visible": {
+        "source_pixels": 4764,
+        "proxy_pixels": 3602,
+        "intersection": 3549,
+        "false_positive": 53,
+        "false_negative": 1215,
+        "coverage": 0.7449622166246851,
+        "iou": 0.7367656217562798
+      },
+      "scene_visible": {
+        "source_pixels": 4764,
+        "proxy_pixels": 3602,
+        "intersection": 3549,
+        "false_positive": 53,
+        "false_negative": 1215,
+        "coverage": 0.7449622166246851,
+        "iou": 0.7367656217562798
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 41,
+      "false_positive_source_owners": {
+        "actor": 16,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 37,
+      "missing_by_part": {
+        "actor/head": 18,
+        "case/left": 39,
+        "case/right": 44,
+        "case/rear": 923
+      }
+    },
+    {
+      "frame": 31,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1216,
+        "proxy_pixels": 1135,
+        "intersection": 925,
+        "false_positive": 210,
+        "false_negative": 291,
+        "coverage": 0.7606907894736842,
+        "iou": 0.6486676016830295
+      },
+      "assembly_visible": {
+        "source_pixels": 1216,
+        "proxy_pixels": 1135,
+        "intersection": 925,
+        "false_positive": 210,
+        "false_negative": 291,
+        "coverage": 0.7606907894736842,
+        "iou": 0.6486676016830295
+      },
+      "scene_visible": {
+        "source_pixels": 1216,
+        "proxy_pixels": 937,
+        "intersection": 908,
+        "false_positive": 29,
+        "false_negative": 308,
+        "coverage": 0.7467105263157895,
+        "iou": 0.7293172690763052
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 198,
+      "source_component_outside_entity": 0,
+      "false_positive_source_owners": {
+        "actor": 1,
+        "case": 6,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 22,
+      "missing_by_part": {
+        "case/lid": 18
+      }
+    },
+    {
+      "frame": 31,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4768,
+        "proxy_pixels": 3655,
+        "intersection": 3555,
+        "false_positive": 100,
+        "false_negative": 1213,
+        "coverage": 0.7455956375838926,
+        "iou": 0.7302793755135579
+      },
+      "assembly_visible": {
+        "source_pixels": 4768,
+        "proxy_pixels": 3655,
+        "intersection": 3555,
+        "false_positive": 100,
+        "false_negative": 1213,
+        "coverage": 0.7455956375838926,
+        "iou": 0.7302793755135579
+      },
+      "scene_visible": {
+        "source_pixels": 4768,
+        "proxy_pixels": 3655,
+        "intersection": 3555,
+        "false_positive": 100,
+        "false_negative": 1213,
+        "coverage": 0.7455956375838926,
+        "iou": 0.7302793755135579
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 38,
+      "false_positive_source_owners": {
+        "actor": 33,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 67,
+      "missing_by_part": {
+        "actor/head": 8,
+        "case/left": 39,
+        "case/right": 42,
+        "case/rear": 928
+      }
+    },
+    {
+      "frame": 32,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1216,
+        "proxy_pixels": 1177,
+        "intersection": 951,
+        "false_positive": 226,
+        "false_negative": 265,
+        "coverage": 0.7820723684210527,
+        "iou": 0.659500693481276
+      },
+      "assembly_visible": {
+        "source_pixels": 1216,
+        "proxy_pixels": 1177,
+        "intersection": 951,
+        "false_positive": 226,
+        "false_negative": 265,
+        "coverage": 0.7820723684210527,
+        "iou": 0.659500693481276
+      },
+      "scene_visible": {
+        "source_pixels": 1216,
+        "proxy_pixels": 985,
+        "intersection": 940,
+        "false_positive": 45,
+        "false_negative": 276,
+        "coverage": 0.7730263157894737,
+        "iou": 0.7454401268834259
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 192,
+      "source_component_outside_entity": 0,
+      "false_positive_source_owners": {
+        "actor": 4,
+        "case": 12,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 29,
+      "missing_by_part": {
+        "case/lid": 11
+      }
+    },
+    {
+      "frame": 32,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4773,
+        "proxy_pixels": 3635,
+        "intersection": 3551,
+        "false_positive": 84,
+        "false_negative": 1222,
+        "coverage": 0.7439765346742091,
+        "iou": 0.7311097385217212
+      },
+      "assembly_visible": {
+        "source_pixels": 4773,
+        "proxy_pixels": 3635,
+        "intersection": 3551,
+        "false_positive": 84,
+        "false_negative": 1222,
+        "coverage": 0.7439765346742091,
+        "iou": 0.7311097385217212
+      },
+      "scene_visible": {
+        "source_pixels": 4773,
+        "proxy_pixels": 3635,
+        "intersection": 3551,
+        "false_positive": 84,
+        "false_negative": 1222,
+        "coverage": 0.7439765346742091,
+        "iou": 0.7311097385217212
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 39,
+      "false_positive_source_owners": {
+        "actor": 24,
+        "case": 1,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 59,
+      "missing_by_part": {
+        "actor/head": 14,
+        "case/left": 42,
+        "case/right": 43,
+        "case/rear": 925
+      }
+    },
+    {
+      "frame": 33,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1218,
+        "proxy_pixels": 1137,
+        "intersection": 929,
+        "false_positive": 208,
+        "false_negative": 289,
+        "coverage": 0.7627257799671593,
+        "iou": 0.6514726507713885
+      },
+      "assembly_visible": {
+        "source_pixels": 1218,
+        "proxy_pixels": 1137,
+        "intersection": 929,
+        "false_positive": 208,
+        "false_negative": 289,
+        "coverage": 0.7627257799671593,
+        "iou": 0.6514726507713885
+      },
+      "scene_visible": {
+        "source_pixels": 1218,
+        "proxy_pixels": 938,
+        "intersection": 911,
+        "false_positive": 27,
+        "false_negative": 307,
+        "coverage": 0.7479474548440066,
+        "iou": 0.7317269076305221
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 199,
+      "source_component_outside_entity": 2,
+      "false_positive_source_owners": {
+        "actor": 0,
+        "case": 6,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 21,
+      "missing_by_part": {
+        "case/lid": 19
+      }
+    },
+    {
+      "frame": 33,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4752,
+        "proxy_pixels": 3660,
+        "intersection": 3551,
+        "false_positive": 109,
+        "false_negative": 1201,
+        "coverage": 0.7472643097643098,
+        "iou": 0.7305081259000206
+      },
+      "assembly_visible": {
+        "source_pixels": 4752,
+        "proxy_pixels": 3660,
+        "intersection": 3551,
+        "false_positive": 109,
+        "false_negative": 1201,
+        "coverage": 0.7472643097643098,
+        "iou": 0.7305081259000206
+      },
+      "scene_visible": {
+        "source_pixels": 4752,
+        "proxy_pixels": 3660,
+        "intersection": 3551,
+        "false_positive": 109,
+        "false_negative": 1201,
+        "coverage": 0.7472643097643098,
+        "iou": 0.7305081259000206
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 27,
+      "false_positive_source_owners": {
+        "actor": 32,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 77,
+      "missing_by_part": {
+        "actor/head": 8,
+        "case/left": 39,
+        "case/right": 41,
+        "case/rear": 921
+      }
+    },
+    {
+      "frame": 34,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1219,
+        "proxy_pixels": 1161,
+        "intersection": 942,
+        "false_positive": 219,
+        "false_negative": 277,
+        "coverage": 0.7727645611156686,
+        "iou": 0.655076495132128
+      },
+      "assembly_visible": {
+        "source_pixels": 1219,
+        "proxy_pixels": 1161,
+        "intersection": 942,
+        "false_positive": 219,
+        "false_negative": 277,
+        "coverage": 0.7727645611156686,
+        "iou": 0.655076495132128
+      },
+      "scene_visible": {
+        "source_pixels": 1219,
+        "proxy_pixels": 983,
+        "intersection": 935,
+        "false_positive": 48,
+        "false_negative": 284,
+        "coverage": 0.7670221493027072,
+        "iou": 0.7379636937647988
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 178,
+      "source_component_outside_entity": 7,
+      "false_positive_source_owners": {
+        "actor": 0,
+        "case": 17,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 31,
+      "missing_by_part": {
+        "case/lid": 7
+      }
+    },
+    {
+      "frame": 34,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4755,
+        "proxy_pixels": 3627,
+        "intersection": 3542,
+        "false_positive": 85,
+        "false_negative": 1213,
+        "coverage": 0.7449001051524711,
+        "iou": 0.7318181818181818
+      },
+      "assembly_visible": {
+        "source_pixels": 4755,
+        "proxy_pixels": 3627,
+        "intersection": 3542,
+        "false_positive": 85,
+        "false_negative": 1213,
+        "coverage": 0.7449001051524711,
+        "iou": 0.7318181818181818
+      },
+      "scene_visible": {
+        "source_pixels": 4755,
+        "proxy_pixels": 3627,
+        "intersection": 3542,
+        "false_positive": 85,
+        "false_negative": 1213,
+        "coverage": 0.7449001051524711,
+        "iou": 0.7318181818181818
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 22,
+      "false_positive_source_owners": {
+        "actor": 20,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 65,
+      "missing_by_part": {
+        "actor/head": 18,
+        "case/left": 39,
+        "case/right": 44,
+        "case/rear": 921
+      }
+    },
+    {
+      "frame": 35,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1219,
+        "proxy_pixels": 1158,
+        "intersection": 940,
+        "false_positive": 218,
+        "false_negative": 279,
+        "coverage": 0.771123872026251,
+        "iou": 0.6541405706332637
+      },
+      "assembly_visible": {
+        "source_pixels": 1219,
+        "proxy_pixels": 1158,
+        "intersection": 940,
+        "false_positive": 218,
+        "false_negative": 279,
+        "coverage": 0.771123872026251,
+        "iou": 0.6541405706332637
+      },
+      "scene_visible": {
+        "source_pixels": 1219,
+        "proxy_pixels": 956,
+        "intersection": 922,
+        "false_positive": 34,
+        "false_negative": 297,
+        "coverage": 0.756357670221493,
+        "iou": 0.7358339984038308
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 202,
+      "source_component_outside_entity": 2,
+      "false_positive_source_owners": {
+        "actor": 1,
+        "case": 6,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 27,
+      "missing_by_part": {
+        "case/lid": 18
+      }
+    },
+    {
+      "frame": 35,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4754,
+        "proxy_pixels": 3650,
+        "intersection": 3547,
+        "false_positive": 103,
+        "false_negative": 1207,
+        "coverage": 0.7461085401766933,
+        "iou": 0.7302861848877908
+      },
+      "assembly_visible": {
+        "source_pixels": 4754,
+        "proxy_pixels": 3650,
+        "intersection": 3547,
+        "false_positive": 103,
+        "false_negative": 1207,
+        "coverage": 0.7461085401766933,
+        "iou": 0.7302861848877908
+      },
+      "scene_visible": {
+        "source_pixels": 4754,
+        "proxy_pixels": 3650,
+        "intersection": 3547,
+        "false_positive": 103,
+        "false_negative": 1207,
+        "coverage": 0.7461085401766933,
+        "iou": 0.7302861848877908
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 16,
+      "false_positive_source_owners": {
+        "actor": 31,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 72,
+      "missing_by_part": {
+        "actor/head": 6,
+        "case/left": 39,
+        "case/right": 44,
+        "case/rear": 924
+      }
+    },
+    {
+      "frame": 36,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1226,
+        "proxy_pixels": 1187,
+        "intersection": 956,
+        "false_positive": 231,
+        "false_negative": 270,
+        "coverage": 0.7797716150081566,
+        "iou": 0.6561427590940289
+      },
+      "assembly_visible": {
+        "source_pixels": 1226,
+        "proxy_pixels": 1187,
+        "intersection": 956,
+        "false_positive": 231,
+        "false_negative": 270,
+        "coverage": 0.7797716150081566,
+        "iou": 0.6561427590940289
+      },
+      "scene_visible": {
+        "source_pixels": 1226,
+        "proxy_pixels": 991,
+        "intersection": 944,
+        "false_positive": 47,
+        "false_negative": 282,
+        "coverage": 0.7699836867862969,
+        "iou": 0.7415553809897879
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 196,
+      "source_component_outside_entity": 9,
+      "false_positive_source_owners": {
+        "actor": 1,
+        "case": 16,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 30,
+      "missing_by_part": {
+        "case/lid": 12
+      }
+    },
+    {
+      "frame": 36,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4757,
+        "proxy_pixels": 3637,
+        "intersection": 3547,
+        "false_positive": 90,
+        "false_negative": 1210,
+        "coverage": 0.7456380071473618,
+        "iou": 0.7317928615638539
+      },
+      "assembly_visible": {
+        "source_pixels": 4757,
+        "proxy_pixels": 3637,
+        "intersection": 3547,
+        "false_positive": 90,
+        "false_negative": 1210,
+        "coverage": 0.7456380071473618,
+        "iou": 0.7317928615638539
+      },
+      "scene_visible": {
+        "source_pixels": 4757,
+        "proxy_pixels": 3637,
+        "intersection": 3547,
+        "false_positive": 90,
+        "false_negative": 1210,
+        "coverage": 0.7456380071473618,
+        "iou": 0.7317928615638539
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 15,
+      "false_positive_source_owners": {
+        "actor": 28,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 62,
+      "missing_by_part": {
+        "actor/head": 16,
+        "case/left": 40,
+        "case/right": 42,
+        "case/rear": 926
+      }
+    },
+    {
+      "frame": 37,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1229,
+        "proxy_pixels": 1215,
+        "intersection": 969,
+        "false_positive": 246,
+        "false_negative": 260,
+        "coverage": 0.7884458909682669,
+        "iou": 0.6569491525423728
+      },
+      "assembly_visible": {
+        "source_pixels": 1229,
+        "proxy_pixels": 1215,
+        "intersection": 969,
+        "false_positive": 246,
+        "false_negative": 260,
+        "coverage": 0.7884458909682669,
+        "iou": 0.6569491525423728
+      },
+      "scene_visible": {
+        "source_pixels": 1229,
+        "proxy_pixels": 1015,
+        "intersection": 957,
+        "false_positive": 58,
+        "false_negative": 272,
+        "coverage": 0.7786818551668023,
+        "iou": 0.7435897435897436
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 200,
+      "source_component_outside_entity": 8,
+      "false_positive_source_owners": {
+        "actor": 2,
+        "case": 17,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 39,
+      "missing_by_part": {
+        "case/lid": 12
+      }
+    },
+    {
+      "frame": 37,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4759,
+        "proxy_pixels": 3633,
+        "intersection": 3543,
+        "false_positive": 90,
+        "false_negative": 1216,
+        "coverage": 0.7444841353225468,
+        "iou": 0.730666116725098
+      },
+      "assembly_visible": {
+        "source_pixels": 4759,
+        "proxy_pixels": 3633,
+        "intersection": 3543,
+        "false_positive": 90,
+        "false_negative": 1216,
+        "coverage": 0.7444841353225468,
+        "iou": 0.730666116725098
+      },
+      "scene_visible": {
+        "source_pixels": 4759,
+        "proxy_pixels": 3633,
+        "intersection": 3543,
+        "false_positive": 90,
+        "false_negative": 1216,
+        "coverage": 0.7444841353225468,
+        "iou": 0.730666116725098
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 13,
+      "false_positive_source_owners": {
+        "actor": 26,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 64,
+      "missing_by_part": {
+        "actor/head": 17,
+        "case/left": 40,
+        "case/right": 44,
+        "case/rear": 923
+      }
+    },
+    {
+      "frame": 38,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1232,
+        "proxy_pixels": 1169,
+        "intersection": 956,
+        "false_positive": 213,
+        "false_negative": 276,
+        "coverage": 0.775974025974026,
+        "iou": 0.6615916955017301
+      },
+      "assembly_visible": {
+        "source_pixels": 1232,
+        "proxy_pixels": 1169,
+        "intersection": 956,
+        "false_positive": 213,
+        "false_negative": 276,
+        "coverage": 0.775974025974026,
+        "iou": 0.6615916955017301
+      },
+      "scene_visible": {
+        "source_pixels": 1232,
+        "proxy_pixels": 967,
+        "intersection": 937,
+        "false_positive": 30,
+        "false_negative": 295,
+        "coverage": 0.760551948051948,
+        "iou": 0.742472266244057
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 202,
+      "source_component_outside_entity": 13,
+      "false_positive_source_owners": {
+        "actor": 0,
+        "case": 8,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 22,
+      "missing_by_part": {
+        "case/lid": 19
+      }
+    },
+    {
+      "frame": 38,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4762,
+        "proxy_pixels": 3677,
+        "intersection": 3549,
+        "false_positive": 128,
+        "false_negative": 1213,
+        "coverage": 0.74527509449811,
+        "iou": 0.7257668711656442
+      },
+      "assembly_visible": {
+        "source_pixels": 4762,
+        "proxy_pixels": 3677,
+        "intersection": 3549,
+        "false_positive": 128,
+        "false_negative": 1213,
+        "coverage": 0.74527509449811,
+        "iou": 0.7257668711656442
+      },
+      "scene_visible": {
+        "source_pixels": 4762,
+        "proxy_pixels": 3677,
+        "intersection": 3549,
+        "false_positive": 128,
+        "false_negative": 1213,
+        "coverage": 0.74527509449811,
+        "iou": 0.7257668711656442
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 13,
+      "false_positive_source_owners": {
+        "actor": 31,
+        "case": 1,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 96,
+      "missing_by_part": {
+        "actor/head": 7,
+        "case/left": 39,
+        "case/right": 43,
+        "case/rear": 924
+      }
+    },
+    {
+      "frame": 39,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1234,
+        "proxy_pixels": 1236,
+        "intersection": 980,
+        "false_positive": 256,
+        "false_negative": 254,
+        "coverage": 0.7941653160453809,
+        "iou": 0.6577181208053692
+      },
+      "assembly_visible": {
+        "source_pixels": 1234,
+        "proxy_pixels": 1236,
+        "intersection": 980,
+        "false_positive": 256,
+        "false_negative": 254,
+        "coverage": 0.7941653160453809,
+        "iou": 0.6577181208053692
+      },
+      "scene_visible": {
+        "source_pixels": 1234,
+        "proxy_pixels": 1033,
+        "intersection": 967,
+        "false_positive": 66,
+        "false_negative": 267,
+        "coverage": 0.7836304700162074,
+        "iou": 0.7438461538461538
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 203,
+      "source_component_outside_entity": 10,
+      "false_positive_source_owners": {
+        "actor": 1,
+        "case": 19,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 46,
+      "missing_by_part": {
+        "case/lid": 13
+      }
+    },
+    {
+      "frame": 39,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4759,
+        "proxy_pixels": 3636,
+        "intersection": 3545,
+        "false_positive": 91,
+        "false_negative": 1214,
+        "coverage": 0.7449043916789242,
+        "iou": 0.7309278350515463
+      },
+      "assembly_visible": {
+        "source_pixels": 4759,
+        "proxy_pixels": 3636,
+        "intersection": 3545,
+        "false_positive": 91,
+        "false_negative": 1214,
+        "coverage": 0.7449043916789242,
+        "iou": 0.7309278350515463
+      },
+      "scene_visible": {
+        "source_pixels": 4759,
+        "proxy_pixels": 3636,
+        "intersection": 3545,
+        "false_positive": 91,
+        "false_negative": 1214,
+        "coverage": 0.7449043916789242,
+        "iou": 0.7309278350515463
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 10,
+      "false_positive_source_owners": {
+        "actor": 27,
+        "case": 1,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 63,
+      "missing_by_part": {
+        "actor/head": 18,
+        "case/left": 39,
+        "case/right": 42,
+        "case/rear": 925
+      }
+    },
+    {
+      "frame": 40,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1233,
+        "proxy_pixels": 1241,
+        "intersection": 985,
+        "false_positive": 256,
+        "false_negative": 248,
+        "coverage": 0.7988645579886455,
+        "iou": 0.661517797179315
+      },
+      "assembly_visible": {
+        "source_pixels": 1233,
+        "proxy_pixels": 1241,
+        "intersection": 985,
+        "false_positive": 256,
+        "false_negative": 248,
+        "coverage": 0.7988645579886455,
+        "iou": 0.661517797179315
+      },
+      "scene_visible": {
+        "source_pixels": 1233,
+        "proxy_pixels": 1033,
+        "intersection": 972,
+        "false_positive": 61,
+        "false_negative": 261,
+        "coverage": 0.7883211678832117,
+        "iou": 0.7511591962905718
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 208,
+      "source_component_outside_entity": 11,
+      "false_positive_source_owners": {
+        "actor": 1,
+        "case": 15,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 45,
+      "missing_by_part": {
+        "case/lid": 13
+      }
+    },
+    {
+      "frame": 40,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4761,
+        "proxy_pixels": 3642,
+        "intersection": 3550,
+        "false_positive": 92,
+        "false_negative": 1211,
+        "coverage": 0.7456416719176644,
+        "iou": 0.7315062847723058
+      },
+      "assembly_visible": {
+        "source_pixels": 4761,
+        "proxy_pixels": 3642,
+        "intersection": 3550,
+        "false_positive": 92,
+        "false_negative": 1211,
+        "coverage": 0.7456416719176644,
+        "iou": 0.7315062847723058
+      },
+      "scene_visible": {
+        "source_pixels": 4761,
+        "proxy_pixels": 3642,
+        "intersection": 3550,
+        "false_positive": 92,
+        "false_negative": 1211,
+        "coverage": 0.7456416719176644,
+        "iou": 0.7315062847723058
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 10,
+      "false_positive_source_owners": {
+        "actor": 26,
+        "case": 1,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 65,
+      "missing_by_part": {
+        "actor/head": 14,
+        "case/left": 40,
+        "case/right": 43,
+        "case/rear": 924
+      }
+    },
+    {
+      "frame": 41,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1233,
+        "proxy_pixels": 1222,
+        "intersection": 979,
+        "false_positive": 243,
+        "false_negative": 254,
+        "coverage": 0.7939983779399837,
+        "iou": 0.6632791327913279
+      },
+      "assembly_visible": {
+        "source_pixels": 1233,
+        "proxy_pixels": 1222,
+        "intersection": 979,
+        "false_positive": 243,
+        "false_negative": 254,
+        "coverage": 0.7939983779399837,
+        "iou": 0.6632791327913279
+      },
+      "scene_visible": {
+        "source_pixels": 1233,
+        "proxy_pixels": 1004,
+        "intersection": 960,
+        "false_positive": 44,
+        "false_negative": 273,
+        "coverage": 0.7785888077858881,
+        "iou": 0.7517619420516837
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 218,
+      "source_component_outside_entity": 14,
+      "false_positive_source_owners": {
+        "actor": 1,
+        "case": 8,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 35,
+      "missing_by_part": {
+        "case/lid": 19
+      }
+    },
+    {
+      "frame": 41,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4759,
+        "proxy_pixels": 3681,
+        "intersection": 3552,
+        "false_positive": 129,
+        "false_negative": 1207,
+        "coverage": 0.746375288926245,
+        "iou": 0.7266775777414075
+      },
+      "assembly_visible": {
+        "source_pixels": 4759,
+        "proxy_pixels": 3681,
+        "intersection": 3552,
+        "false_positive": 129,
+        "false_negative": 1207,
+        "coverage": 0.746375288926245,
+        "iou": 0.7266775777414075
+      },
+      "scene_visible": {
+        "source_pixels": 4759,
+        "proxy_pixels": 3681,
+        "intersection": 3552,
+        "false_positive": 129,
+        "false_negative": 1207,
+        "coverage": 0.746375288926245,
+        "iou": 0.7266775777414075
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 13,
+      "false_positive_source_owners": {
+        "actor": 32,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 97,
+      "missing_by_part": {
+        "actor/head": 8,
+        "case/left": 40,
+        "case/right": 43,
+        "case/rear": 922
+      }
+    },
+    {
+      "frame": 42,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1232,
+        "proxy_pixels": 1242,
+        "intersection": 981,
+        "false_positive": 261,
+        "false_negative": 251,
+        "coverage": 0.7962662337662337,
+        "iou": 0.6570663094440723
+      },
+      "assembly_visible": {
+        "source_pixels": 1232,
+        "proxy_pixels": 1242,
+        "intersection": 981,
+        "false_positive": 261,
+        "false_negative": 251,
+        "coverage": 0.7962662337662337,
+        "iou": 0.6570663094440723
+      },
+      "scene_visible": {
+        "source_pixels": 1232,
+        "proxy_pixels": 1031,
+        "intersection": 968,
+        "false_positive": 63,
+        "false_negative": 264,
+        "coverage": 0.7857142857142857,
+        "iou": 0.7474903474903475
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 211,
+      "source_component_outside_entity": 10,
+      "false_positive_source_owners": {
+        "actor": 0,
+        "case": 18,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 45,
+      "missing_by_part": {
+        "case/lid": 13
+      }
+    },
+    {
+      "frame": 42,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4757,
+        "proxy_pixels": 3634,
+        "intersection": 3544,
+        "false_positive": 90,
+        "false_negative": 1213,
+        "coverage": 0.7450073575783056,
+        "iou": 0.7311739220136166
+      },
+      "assembly_visible": {
+        "source_pixels": 4757,
+        "proxy_pixels": 3634,
+        "intersection": 3544,
+        "false_positive": 90,
+        "false_negative": 1213,
+        "coverage": 0.7450073575783056,
+        "iou": 0.7311739220136166
+      },
+      "scene_visible": {
+        "source_pixels": 4757,
+        "proxy_pixels": 3634,
+        "intersection": 3544,
+        "false_positive": 90,
+        "false_negative": 1213,
+        "coverage": 0.7450073575783056,
+        "iou": 0.7311739220136166
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 12,
+      "false_positive_source_owners": {
+        "actor": 30,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 60,
+      "missing_by_part": {
+        "actor/head": 17,
+        "case/left": 41,
+        "case/right": 45,
+        "case/rear": 919
+      }
+    },
+    {
+      "frame": 43,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1233,
+        "proxy_pixels": 1186,
+        "intersection": 959,
+        "false_positive": 227,
+        "false_negative": 274,
+        "coverage": 0.7777777777777778,
+        "iou": 0.6568493150684932
+      },
+      "assembly_visible": {
+        "source_pixels": 1233,
+        "proxy_pixels": 1186,
+        "intersection": 959,
+        "false_positive": 227,
+        "false_negative": 274,
+        "coverage": 0.7777777777777778,
+        "iou": 0.6568493150684932
+      },
+      "scene_visible": {
+        "source_pixels": 1233,
+        "proxy_pixels": 974,
+        "intersection": 940,
+        "false_positive": 34,
+        "false_negative": 293,
+        "coverage": 0.7623682076236821,
+        "iou": 0.7419100236779794
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 212,
+      "source_component_outside_entity": 15,
+      "false_positive_source_owners": {
+        "actor": 0,
+        "case": 8,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 26,
+      "missing_by_part": {
+        "case/lid": 19
+      }
+    },
+    {
+      "frame": 43,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4758,
+        "proxy_pixels": 3676,
+        "intersection": 3549,
+        "false_positive": 127,
+        "false_negative": 1209,
+        "coverage": 0.7459016393442623,
+        "iou": 0.7265097236438076
+      },
+      "assembly_visible": {
+        "source_pixels": 4758,
+        "proxy_pixels": 3676,
+        "intersection": 3549,
+        "false_positive": 127,
+        "false_negative": 1209,
+        "coverage": 0.7459016393442623,
+        "iou": 0.7265097236438076
+      },
+      "scene_visible": {
+        "source_pixels": 4758,
+        "proxy_pixels": 3676,
+        "intersection": 3549,
+        "false_positive": 127,
+        "false_negative": 1209,
+        "coverage": 0.7459016393442623,
+        "iou": 0.7265097236438076
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 14,
+      "false_positive_source_owners": {
+        "actor": 32,
+        "case": 1,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 94,
+      "missing_by_part": {
+        "actor/head": 8,
+        "case/left": 39,
+        "case/right": 42,
+        "case/rear": 923
+      }
+    },
+    {
+      "frame": 44,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1237,
+        "proxy_pixels": 1230,
+        "intersection": 982,
+        "false_positive": 248,
+        "false_negative": 255,
+        "coverage": 0.793856103476152,
+        "iou": 0.6612794612794612
+      },
+      "assembly_visible": {
+        "source_pixels": 1237,
+        "proxy_pixels": 1230,
+        "intersection": 982,
+        "false_positive": 248,
+        "false_negative": 255,
+        "coverage": 0.793856103476152,
+        "iou": 0.6612794612794612
+      },
+      "scene_visible": {
+        "source_pixels": 1237,
+        "proxy_pixels": 1018,
+        "intersection": 969,
+        "false_positive": 49,
+        "false_negative": 268,
+        "coverage": 0.7833468067906225,
+        "iou": 0.7534992223950233
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 212,
+      "source_component_outside_entity": 17,
+      "false_positive_source_owners": {
+        "actor": 0,
+        "case": 10,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 39,
+      "missing_by_part": {
+        "case/lid": 13
+      }
+    },
+    {
+      "frame": 44,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4760,
+        "proxy_pixels": 3642,
+        "intersection": 3551,
+        "false_positive": 91,
+        "false_negative": 1209,
+        "coverage": 0.7460084033613446,
+        "iou": 0.7320140177283034
+      },
+      "assembly_visible": {
+        "source_pixels": 4760,
+        "proxy_pixels": 3642,
+        "intersection": 3551,
+        "false_positive": 91,
+        "false_negative": 1209,
+        "coverage": 0.7460084033613446,
+        "iou": 0.7320140177283034
+      },
+      "scene_visible": {
+        "source_pixels": 4760,
+        "proxy_pixels": 3642,
+        "intersection": 3551,
+        "false_positive": 91,
+        "false_negative": 1209,
+        "coverage": 0.7460084033613446,
+        "iou": 0.7320140177283034
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 13,
+      "false_positive_source_owners": {
+        "actor": 30,
+        "case": 1,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 60,
+      "missing_by_part": {
+        "actor/head": 9,
+        "case/left": 40,
+        "case/right": 44,
+        "case/rear": 924
+      }
+    },
+    {
+      "frame": 45,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1236,
+        "proxy_pixels": 1285,
+        "intersection": 995,
+        "false_positive": 290,
+        "false_negative": 241,
+        "coverage": 0.8050161812297735,
+        "iou": 0.6520314547837484
+      },
+      "assembly_visible": {
+        "source_pixels": 1236,
+        "proxy_pixels": 1285,
+        "intersection": 995,
+        "false_positive": 290,
+        "false_negative": 241,
+        "coverage": 0.8050161812297735,
+        "iou": 0.6520314547837484
+      },
+      "scene_visible": {
+        "source_pixels": 1236,
+        "proxy_pixels": 1058,
+        "intersection": 985,
+        "false_positive": 73,
+        "false_negative": 251,
+        "coverage": 0.7969255663430421,
+        "iou": 0.7524828113063408
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 227,
+      "source_component_outside_entity": 16,
+      "false_positive_source_owners": {
+        "actor": 0,
+        "case": 19,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 54,
+      "missing_by_part": {
+        "case/lid": 10
+      }
+    },
+    {
+      "frame": 45,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4757,
+        "proxy_pixels": 3631,
+        "intersection": 3541,
+        "false_positive": 90,
+        "false_negative": 1216,
+        "coverage": 0.7443767080092495,
+        "iou": 0.7305549824633795
+      },
+      "assembly_visible": {
+        "source_pixels": 4757,
+        "proxy_pixels": 3631,
+        "intersection": 3541,
+        "false_positive": 90,
+        "false_negative": 1216,
+        "coverage": 0.7443767080092495,
+        "iou": 0.7305549824633795
+      },
+      "scene_visible": {
+        "source_pixels": 4757,
+        "proxy_pixels": 3631,
+        "intersection": 3541,
+        "false_positive": 90,
+        "false_negative": 1216,
+        "coverage": 0.7443767080092495,
+        "iou": 0.7305549824633795
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 12,
+      "false_positive_source_owners": {
+        "actor": 27,
+        "case": 1,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 62,
+      "missing_by_part": {
+        "actor/head": 18,
+        "case/left": 39,
+        "case/right": 46,
+        "case/rear": 925
+      }
+    },
+    {
+      "frame": 46,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1233,
+        "proxy_pixels": 1239,
+        "intersection": 979,
+        "false_positive": 260,
+        "false_negative": 254,
+        "coverage": 0.7939983779399837,
+        "iou": 0.6557267247153382
+      },
+      "assembly_visible": {
+        "source_pixels": 1233,
+        "proxy_pixels": 1239,
+        "intersection": 979,
+        "false_positive": 260,
+        "false_negative": 254,
+        "coverage": 0.7939983779399837,
+        "iou": 0.6557267247153382
+      },
+      "scene_visible": {
+        "source_pixels": 1233,
+        "proxy_pixels": 1030,
+        "intersection": 968,
+        "false_positive": 62,
+        "false_negative": 265,
+        "coverage": 0.7850770478507705,
+        "iou": 0.7474903474903475
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 209,
+      "source_component_outside_entity": 13,
+      "false_positive_source_owners": {
+        "actor": 0,
+        "case": 18,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 44,
+      "missing_by_part": {
+        "case/lid": 11
+      }
+    },
+    {
+      "frame": 46,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4759,
+        "proxy_pixels": 3630,
+        "intersection": 3539,
+        "false_positive": 91,
+        "false_negative": 1220,
+        "coverage": 0.743643622609792,
+        "iou": 0.7296907216494846
+      },
+      "assembly_visible": {
+        "source_pixels": 4759,
+        "proxy_pixels": 3630,
+        "intersection": 3539,
+        "false_positive": 91,
+        "false_negative": 1220,
+        "coverage": 0.743643622609792,
+        "iou": 0.7296907216494846
+      },
+      "scene_visible": {
+        "source_pixels": 4759,
+        "proxy_pixels": 3630,
+        "intersection": 3539,
+        "false_positive": 91,
+        "false_negative": 1220,
+        "coverage": 0.743643622609792,
+        "iou": 0.7296907216494846
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 9,
+      "false_positive_source_owners": {
+        "actor": 28,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 63,
+      "missing_by_part": {
+        "actor/head": 18,
+        "case/left": 41,
+        "case/right": 43,
+        "case/rear": 928
+      }
+    },
+    {
+      "frame": 47,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1232,
+        "proxy_pixels": 1251,
+        "intersection": 983,
+        "false_positive": 268,
+        "false_negative": 249,
+        "coverage": 0.7978896103896104,
+        "iou": 0.6553333333333333
+      },
+      "assembly_visible": {
+        "source_pixels": 1232,
+        "proxy_pixels": 1251,
+        "intersection": 983,
+        "false_positive": 268,
+        "false_negative": 249,
+        "coverage": 0.7978896103896104,
+        "iou": 0.6553333333333333
+      },
+      "scene_visible": {
+        "source_pixels": 1232,
+        "proxy_pixels": 1028,
+        "intersection": 970,
+        "false_positive": 58,
+        "false_negative": 262,
+        "coverage": 0.7873376623376623,
+        "iou": 0.751937984496124
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 223,
+      "source_component_outside_entity": 15,
+      "false_positive_source_owners": {
+        "actor": 0,
+        "case": 10,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 48,
+      "missing_by_part": {
+        "case/lid": 13
+      }
+    },
+    {
+      "frame": 47,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4760,
+        "proxy_pixels": 3641,
+        "intersection": 3545,
+        "false_positive": 96,
+        "false_negative": 1215,
+        "coverage": 0.7447478991596639,
+        "iou": 0.7300247116968699
+      },
+      "assembly_visible": {
+        "source_pixels": 4760,
+        "proxy_pixels": 3641,
+        "intersection": 3545,
+        "false_positive": 96,
+        "false_negative": 1215,
+        "coverage": 0.7447478991596639,
+        "iou": 0.7300247116968699
+      },
+      "scene_visible": {
+        "source_pixels": 4760,
+        "proxy_pixels": 3641,
+        "intersection": 3545,
+        "false_positive": 96,
+        "false_negative": 1215,
+        "coverage": 0.7447478991596639,
+        "iou": 0.7300247116968699
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 10,
+      "false_positive_source_owners": {
+        "actor": 29,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 67,
+      "missing_by_part": {
+        "actor/head": 10,
+        "case/left": 40,
+        "case/right": 42,
+        "case/rear": 929
+      }
+    },
+    {
+      "frame": 48,
+      "component": "actor/head",
+      "solo": {
+        "source_pixels": 1235,
+        "proxy_pixels": 1259,
+        "intersection": 988,
+        "false_positive": 271,
+        "false_negative": 247,
+        "coverage": 0.8,
+        "iou": 0.6560424966799469
+      },
+      "assembly_visible": {
+        "source_pixels": 1235,
+        "proxy_pixels": 1259,
+        "intersection": 988,
+        "false_positive": 271,
+        "false_negative": 247,
+        "coverage": 0.8,
+        "iou": 0.6560424966799469
+      },
+      "scene_visible": {
+        "source_pixels": 1235,
+        "proxy_pixels": 1023,
+        "intersection": 969,
+        "false_positive": 54,
+        "false_negative": 266,
+        "coverage": 0.7846153846153846,
+        "iou": 0.7517455391776571
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 236,
+      "source_component_outside_entity": 18,
+      "false_positive_source_owners": {
+        "actor": 0,
+        "case": 8,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 46,
+      "missing_by_part": {
+        "case/lid": 19
+      }
+    },
+    {
+      "frame": 48,
+      "component": "case/lid",
+      "solo": {
+        "source_pixels": 4763,
+        "proxy_pixels": 3658,
+        "intersection": 3543,
+        "false_positive": 115,
+        "false_negative": 1220,
+        "coverage": 0.7438589124501365,
+        "iou": 0.7263222632226323
+      },
+      "assembly_visible": {
+        "source_pixels": 4763,
+        "proxy_pixels": 3658,
+        "intersection": 3543,
+        "false_positive": 115,
+        "false_negative": 1220,
+        "coverage": 0.7438589124501365,
+        "iou": 0.7263222632226323
+      },
+      "scene_visible": {
+        "source_pixels": 4763,
+        "proxy_pixels": 3658,
+        "intersection": 3543,
+        "false_positive": 115,
+        "false_negative": 1220,
+        "coverage": 0.7438589124501365,
+        "iou": 0.7263222632226323
+      },
+      "solo_hidden_by_same_entity": 0,
+      "assembly_hidden_by_other_entity": 0,
+      "source_component_outside_entity": 10,
+      "false_positive_source_owners": {
+        "actor": 33,
+        "case": 0,
+        "table": 0
+      },
+      "false_positive_unknown_or_ambiguous": 82,
+      "missing_by_part": {
+        "actor/head": 8,
+        "case/left": 39,
+        "case/right": 46,
+        "case/rear": 931
+      }
+    }
+  ],
+  "ownership_conflicts": [
+    {
+      "frame": 16,
+      "visible_owner": "actor",
+      "wrong_front_entity": "case",
+      "represented_source_pixels": 1370,
+      "wrong_pixels": 165,
+      "fraction": 0.12043795620437957,
+      "inside_observed_components": {
+        "actor/head": 128
+      },
+      "owner_proxy_support_by_part": {
+        "actor/torso": 21,
+        "actor/head": 144
+      },
+      "wrong_front_by_part": {
+        "case/lid": 165
+      }
+    }
+  ],
+  "training_accepted": false,
+  "scope": "Only the selected existing geometry is rendered. Error partitions do not establish source amodal truth or justify changing acceptance thresholds."
+}

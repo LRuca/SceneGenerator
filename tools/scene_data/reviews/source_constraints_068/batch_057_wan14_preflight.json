@@ -1,0 +1,89 @@
+{
+  "input": {
+    "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_057_wan14/proposed_scene.json",
+    "sha256": "cf86d9ba34165ce825648102adff641710ad23f53f79ade171f9a67e21a99e63"
+  },
+  "contacts": {
+    "case": {
+      "parent": "table",
+      "normal": [
+        -0.003505794002153985,
+        -0.9985512609215674,
+        -0.05369440120126028
+      ],
+      "root_height": -0.1093454586772719,
+      "support_plane_height": -0.13779578939662365,
+      "local_bottom_height": -0.028450330719351758,
+      "initial_contact_gap": 0.004318526878524673,
+      "policy": "exact support contact; shared translation in the tangent plane",
+      "joint_support_envelope": {
+        "policy": "fixed stationary support envelope proven over full allowed joint interval",
+        "fixed_parts": [
+          "bottom",
+          "left",
+          "right",
+          "front",
+          "rear"
+        ],
+        "fixed_bottom_height": -0.028450330719351758,
+        "joint_bounds_rad": [
+          -0.05000000074505806,
+          3.1415927410125732
+        ],
+        "moving_parts": [
+          {
+            "part": "lid",
+            "minimum_height": 0.005690055621146016
+          }
+        ]
+      }
+    }
+  },
+  "source_action": {
+    "passed": true,
+    "entities": {
+      "case": {
+        "passed": true,
+        "issues": [],
+        "start_deg": 5.0,
+        "end_deg": 67.5,
+        "expected": "open_hold",
+        "temporal_evidence": {
+          "frames": 49,
+          "endpoint_window_frames": 6,
+          "terminal_window": {
+            "start_frame": 39,
+            "end_frame_inclusive": 48,
+            "frames": 10,
+            "min_deg": 55.0,
+            "max_deg": 67.5,
+            "range_deg": 12.5,
+            "range_limit_deg": 15.0,
+            "required": true
+          },
+          "max_frame_step_deg": 14.999999999999998,
+          "thresholds": {
+            "closed_max_deg": 20.0,
+            "open_min_deg": 45.0,
+            "max_frame_step_deg": 30.0
+          },
+          "scope": "Estimated hinge angles in the declared base frame; not independent source-motion measurements. Terminal-window variation alone does not certify a hold."
+        },
+        "scope": "geometric state estimate; independent visual check needed on ambiguity",
+        "observation_evidence": {
+          "passed": true,
+          "issues": [],
+          "observed_fraction": 1.0,
+          "initial_observed_fraction": 1.0,
+          "terminal_hold_observed_fraction": 1.0,
+          "scope": "Source action labels require observed states, not Viterbi completion in missing frames"
+        }
+      }
+    }
+  },
+  "code": {
+    "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/source_constraints_068/code_snapshot/tools/scene_data/calibrate_joint_state.py",
+    "sha256": "763c34d0b72991412b6293aa8b5c7e9a3ddcab9267950a8fc4f833a2ebffa5bd"
+  },
+  "visibility_policy": "source_positive"
+}

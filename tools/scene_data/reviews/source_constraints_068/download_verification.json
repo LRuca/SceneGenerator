@@ -1,0 +1,130 @@
+{
+  "cases": {
+    "batch_054_open_wooden_chest": {
+      "calibration_hash_verified": true,
+      "exported_scene_hash_verified": true,
+      "scene_evidence_bound": true,
+      "constraint_report_hash_verified": true,
+      "rows_checked": 98,
+      "exact_row_parity": false,
+      "decision_parity": true,
+      "boundary_row_differences": [
+        {
+          "foreground": "case",
+          "component": "actor/head",
+          "direction": "background_visible",
+          "frame": 35,
+          "differences": {
+            "evidence_pixels": {
+              "optimizer": 1386,
+              "independent": 1387
+            }
+          }
+        },
+        {
+          "foreground": "case",
+          "component": "actor/head",
+          "direction": "background_visible",
+          "frame": 44,
+          "differences": {
+            "evidence_pixels": {
+              "optimizer": 1393,
+              "independent": 1394
+            }
+          }
+        }
+      ],
+      "source_observation_blobs_downloaded_and_reverified": false
+    },
+    "batch_054_open_red_toolbox": {
+      "calibration_hash_verified": true,
+      "exported_scene_hash_verified": true,
+      "scene_evidence_bound": true,
+      "constraint_report_hash_verified": true,
+      "rows_checked": 98,
+      "exact_row_parity": false,
+      "decision_parity": true,
+      "boundary_row_differences": [
+        {
+          "foreground": "case",
+          "component": "actor/head",
+          "direction": "background_visible",
+          "frame": 8,
+          "differences": {
+            "evidence_pixels": {
+              "optimizer": 1514,
+              "independent": 1515
+            }
+          }
+        },
+        {
+          "foreground": "case",
+          "component": "actor/head",
+          "direction": "background_visible",
+          "frame": 15,
+          "differences": {
+            "evidence_pixels": {
+              "optimizer": 1436,
+              "independent": 1435
+            }
+          }
+        },
+        {
+          "foreground": "case",
+          "component": "actor/head",
+          "direction": "background_visible",
+          "frame": 34,
+          "differences": {
+            "wrong_pixels": {
+              "optimizer": 6,
+              "independent": 7
+            },
+            "fraction": {
+              "optimizer": 0.006369426751592357,
+              "independent": 0.0074309978768577496
+            }
+          }
+        }
+      ],
+      "source_observation_blobs_downloaded_and_reverified": false
+    },
+    "batch_057_wan14": {
+      "calibration_hash_verified": true,
+      "exported_scene_hash_verified": true,
+      "scene_evidence_bound": true,
+      "constraint_report_hash_verified": true,
+      "rows_checked": 98,
+      "exact_row_parity": false,
+      "decision_parity": true,
+      "boundary_row_differences": [
+        {
+          "foreground": "case",
+          "component": "actor/head",
+          "direction": "background_visible",
+          "frame": 0,
+          "differences": {
+            "evidence_pixels": {
+              "optimizer": 689,
+              "independent": 690
+            }
+          }
+        },
+        {
+          "foreground": "case",
+          "component": "actor/head",
+          "direction": "background_visible",
+          "frame": 39,
+          "differences": {
+            "evidence_pixels": {
+              "optimizer": 544,
+              "independent": 543
+            }
+          }
+        }
+      ],
+      "source_observation_blobs_downloaded_and_reverified": false
+    }
+  },
+  "read_only_attribution_scene_verified": true,
+  "training_accepted": false
+}

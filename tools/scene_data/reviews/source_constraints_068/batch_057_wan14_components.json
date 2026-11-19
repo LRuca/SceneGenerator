@@ -1,0 +1,1002 @@
+{
+  "scene": {
+    "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/source_constraints_068/batch_057_wan14/fit/scene.json",
+    "sha256": "5c7db3a3376163c6de5cf16354f53ead764d5324ef2ea40c73f8e589c22c7ad1"
+  },
+  "summary": {
+    "actor/head": {
+      "coverage": 0.8409503952808782,
+      "iou": 0.774872552048276,
+      "empty_source_frames": []
+    },
+    "case/lid": {
+      "coverage": 0.9384865318624526,
+      "iou": 0.7527301484244774,
+      "empty_source_frames": []
+    }
+  },
+  "frames": [
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 0,
+      "coverage": 0.8712121212121212,
+      "source_pixels": 792,
+      "proxy_pixels": 768,
+      "false_visible_pixels": 78,
+      "iou": 0.7931034482758621
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 1,
+      "coverage": 0.8596491228070176,
+      "source_pixels": 798,
+      "proxy_pixels": 761,
+      "false_visible_pixels": 75,
+      "iou": 0.7857961053837342
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 2,
+      "coverage": 0.8575,
+      "source_pixels": 800,
+      "proxy_pixels": 762,
+      "false_visible_pixels": 76,
+      "iou": 0.7831050228310502
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 3,
+      "coverage": 0.86125,
+      "source_pixels": 800,
+      "proxy_pixels": 765,
+      "false_visible_pixels": 76,
+      "iou": 0.7865296803652968
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 4,
+      "coverage": 0.87125,
+      "source_pixels": 800,
+      "proxy_pixels": 775,
+      "false_visible_pixels": 78,
+      "iou": 0.7938496583143508
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 5,
+      "coverage": 0.871536523929471,
+      "source_pixels": 794,
+      "proxy_pixels": 776,
+      "false_visible_pixels": 84,
+      "iou": 0.7881548974943052
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 6,
+      "coverage": 0.879245283018868,
+      "source_pixels": 795,
+      "proxy_pixels": 786,
+      "false_visible_pixels": 87,
+      "iou": 0.7925170068027211
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 7,
+      "coverage": 0.8880503144654088,
+      "source_pixels": 795,
+      "proxy_pixels": 800,
+      "false_visible_pixels": 94,
+      "iou": 0.7941507311586051
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 8,
+      "coverage": 0.8894472361809045,
+      "source_pixels": 796,
+      "proxy_pixels": 802,
+      "false_visible_pixels": 94,
+      "iou": 0.7955056179775281
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 9,
+      "coverage": 0.8904109589041096,
+      "source_pixels": 803,
+      "proxy_pixels": 811,
+      "false_visible_pixels": 96,
+      "iou": 0.7953281423804227
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 10,
+      "coverage": 0.893483709273183,
+      "source_pixels": 798,
+      "proxy_pixels": 812,
+      "false_visible_pixels": 99,
+      "iou": 0.7948717948717948
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 11,
+      "coverage": 0.8927680798004988,
+      "source_pixels": 802,
+      "proxy_pixels": 813,
+      "false_visible_pixels": 97,
+      "iou": 0.796440489432703
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 12,
+      "coverage": 0.890818858560794,
+      "source_pixels": 806,
+      "proxy_pixels": 813,
+      "false_visible_pixels": 95,
+      "iou": 0.7968923418423973
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 13,
+      "coverage": 0.8759398496240601,
+      "source_pixels": 798,
+      "proxy_pixels": 765,
+      "false_visible_pixels": 66,
+      "iou": 0.8090277777777778
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 14,
+      "coverage": 0.8899876390605687,
+      "source_pixels": 809,
+      "proxy_pixels": 815,
+      "false_visible_pixels": 95,
+      "iou": 0.7964601769911505
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 15,
+      "coverage": 0.8884758364312267,
+      "source_pixels": 807,
+      "proxy_pixels": 814,
+      "false_visible_pixels": 97,
+      "iou": 0.793141592920354
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 16,
+      "coverage": 0.8890258939580764,
+      "source_pixels": 811,
+      "proxy_pixels": 813,
+      "false_visible_pixels": 92,
+      "iou": 0.7984496124031008
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 17,
+      "coverage": 0.8805418719211823,
+      "source_pixels": 812,
+      "proxy_pixels": 804,
+      "false_visible_pixels": 89,
+      "iou": 0.7935627081021087
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 18,
+      "coverage": 0.8785276073619632,
+      "source_pixels": 815,
+      "proxy_pixels": 807,
+      "false_visible_pixels": 91,
+      "iou": 0.7902869757174393
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 19,
+      "coverage": 0.8783783783783784,
+      "source_pixels": 814,
+      "proxy_pixels": 807,
+      "false_visible_pixels": 92,
+      "iou": 0.7891832229580574
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 20,
+      "coverage": 0.871007371007371,
+      "source_pixels": 814,
+      "proxy_pixels": 797,
+      "false_visible_pixels": 88,
+      "iou": 0.7860310421286031
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 21,
+      "coverage": 0.8921933085501859,
+      "source_pixels": 807,
+      "proxy_pixels": 819,
+      "false_visible_pixels": 99,
+      "iou": 0.7947019867549668
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 22,
+      "coverage": 0.8785276073619632,
+      "source_pixels": 815,
+      "proxy_pixels": 807,
+      "false_visible_pixels": 91,
+      "iou": 0.7902869757174393
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 23,
+      "coverage": 0.8944099378881988,
+      "source_pixels": 805,
+      "proxy_pixels": 820,
+      "false_visible_pixels": 100,
+      "iou": 0.7955801104972375
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 24,
+      "coverage": 0.8991282689912827,
+      "source_pixels": 803,
+      "proxy_pixels": 823,
+      "false_visible_pixels": 101,
+      "iou": 0.7986725663716814
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 25,
+      "coverage": 0.8648310387984981,
+      "source_pixels": 799,
+      "proxy_pixels": 759,
+      "false_visible_pixels": 68,
+      "iou": 0.7970011534025375
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 26,
+      "coverage": 0.8696741854636592,
+      "source_pixels": 798,
+      "proxy_pixels": 763,
+      "false_visible_pixels": 69,
+      "iou": 0.8004613610149942
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 27,
+      "coverage": 0.8761061946902655,
+      "source_pixels": 791,
+      "proxy_pixels": 762,
+      "false_visible_pixels": 69,
+      "iou": 0.8058139534883721
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 28,
+      "coverage": 0.8742058449809402,
+      "source_pixels": 787,
+      "proxy_pixels": 760,
+      "false_visible_pixels": 72,
+      "iou": 0.8009313154831199
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 29,
+      "coverage": 0.8666666666666667,
+      "source_pixels": 795,
+      "proxy_pixels": 757,
+      "false_visible_pixels": 68,
+      "iou": 0.7983777520278099
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 30,
+      "coverage": 0.8658227848101265,
+      "source_pixels": 790,
+      "proxy_pixels": 750,
+      "false_visible_pixels": 66,
+      "iou": 0.7990654205607477
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 31,
+      "coverage": 0.8642765685019206,
+      "source_pixels": 781,
+      "proxy_pixels": 744,
+      "false_visible_pixels": 69,
+      "iou": 0.7941176470588235
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 32,
+      "coverage": 0.8690629011553274,
+      "source_pixels": 779,
+      "proxy_pixels": 747,
+      "false_visible_pixels": 70,
+      "iou": 0.7974087161366313
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 33,
+      "coverage": 0.8773946360153256,
+      "source_pixels": 783,
+      "proxy_pixels": 751,
+      "false_visible_pixels": 64,
+      "iou": 0.8110979929161747
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 34,
+      "coverage": 0.8754813863928113,
+      "source_pixels": 779,
+      "proxy_pixels": 742,
+      "false_visible_pixels": 60,
+      "iou": 0.8128724672228844
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 35,
+      "coverage": 0.9048257372654156,
+      "source_pixels": 746,
+      "proxy_pixels": 728,
+      "false_visible_pixels": 53,
+      "iou": 0.8448060075093867
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 36,
+      "coverage": 0.9201680672268907,
+      "source_pixels": 714,
+      "proxy_pixels": 728,
+      "false_visible_pixels": 71,
+      "iou": 0.8369426751592357
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 37,
+      "coverage": 0.8519593613933236,
+      "source_pixels": 689,
+      "proxy_pixels": 605,
+      "false_visible_pixels": 18,
+      "iou": 0.8302687411598303
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 38,
+      "coverage": 0.7823439878234398,
+      "source_pixels": 657,
+      "proxy_pixels": 516,
+      "false_visible_pixels": 2,
+      "iou": 0.779969650986343
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 39,
+      "coverage": 0.8591772151898734,
+      "source_pixels": 632,
+      "proxy_pixels": 569,
+      "false_visible_pixels": 26,
+      "iou": 0.8252279635258358
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 40,
+      "coverage": 0.8371335504885994,
+      "source_pixels": 614,
+      "proxy_pixels": 529,
+      "false_visible_pixels": 15,
+      "iou": 0.8171701112877583
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 41,
+      "coverage": 0.7453625632377741,
+      "source_pixels": 593,
+      "proxy_pixels": 443,
+      "false_visible_pixels": 1,
+      "iou": 0.7441077441077442
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 42,
+      "coverage": 0.8224956063268892,
+      "source_pixels": 569,
+      "proxy_pixels": 490,
+      "false_visible_pixels": 22,
+      "iou": 0.7918781725888325
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 43,
+      "coverage": 0.7662565905096661,
+      "source_pixels": 569,
+      "proxy_pixels": 437,
+      "false_visible_pixels": 1,
+      "iou": 0.7649122807017544
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 44,
+      "coverage": 0.6524064171122995,
+      "source_pixels": 561,
+      "proxy_pixels": 371,
+      "false_visible_pixels": 5,
+      "iou": 0.6466431095406361
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 45,
+      "coverage": 0.5930018416206262,
+      "source_pixels": 543,
+      "proxy_pixels": 343,
+      "false_visible_pixels": 21,
+      "iou": 0.5709219858156028
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 46,
+      "coverage": 0.6095764272559853,
+      "source_pixels": 543,
+      "proxy_pixels": 358,
+      "false_visible_pixels": 27,
+      "iou": 0.5807017543859649
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 47,
+      "coverage": 0.5322283609576427,
+      "source_pixels": 543,
+      "proxy_pixels": 308,
+      "false_visible_pixels": 19,
+      "iou": 0.5142348754448398
+    },
+    {
+      "entity": "actor",
+      "component": "head",
+      "frame": 48,
+      "coverage": 0.5933456561922366,
+      "source_pixels": 541,
+      "proxy_pixels": 341,
+      "false_visible_pixels": 20,
+      "iou": 0.5721925133689839
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 0,
+      "coverage": 0.9907120743034056,
+      "source_pixels": 969,
+      "proxy_pixels": 1399,
+      "false_visible_pixels": 439,
+      "iou": 0.6818181818181818
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 1,
+      "coverage": 0.9917440660474717,
+      "source_pixels": 969,
+      "proxy_pixels": 1443,
+      "false_visible_pixels": 482,
+      "iou": 0.6623018607856651
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 2,
+      "coverage": 0.9917269906928645,
+      "source_pixels": 967,
+      "proxy_pixels": 1443,
+      "false_visible_pixels": 484,
+      "iou": 0.6609235010337698
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 3,
+      "coverage": 0.9926624737945493,
+      "source_pixels": 954,
+      "proxy_pixels": 1417,
+      "false_visible_pixels": 470,
+      "iou": 0.6650280898876404
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 4,
+      "coverage": 0.9947807933194155,
+      "source_pixels": 958,
+      "proxy_pixels": 1431,
+      "false_visible_pixels": 478,
+      "iou": 0.6636490250696379
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 5,
+      "coverage": 0.9916054564533053,
+      "source_pixels": 953,
+      "proxy_pixels": 1439,
+      "false_visible_pixels": 494,
+      "iou": 0.6530753282653766
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 6,
+      "coverage": 0.9947698744769874,
+      "source_pixels": 956,
+      "proxy_pixels": 1445,
+      "false_visible_pixels": 494,
+      "iou": 0.6558620689655172
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 7,
+      "coverage": 0.9947368421052631,
+      "source_pixels": 950,
+      "proxy_pixels": 1440,
+      "false_visible_pixels": 495,
+      "iou": 0.6539792387543253
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 8,
+      "coverage": 0.9946977730646872,
+      "source_pixels": 943,
+      "proxy_pixels": 1443,
+      "false_visible_pixels": 505,
+      "iou": 0.6477900552486188
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 9,
+      "coverage": 0.9925768822905621,
+      "source_pixels": 943,
+      "proxy_pixels": 1437,
+      "false_visible_pixels": 501,
+      "iou": 0.6481994459833795
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 10,
+      "coverage": 0.9925531914893617,
+      "source_pixels": 940,
+      "proxy_pixels": 1434,
+      "false_visible_pixels": 501,
+      "iou": 0.6474670367800138
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 11,
+      "coverage": 0.9914529914529915,
+      "source_pixels": 936,
+      "proxy_pixels": 1435,
+      "false_visible_pixels": 507,
+      "iou": 0.6431046431046431
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 12,
+      "coverage": 0.9871794871794872,
+      "source_pixels": 936,
+      "proxy_pixels": 1430,
+      "false_visible_pixels": 506,
+      "iou": 0.6407766990291263
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 13,
+      "coverage": 0.9893730074388948,
+      "source_pixels": 941,
+      "proxy_pixels": 1431,
+      "false_visible_pixels": 500,
+      "iou": 0.6460791117279667
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 14,
+      "coverage": 0.9903121636167922,
+      "source_pixels": 929,
+      "proxy_pixels": 1431,
+      "false_visible_pixels": 511,
+      "iou": 0.6388888888888888
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 15,
+      "coverage": 0.9913885898815931,
+      "source_pixels": 929,
+      "proxy_pixels": 1436,
+      "false_visible_pixels": 515,
+      "iou": 0.6378116343490304
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 16,
+      "coverage": 0.990280777537797,
+      "source_pixels": 926,
+      "proxy_pixels": 1431,
+      "false_visible_pixels": 514,
+      "iou": 0.6368055555555555
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 17,
+      "coverage": 0.989247311827957,
+      "source_pixels": 930,
+      "proxy_pixels": 1431,
+      "false_visible_pixels": 511,
+      "iou": 0.6384455239417072
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 18,
+      "coverage": 0.9891540130151844,
+      "source_pixels": 922,
+      "proxy_pixels": 1431,
+      "false_visible_pixels": 519,
+      "iou": 0.6328938237335184
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 19,
+      "coverage": 0.9956427015250545,
+      "source_pixels": 918,
+      "proxy_pixels": 1442,
+      "false_visible_pixels": 528,
+      "iou": 0.632088520055325
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 20,
+      "coverage": 0.995609220636663,
+      "source_pixels": 911,
+      "proxy_pixels": 1443,
+      "false_visible_pixels": 536,
+      "iou": 0.6268140981340705
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 21,
+      "coverage": 0.9956850053937433,
+      "source_pixels": 927,
+      "proxy_pixels": 1442,
+      "false_visible_pixels": 519,
+      "iou": 0.6383125864453665
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 22,
+      "coverage": 0.9946351931330472,
+      "source_pixels": 932,
+      "proxy_pixels": 1444,
+      "false_visible_pixels": 517,
+      "iou": 0.639751552795031
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 23,
+      "coverage": 0.9819587628865979,
+      "source_pixels": 1164,
+      "proxy_pixels": 1507,
+      "false_visible_pixels": 364,
+      "iou": 0.7480366492146597
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 24,
+      "coverage": 0.99235807860262,
+      "source_pixels": 916,
+      "proxy_pixels": 1370,
+      "false_visible_pixels": 461,
+      "iou": 0.6601307189542484
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 25,
+      "coverage": 0.9483717235901509,
+      "source_pixels": 1259,
+      "proxy_pixels": 1512,
+      "false_visible_pixels": 318,
+      "iou": 0.7571337983512999
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 26,
+      "coverage": 0.9908350305498982,
+      "source_pixels": 982,
+      "proxy_pixels": 1216,
+      "false_visible_pixels": 243,
+      "iou": 0.7942857142857143
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 27,
+      "coverage": 0.7947368421052632,
+      "source_pixels": 1520,
+      "proxy_pixels": 1291,
+      "false_visible_pixels": 83,
+      "iou": 0.7535870243293824
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 28,
+      "coverage": 0.796812749003984,
+      "source_pixels": 1506,
+      "proxy_pixels": 1222,
+      "false_visible_pixels": 22,
+      "iou": 0.7853403141361257
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 29,
+      "coverage": 0.8602091359383599,
+      "source_pixels": 1817,
+      "proxy_pixels": 1624,
+      "false_visible_pixels": 61,
+      "iou": 0.8322683706070287
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 30,
+      "coverage": 0.8762352941176471,
+      "source_pixels": 2125,
+      "proxy_pixels": 1940,
+      "false_visible_pixels": 78,
+      "iou": 0.8452110758057195
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 31,
+      "coverage": 0.8787346221441125,
+      "source_pixels": 2276,
+      "proxy_pixels": 2076,
+      "false_visible_pixels": 76,
+      "iou": 0.8503401360544217
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 32,
+      "coverage": 0.885297595585337,
+      "source_pixels": 2537,
+      "proxy_pixels": 2272,
+      "false_visible_pixels": 26,
+      "iou": 0.8763168162309793
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 33,
+      "coverage": 0.8384892086330935,
+      "source_pixels": 2780,
+      "proxy_pixels": 2353,
+      "false_visible_pixels": 22,
+      "iou": 0.8319057815845824
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 34,
+      "coverage": 0.8276324614352784,
+      "source_pixels": 2982,
+      "proxy_pixels": 2486,
+      "false_visible_pixels": 18,
+      "iou": 0.8226666666666667
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 35,
+      "coverage": 0.8332264271969211,
+      "source_pixels": 3118,
+      "proxy_pixels": 2620,
+      "false_visible_pixels": 22,
+      "iou": 0.8273885350318472
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 36,
+      "coverage": 0.8895439031957804,
+      "source_pixels": 3223,
+      "proxy_pixels": 2881,
+      "false_visible_pixels": 14,
+      "iou": 0.8856966326845845
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 37,
+      "coverage": 0.90510728316712,
+      "source_pixels": 3309,
+      "proxy_pixels": 3020,
+      "false_visible_pixels": 25,
+      "iou": 0.8983203359328135
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 38,
+      "coverage": 0.9056492162082225,
+      "source_pixels": 3381,
+      "proxy_pixels": 3111,
+      "false_visible_pixels": 49,
+      "iou": 0.8927113702623907
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 39,
+      "coverage": 0.9054482559815509,
+      "source_pixels": 3469,
+      "proxy_pixels": 3170,
+      "false_visible_pixels": 29,
+      "iou": 0.8979416809605489
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 40,
+      "coverage": 0.9043035107587769,
+      "source_pixels": 3532,
+      "proxy_pixels": 3223,
+      "false_visible_pixels": 29,
+      "iou": 0.8969390620612188
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 41,
+      "coverage": 0.9047085201793722,
+      "source_pixels": 3568,
+      "proxy_pixels": 3253,
+      "false_visible_pixels": 25,
+      "iou": 0.8984135819649318
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 42,
+      "coverage": 0.9026082130965594,
+      "source_pixels": 3604,
+      "proxy_pixels": 3257,
+      "false_visible_pixels": 4,
+      "iou": 0.9016075388026608
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 43,
+      "coverage": 0.9046563192904656,
+      "source_pixels": 3608,
+      "proxy_pixels": 3264,
+      "false_visible_pixels": 0,
+      "iou": 0.9046563192904656
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 44,
+      "coverage": 0.8889809444904723,
+      "source_pixels": 3621,
+      "proxy_pixels": 3219,
+      "false_visible_pixels": 0,
+      "iou": 0.8889809444904723
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 45,
+      "coverage": 0.8862258953168044,
+      "source_pixels": 3630,
+      "proxy_pixels": 3219,
+      "false_visible_pixels": 2,
+      "iou": 0.885737885462555
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 46,
+      "coverage": 0.8851239669421488,
+      "source_pixels": 3630,
+      "proxy_pixels": 3215,
+      "false_visible_pixels": 2,
+      "iou": 0.884636563876652
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 47,
+      "coverage": 0.8895637769188294,
+      "source_pixels": 3622,
+      "proxy_pixels": 3230,
+      "false_visible_pixels": 8,
+      "iou": 0.8876033057851239
+    },
+    {
+      "entity": "case",
+      "component": "lid",
+      "frame": 48,
+      "coverage": 0.8864954432477217,
+      "source_pixels": 3621,
+      "proxy_pixels": 3220,
+      "false_visible_pixels": 10,
+      "iou": 0.8840539796199394
+    }
+  ],
+  "scope": "visible component masks; not whole-human limb silhouette",
+  "automatic_acceptance": false
+}

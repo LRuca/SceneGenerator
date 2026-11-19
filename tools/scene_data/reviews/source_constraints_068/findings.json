@@ -1,0 +1,247 @@
+{
+  "producer_commit": "a6ca701f6513130f9c7bc452bdbfdcf4f3c72e52",
+  "cases": {
+    "batch_054_open_wooden_chest": {
+      "status": "calibration_constraints_pass",
+      "gates": {
+        "whole_scene": true,
+        "component_average": true,
+        "critical_states": true,
+        "joint_visibility": true,
+        "source_action": true,
+        "proxy_action": true,
+        "optimizer_source_positive": true
+      },
+      "whole_scene_issues": [],
+      "failing_whole_ownership_rows": [],
+      "action": {
+        "case": {
+          "expected": "open_hold",
+          "issues": [],
+          "source_terminal": {
+            "start_frame": 39,
+            "end_frame_inclusive": 48,
+            "frames": 10,
+            "min_deg": 67.5,
+            "max_deg": 70.0,
+            "range_deg": 2.5,
+            "range_limit_deg": 15.0,
+            "required": true
+          },
+          "proxy_terminal": {
+            "start_frame": 39,
+            "end_frame_inclusive": 48,
+            "frames": 10,
+            "min_deg": 62.06196952958671,
+            "max_deg": 62.41751587846348,
+            "range_deg": 0.3555463488767714,
+            "range_limit_deg": 15.0,
+            "required": true
+          },
+          "named_state_consistent": true
+        }
+      },
+      "optimizer_checkpoint_key": [
+        0,
+        3.2689926624298096
+      ],
+      "optimizer_known_rows": 49,
+      "logged_known_rows_range": [
+        49,
+        49
+      ],
+      "fit_seconds": 65.53987554018386,
+      "shape_contact_invariants": [
+        {
+          "entity": "case",
+          "contact_max_error": 4.659920988924621e-08,
+          "actual_surface_contact_max_error": 4.5918349132582914e-08,
+          "passed": true,
+          "local_reconstruction_error": 1.4901161193847656e-08,
+          "part_size_error": 1.1657629861439034e-08,
+          "root_rotation_error": 2.6888227089294503e-08,
+          "shared_root": true,
+          "max_angle_change_deg": 8.254290271338247
+        }
+      ]
+    },
+    "batch_054_open_red_toolbox": {
+      "status": "rejected_joint_calibration",
+      "gates": {
+        "whole_scene": false,
+        "component_average": true,
+        "critical_states": true,
+        "joint_visibility": true,
+        "source_action": true,
+        "proxy_action": true,
+        "optimizer_source_positive": true
+      },
+      "whole_scene_issues": [
+        {
+          "entity": "actor",
+          "other": "case",
+          "issue": "observed_foreground_occluded",
+          "max_fraction": 0.12043795620437957,
+          "preexisting_max_fraction": 0.33606849803781663
+        }
+      ],
+      "failing_whole_ownership_rows": [
+        {
+          "frame": 16,
+          "visible_owner": "actor",
+          "wrong_front_entity": "case",
+          "fraction": 0.12043795620437957,
+          "pixels": 165,
+          "represented_source_pixels": 1370,
+          "unrepresented_source_pixels": 1769,
+          "full_mask_fraction": 0.06212169480726346,
+          "known": true
+        }
+      ],
+      "action": {
+        "case": {
+          "expected": "open_hold",
+          "issues": [],
+          "source_terminal": {
+            "start_frame": 39,
+            "end_frame_inclusive": 48,
+            "frames": 10,
+            "min_deg": 97.5,
+            "max_deg": 100.0,
+            "range_deg": 2.5,
+            "range_limit_deg": 15.0,
+            "required": true
+          },
+          "proxy_terminal": {
+            "start_frame": 39,
+            "end_frame_inclusive": 48,
+            "frames": 10,
+            "min_deg": 84.05057473927991,
+            "max_deg": 84.99884287985077,
+            "range_deg": 0.9482681405708604,
+            "range_limit_deg": 15.0,
+            "required": true
+          },
+          "named_state_consistent": true
+        }
+      },
+      "optimizer_checkpoint_key": [
+        0,
+        4.094329833984375
+      ],
+      "optimizer_known_rows": 82,
+      "logged_known_rows_range": [
+        82,
+        82
+      ],
+      "fit_seconds": 65.235519093927,
+      "shape_contact_invariants": [
+        {
+          "entity": "case",
+          "contact_max_error": 3.3383598264241643e-09,
+          "actual_surface_contact_max_error": 3.495758143026717e-09,
+          "passed": true,
+          "local_reconstruction_error": 1.4901161193847656e-08,
+          "part_size_error": 1.3316207442271022e-08,
+          "root_rotation_error": 2.808220533889738e-08,
+          "shared_root": true,
+          "max_angle_change_deg": 21.045459237201516
+        }
+      ],
+      "saved_scene_ownership_attribution": [
+        {
+          "frame": 16,
+          "visible_owner": "actor",
+          "wrong_front_entity": "case",
+          "represented_source_pixels": 1370,
+          "wrong_pixels": 165,
+          "fraction": 0.12043795620437957,
+          "inside_observed_components": {
+            "actor/head": 128
+          },
+          "owner_proxy_support_by_part": {
+            "actor/torso": 21,
+            "actor/head": 144
+          },
+          "wrong_front_by_part": {
+            "case/lid": 165
+          }
+        }
+      ]
+    },
+    "batch_057_wan14": {
+      "status": "rejected_joint_calibration",
+      "gates": {
+        "whole_scene": true,
+        "component_average": true,
+        "critical_states": true,
+        "joint_visibility": true,
+        "source_action": true,
+        "proxy_action": false,
+        "optimizer_source_positive": true
+      },
+      "whole_scene_issues": [],
+      "failing_whole_ownership_rows": [],
+      "action": {
+        "case": {
+          "expected": "open_hold",
+          "issues": [
+            "source_missing_terminal_hold"
+          ],
+          "source_terminal": {
+            "start_frame": 39,
+            "end_frame_inclusive": 48,
+            "frames": 10,
+            "min_deg": 55.0,
+            "max_deg": 67.5,
+            "range_deg": 12.5,
+            "range_limit_deg": 15.0,
+            "required": true
+          },
+          "proxy_terminal": {
+            "start_frame": 39,
+            "end_frame_inclusive": 48,
+            "frames": 10,
+            "min_deg": 55.39192383674138,
+            "max_deg": 77.87918975379932,
+            "range_deg": 22.487265917057947,
+            "range_limit_deg": 15.0,
+            "required": true
+          },
+          "named_state_consistent": true
+        }
+      },
+      "optimizer_checkpoint_key": [
+        0,
+        2.9151737689971924
+      ],
+      "optimizer_known_rows": 60,
+      "logged_known_rows_range": [
+        58,
+        62
+      ],
+      "fit_seconds": 65.39496253896505,
+      "shape_contact_invariants": [
+        {
+          "entity": "case",
+          "contact_max_error": 1.5565472894982224e-09,
+          "actual_surface_contact_max_error": 1.303625758557192e-09,
+          "passed": true,
+          "local_reconstruction_error": 7.450580596923828e-09,
+          "part_size_error": 8.1895176473612e-09,
+          "root_rotation_error": 1.1417478074093879e-08,
+          "shared_root": true,
+          "max_angle_change_deg": 13.029346573065721
+        }
+      ]
+    }
+  },
+  "decision": "Stop this comparison. No per-case retry, new source, final fit, package or provider call. Keep implementation experimental.",
+  "observations": [
+    "All three independent source-positive visibility audits pass; exact counts differ in seven boundary rows, with no known/pass decision differences.",
+    "Whole-entity ownership and component-specific visibility use different source regions and denominators; neither implies the other.",
+    "Unlocking the hinge permits temporal action drift despite source preflight and soft joint regularization.",
+    "No evidence that all original gates are jointly infeasible; only this optimizer trajectory and checkpoint policy failed."
+  ],
+  "training_accepted": false
+}

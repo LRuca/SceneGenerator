@@ -1,0 +1,176 @@
+{
+  "input": {
+    "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_057_wan14/proposed_scene.json",
+    "sha256": "cf86d9ba34165ce825648102adff641710ad23f53f79ade171f9a67e21a99e63"
+  },
+  "proposal": {
+    "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/source_constraints_068/batch_057_wan14/fit/scene.json",
+    "sha256": "5c7db3a3376163c6de5cf16354f53ead764d5324ef2ea40c73f8e589c22c7ad1"
+  },
+  "code": {
+    "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/source_constraints_068/code_snapshot/tools/scene_data/calibrate_joint_state.py",
+    "sha256": "763c34d0b72991412b6293aa8b5c7e9a3ddcab9267950a8fc4f833a2ebffa5bd"
+  },
+  "status": "rejected_joint_calibration",
+  "gates": {
+    "whole_scene": true,
+    "component_average": true,
+    "critical_states": true,
+    "joint_visibility": true,
+    "source_action": true,
+    "proxy_action": false,
+    "optimizer_source_positive": true
+  },
+  "checks": [
+    {
+      "entity": "case",
+      "contact_max_error": 1.5565472894982224e-09,
+      "actual_surface_contact_max_error": 1.303625758557192e-09,
+      "passed": true,
+      "local_reconstruction_error": 7.450580596923828e-09,
+      "part_size_error": 8.1895176473612e-09,
+      "root_rotation_error": 1.1417478074093879e-08,
+      "shared_root": true,
+      "max_angle_change_deg": 13.029346573065721
+    }
+  ],
+  "whole_scene_issues": [],
+  "critical_issues": [],
+  "visibility_policy": "source_positive",
+  "source_action": {
+    "passed": true,
+    "entities": {
+      "case": {
+        "passed": true,
+        "issues": [],
+        "start_deg": 5.0,
+        "end_deg": 67.5,
+        "expected": "open_hold",
+        "temporal_evidence": {
+          "frames": 49,
+          "endpoint_window_frames": 6,
+          "terminal_window": {
+            "start_frame": 39,
+            "end_frame_inclusive": 48,
+            "frames": 10,
+            "min_deg": 55.0,
+            "max_deg": 67.5,
+            "range_deg": 12.5,
+            "range_limit_deg": 15.0,
+            "required": true
+          },
+          "max_frame_step_deg": 14.999999999999998,
+          "thresholds": {
+            "closed_max_deg": 20.0,
+            "open_min_deg": 45.0,
+            "max_frame_step_deg": 30.0
+          },
+          "scope": "Estimated hinge angles in the declared base frame; not independent source-motion measurements. Terminal-window variation alone does not certify a hold."
+        },
+        "scope": "geometric state estimate; independent visual check needed on ambiguity",
+        "observation_evidence": {
+          "passed": true,
+          "issues": [],
+          "observed_fraction": 1.0,
+          "initial_observed_fraction": 1.0,
+          "terminal_hold_observed_fraction": 1.0,
+          "scope": "Source action labels require observed states, not Viterbi completion in missing frames"
+        }
+      }
+    }
+  },
+  "proxy_action": {
+    "passed": false,
+    "entities": {
+      "case": {
+        "passed": false,
+        "issues": [
+          "source_missing_terminal_hold"
+        ],
+        "start_deg": -0.44230252397694964,
+        "end_deg": 77.55388477420661,
+        "expected": "open_hold",
+        "temporal_evidence": {
+          "frames": 49,
+          "endpoint_window_frames": 6,
+          "terminal_window": {
+            "start_frame": 39,
+            "end_frame_inclusive": 48,
+            "frames": 10,
+            "min_deg": 55.39192383674138,
+            "max_deg": 77.87918975379932,
+            "range_deg": 22.487265917057947,
+            "range_limit_deg": 15.0,
+            "required": true
+          },
+          "max_frame_step_deg": 8.54422183481196,
+          "thresholds": {
+            "closed_max_deg": 20.0,
+            "open_min_deg": 45.0,
+            "max_frame_step_deg": 30.0
+          },
+          "scope": "Estimated hinge angles in the declared base frame; not independent source-motion measurements. Terminal-window variation alone does not certify a hold."
+        },
+        "scope": "geometric state estimate; independent visual check needed on ambiguity",
+        "encoded_state": {
+          "angles_deg": [
+            -0.2568925944420589,
+            -0.5617980073869686,
+            -0.643548943891497,
+            -0.36349569091810163,
+            -0.3912938121419386,
+            -0.4933112358119607,
+            -0.5950501897405901,
+            -0.5538131090080569,
+            -0.677028025425252,
+            -0.5727908962399901,
+            -0.7231792069141502,
+            -0.6568576641693598,
+            -0.659419576642352,
+            -0.5854583670718108,
+            -0.659343918393524,
+            -0.5402411479062444,
+            -0.5901750841671543,
+            -0.6204071597904695,
+            -0.6305108797943753,
+            -0.57162400867778,
+            -0.4482733143180878,
+            -0.5033094598150633,
+            -0.45243309052363073,
+            -2.5817069399135293,
+            0.6937667342311987,
+            -2.2610462612483126,
+            2.9710511144250296,
+            2.250385933959972,
+            10.794607768771932,
+            16.97065373339529,
+            22.200788285093115,
+            24.853749735410542,
+            27.996244062805147,
+            29.81685396165737,
+            33.190834159024625,
+            35.821521576834115,
+            42.66924218346643,
+            48.33928705579218,
+            52.880795824477694,
+            55.39192383674138,
+            61.19653793059223,
+            65.06159789760538,
+            69.94416642810906,
+            71.03811348334223,
+            77.45658424904131,
+            77.59206807210137,
+            77.51960045311552,
+            77.87918975379932,
+            77.5881690952977
+          ],
+          "named_state_max_error_deg": 3.553376174636469e-06,
+          "named_state_consistent": true,
+          "scope": "Signed lid normal rotation relative to bottom normal around the declared hinge axis; actual render transforms, not initialization summary"
+        }
+      }
+    }
+  },
+  "training_accepted": false,
+  "policy": "Existing400-step joint scene optimizer with shared root and joint. Shapes, support contact/orientation and base objective weights/thresholds unchanged. Optional explicit source-positive per-frame inequalities. No final human fit, package or provider call."
+}

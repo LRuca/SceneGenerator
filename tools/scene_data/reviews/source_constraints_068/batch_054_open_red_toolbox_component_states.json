@@ -1,0 +1,194 @@
+{
+  "schema": "scene_data.component_states.v1",
+  "scene": {
+    "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/source_constraints_068/batch_054_open_red_toolbox/fit/scene.json",
+    "sha256": "02d351e8f1208c190e49b0e645221eb9aa043f4f3ecc1b8302a7367258451cf0"
+  },
+  "evidence": {
+    "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/source_constraints_068/batch_054_open_red_toolbox/components.json",
+    "sha256": "26fcec1cbca2c850c3b39d2351f6935ad436a897650ca3ba75d3d172c0f5ec9a"
+  },
+  "code": {
+    "audit": {
+      "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/source_constraints_068/code_snapshot/tools/scene_data/component_states.py",
+      "sha256": "a7d0ced0272fd2960f5efce90eeed79ff367235a9763743b899322ecd7599c19"
+    },
+    "contract": {
+      "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/source_constraints_068/code_snapshot/tools/scene_data/quality.py",
+      "sha256": "c846d8a8ac188948cbe1d254ae79386551defe91e941882a61b059b3b7a495cd"
+    }
+  },
+  "passed": true,
+  "issues": [],
+  "components": {
+    "actor/head": {
+      "critical": [
+        {
+          "frame": 0,
+          "states": [
+            "initial"
+          ],
+          "known": true,
+          "passed": true,
+          "coverage": 0.9654545454545455,
+          "iou": 0.6899090515374621
+        },
+        {
+          "frame": 3,
+          "states": [
+            "case/lid_hinge:minimum"
+          ],
+          "known": true,
+          "passed": true,
+          "coverage": 0.9693693693693693,
+          "iou": 0.6906290115532734
+        },
+        {
+          "frame": 17,
+          "states": [
+            "case/lid_hinge:maximum"
+          ],
+          "known": true,
+          "passed": true,
+          "coverage": 0.810566037735849,
+          "iou": 0.7136212624584718
+        },
+        {
+          "frame": 48,
+          "states": [
+            "terminal"
+          ],
+          "known": true,
+          "passed": true,
+          "coverage": 0.7846153846153846,
+          "iou": 0.7517455391776571
+        }
+      ],
+      "weak_frames": [],
+      "empty_source_frames": [],
+      "windows": {
+        "initial": {
+          "frames": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "observed_frames": 6,
+          "coverage": 0.9667955968463998,
+          "iou": 0.6917854816351563
+        },
+        "terminal": {
+          "frames": [
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47,
+            48
+          ],
+          "observed_frames": 10,
+          "coverage": 0.7835925406960758,
+          "iou": 0.7493323568222229
+        }
+      },
+      "thresholds": {
+        "coverage": 0.5,
+        "iou": 0.35
+      }
+    },
+    "case/lid": {
+      "critical": [
+        {
+          "frame": 0,
+          "states": [
+            "initial"
+          ],
+          "known": true,
+          "passed": true,
+          "coverage": 0.9307479224376731,
+          "iou": 0.7887323943661971
+        },
+        {
+          "frame": 3,
+          "states": [
+            "case/lid_hinge:minimum"
+          ],
+          "known": true,
+          "passed": true,
+          "coverage": 0.9379932356257046,
+          "iou": 0.7950310559006211
+        },
+        {
+          "frame": 17,
+          "states": [
+            "case/lid_hinge:maximum"
+          ],
+          "known": true,
+          "passed": true,
+          "coverage": 0.7089585172109444,
+          "iou": 0.6428571428571429
+        },
+        {
+          "frame": 48,
+          "states": [
+            "terminal"
+          ],
+          "known": true,
+          "passed": true,
+          "coverage": 0.7438589124501365,
+          "iou": 0.7263222632226323
+        }
+      ],
+      "weak_frames": [
+        11,
+        12
+      ],
+      "empty_source_frames": [],
+      "windows": {
+        "initial": {
+          "frames": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "observed_frames": 6,
+          "coverage": 0.9375258282088328,
+          "iou": 0.7929865271868632
+        },
+        "terminal": {
+          "frames": [
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47,
+            48
+          ],
+          "observed_frames": 10,
+          "coverage": 0.7450465895035588,
+          "iou": 0.7295402039983354
+        }
+      },
+      "thresholds": {
+        "coverage": 0.5,
+        "iou": 0.5
+      }
+    }
+  },
+  "scope": "Existing semantic component thresholds at deterministic endpoints and angle extrema; whole-clip and visual gates remain required. Empty masks cannot establish visibility or complete occlusion.",
+  "training_accepted": false
+}

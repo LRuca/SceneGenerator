@@ -1,0 +1,91 @@
+{
+  "cases": {
+    "batch_054_open_wooden_chest": {
+      "status": "calibration_constraints_pass",
+      "gates": {
+        "whole_scene": true,
+        "component_average": true,
+        "critical_states": true,
+        "joint_visibility": true,
+        "source_action": true,
+        "proxy_action": true,
+        "optimizer_source_positive": true
+      },
+      "report": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/source_constraints_068/batch_054_open_wooden_chest/calibration.json",
+        "sha256": "8a8af4602df91ab1640b5a1a89e5c08491e42f4ed7d50c3e2c145e8a0839191a"
+      },
+      "inputs": {
+        "scene": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_054_open_wooden_chest/proposed_scene.json",
+          "sha256": "e2dd8d6fa81f633e0b35cefa7e904da12ac2b6b51ffe0b4df3fa57fc153318d0"
+        },
+        "recipe": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_054_open_wooden_chest/recipe.json",
+          "sha256": "58dde8e5dc034807d6f54eae6c3f94b3b6248a59aa7d220977cad8b29cf2b761"
+        }
+      }
+    },
+    "batch_054_open_red_toolbox": {
+      "status": "rejected_joint_calibration",
+      "gates": {
+        "whole_scene": false,
+        "component_average": true,
+        "critical_states": true,
+        "joint_visibility": true,
+        "source_action": true,
+        "proxy_action": true,
+        "optimizer_source_positive": true
+      },
+      "report": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/source_constraints_068/batch_054_open_red_toolbox/calibration.json",
+        "sha256": "4ac689caf510ea265eb37c728a009aa122a8b75abe74fd00804388e479df8876"
+      },
+      "inputs": {
+        "scene": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_054_open_red_toolbox/proposed_scene.json",
+          "sha256": "d262b7387392093284fe69caffecd4666dcb3a9b849cf2e21f80c0c2c126738a"
+        },
+        "recipe": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_054_open_red_toolbox/recipe.json",
+          "sha256": "68eda8cd99b443a051fe408c9fb99d96256818a5a79c0de9f2f5365c13dba480"
+        }
+      }
+    },
+    "batch_057_wan14": {
+      "status": "rejected_joint_calibration",
+      "gates": {
+        "whole_scene": true,
+        "component_average": true,
+        "critical_states": true,
+        "joint_visibility": true,
+        "source_action": true,
+        "proxy_action": false,
+        "optimizer_source_positive": true
+      },
+      "report": {
+        "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/source_constraints_068/batch_057_wan14/calibration.json",
+        "sha256": "be95f733e894f512cccb241ce23163ac10c53e16bf35814987bb286d18d74024"
+      },
+      "inputs": {
+        "scene": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_057_wan14/proposed_scene.json",
+          "sha256": "cf86d9ba34165ce825648102adff641710ad23f53f79ade171f9a67e21a99e63"
+        },
+        "recipe": {
+          "path": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_057_wan14/recipe.json",
+          "sha256": "7b1349adeff1985fd263e7cff948f063b2ffb4320f697404cfd41cdfe5dca218"
+        }
+      }
+    }
+  },
+  "planned_calibrations": 3,
+  "failure": null,
+  "source_calls": 0,
+  "solver_calls": 0,
+  "calibration_fit_calls": 3,
+  "final_fit_calls": 0,
+  "seedance_calls": 0,
+  "proceed_to_full_pipeline": false,
+  "training_accepted": false
+}
