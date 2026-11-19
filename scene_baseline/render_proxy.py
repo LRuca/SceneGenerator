@@ -28,7 +28,7 @@ def main():
         colors={eid:style['albedo'] for eid,style in styles.items()}
         materials={eid:style['material'] for eid,style in styles.items()}
         write_json(p/'semantic_legend.json',dict(policy=POLICY,entities=styles,
-            meaning='Hue identifies entity, saturation/lightness expresses narrative role, broad highlight expresses material. No source textures or measured PBR.',
+            meaning='Scene-joint hues distinguish salient identities; support/background are neutral. Saturation/lightness expresses role, broad highlight expresses material. Agent may declare a hue. No source textures or measured PBR.',
             motion_determines_color=False))
         board=Image.new('RGB',(720,70*len(styles)+30),(28,32,38));draw=ImageDraw.Draw(board)
         for j,(eid,style) in enumerate(styles.items()):

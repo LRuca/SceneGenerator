@@ -17,6 +17,13 @@ sphere head and boxes with knee/waist joints. Fine anatomy and movement belong
 to the downstream text/appearance conditions. Hidden geometry is an explicit
 prior, not measured truth.
 
+Semantic colors are chosen jointly per scene to separate primary actors and key
+props. Support/background surfaces are neutral; agents may explicitly declare
+`semantic_style.hue` in [0,1). Automatic colors are stable for the same roster,
+independent of input order, motion or material. Materials retain broad surface
+cues. This render policy is not a visual acceptance gate. See the fresh-source
+human/cat experiments and controlled color comparison in [075](reviews/batch_075/README_zh.md).
+
 `make_recipes.py --out NEW_DIRECTORY` builds the supported human/container/table
 shot family from one explicit posture declaration. Source text, control text and
 the human proxy must agree. Importing it never writes recipes; existing output
