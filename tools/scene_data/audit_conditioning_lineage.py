@@ -53,13 +53,13 @@ def audit(package,render,out,allow_pending_root=False):
     if review['scene']!=accepted['scene']:raise ValueError('Native render belongs to another accepted scene')
     edges=[];seen=set()
 
-    def reconstruct_native(actual,colors,name):
+    def reconstruct_native(actual,colors,name,materials=None):
         reader=io.get_reader(actual);meta=reader.get_meta_data();reader.close();w,h=meta['size']
         n,H,W=bundle['depth'].shape;A=np.array([[w/W,0,(w/W-1)/2],[0,h/H,(h/H-1)/2],[0,0,1.]])
         frames=[]
         for t in range(n):
             parts=scene_parts(scene,t)
-            frames.append(lit_render(parts,A@bundle['K'][t],bundle['c2w'][t],h,w,scene['ground_normal'],colors,light_right=bundle['c2w'][0,:3,0]))
+            frames.append(lit_render(parts,A@bundle['K'][t],bundle['c2w'][t],h,w,scene['ground_normal'],colors,light_right=bundle['c2w'][0,:3,0],materials=materials))
         fps=float(1/np.median(np.diff(bundle['times_s'])))
         edge=encode_and_compare(frames,actual,out/name,fps);edge['kind']='scene_to_native_render';edges.append(edge)
 
@@ -94,7 +94,7 @@ def audit(package,render,out,allow_pending_root=False):
             reconstruct_native(native,ablation['albedo'],'native_'+str(len(edges)))
         elif mode is None:
             native=render/'identity.mp4'
-            reconstruct_native(native,review['colors'],'native_'+str(len(edges)))
+            reconstruct_native(native,review['colors'],'native_'+str(len(edges)),review.get('materials'))
         else:raise ValueError('Unassessed render-ablation policy: '+str(mode))
         indices=m['timing_adapter']['source_indices']
         if len(indices)!=m['timing_adapter']['output_frames']:raise ValueError('Conditioning frame count differs from declared mapping')

@@ -1,0 +1,19 @@
+{
+  "cases": [
+    "toy_truck_pass_stop",
+    "mechanical_wooden_box_open",
+    "adult_sit_on_bench",
+    "dog_walk_behind_crate"
+  ],
+  "repeats": "Same source RGB only for071 cases, re-run geometry, SAM, initialize, fit if applicable, actual Agent review, package and provider once. No inherited fitted scene.",
+  "fresh_cases": "New72101/72102 sources on Wan14B50steps. Human two-hinge model, animal coarse box. At most one same-source repair each.",
+  "style": "Agent roles primary/key_prop/support and broad material classes; stable hashed entity hue; no motion-based color assignment; material highlight cues are simplified not PBR recovery.",
+  "comparison": "Keep provider adaptive ratio and asset pipeline to avoid adding ratio confound. Prompt adds style explanation. This compares styled condition plus its necessary text, not color-only causal ablation.",
+  "review": "Actual Codex all-frame media review; metrics advisory; no numeric quality vetoes",
+  "counts_budget": {
+    "new_sources": 2,
+    "repeat_sources": 0,
+    "provider_submissions_max": 4
+  },
+  "training_accepted": false
+}

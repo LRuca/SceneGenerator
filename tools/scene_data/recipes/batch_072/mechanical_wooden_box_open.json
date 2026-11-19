@@ -1,0 +1,99 @@
+{
+  "schema": "scene_data.recipe.v1",
+  "source_family": "Independent motorized wooden-box product demonstration; synthetic source, not film footage",
+  "observations": [
+    {
+      "id": "case",
+      "label": "wooden storage box",
+      "query": "wooden box",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "table",
+      "label": "wooden tabletop",
+      "query": "wooden table",
+      "query_frame": 0,
+      "motion": "static",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "lid",
+      "label": "wooden box lid",
+      "query": "box lid",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation",
+      "query_frame_policy": "parent_max_visible_area",
+      "query_parent": "case",
+      "candidate_association": "temporal_fragments_in_parent"
+    }
+  ],
+  "derived_observations": {
+    "base": {
+      "parent": "case",
+      "exclude": "lid"
+    }
+  },
+  "scene_plan": {
+    "entities": [
+      {
+        "id": "case",
+        "label": "hinged box",
+        "representation": "hollow_revolute",
+        "motion": "rigid",
+        "observation": "case",
+        "base_observation": "base",
+        "lid_observation": "lid",
+        "semantic_style": {
+          "role": "primary",
+          "material": "wood",
+          "evidence": "Agent declared from shot intent and broad visible source category; not measured reflectance"
+        }
+      },
+      {
+        "id": "table",
+        "label": "wooden tabletop",
+        "representation": "horizontal_surface",
+        "motion": "static",
+        "observation": "table",
+        "semantic_style": {
+          "role": "support",
+          "material": "wood",
+          "evidence": "Agent declared from shot intent and broad visible source category; not measured reflectance"
+        }
+      }
+    ],
+    "relations": [
+      {
+        "subject": "case",
+        "object": "table",
+        "relation": "supported_by",
+        "evidence": "Declared source support to verify from masks and render"
+      }
+    ]
+  },
+  "appearance": [
+    {
+      "entity": "case",
+      "role": "appearance_only",
+      "largest_component": true
+    },
+    {
+      "entity": "table",
+      "role": "material_only"
+    }
+  ],
+  "id": "mechanical_wooden_box_open",
+  "seed": 71102,
+  "expected_action": "open_hold",
+  "split": "same_source_semantic_style_full_pipeline",
+  "source_prompt": "One continuous realistic product demonstration, fixed medium-wide camera looking slightly down at the front of one rectangular oak storage box on a wooden tabletop. At the start the flat wooden lid is fully closed. A concealed motor slowly raises the lid around its rear hinge during the first half of the shot, revealing an empty dark interior. The lid stops upright and remains open throughout the second half. The base stays stationary on the table; the lid remains attached and does not close again. Keep the entire box and open lid inside the frame with generous margins. A single solid wooden lid, plain oak panels, simple dark hinges, neutral gray background, natural indoor lighting. No people, hands, other objects, camera movement, cuts or zoom.",
+  "downstream_prompt": "生成一个连续4秒的写实产品展示镜头：一只橡木收纳盒放在木桌上，盒盖由隐藏电机缓慢抬起，露出空的深色内部，随后保持打开直到结束。视频1是场面调度草图：带活动盖板的盒体代表同一只收纳盒，平面代表桌面；沿用其构图、相对大小、支撑关系和盒盖运动，盒底保持静止，盒盖始终连接后侧铰链。图片1给出木盒的真实外形与木纹，图片2只给出桌面材质；图片独立提供外观，不提供空间摆放。还原有厚度的木板、盒内空间和自然光影，避免把盒体理解成实心色块。固定相机，无人物、手、额外物体、文字、水印或音频。最终画面不保留代理颜色或草图背景。 代理色是实体身份和主次编码，不是目标物体的真实颜色；弱高光只表示粗材质类别，最终颜色、外形和纹理由外观图片与文字决定。",
+  "source_model": "Wan2.1-T2V-14B",
+  "hinge_evidence_model": "shared_surface"
+}

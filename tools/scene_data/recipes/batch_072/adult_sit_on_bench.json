@@ -1,0 +1,128 @@
+{
+  "schema": "scene_data.recipe.v1",
+  "source_family": "Independent adult sitting on a bench; fresh synthetic source, not film footage",
+  "observations": [
+    {
+      "id": "actor",
+      "label": "adult in green work clothes",
+      "query": "person",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "head",
+      "label": "human head",
+      "query": "human head",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "face",
+      "label": "human face",
+      "query": "human face",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "bench",
+      "label": "low wooden bench",
+      "query": "wooden bench",
+      "query_frame": 0,
+      "motion": "static",
+      "kind": "box",
+      "role": "prop"
+    },
+    {
+      "id": "floor",
+      "label": "floor",
+      "query": "floor",
+      "query_frame": 0,
+      "motion": "static",
+      "kind": "plane",
+      "role": "support"
+    }
+  ],
+  "derived_observations": {
+    "whole_head": {
+      "parent": "head",
+      "exclude": "face",
+      "operation": "union"
+    }
+  },
+  "scene_plan": {
+    "entities": [
+      {
+        "id": "actor",
+        "label": "adult sitting down",
+        "representation": "two_hinge_human",
+        "motion": "rigid",
+        "observation": "actor",
+        "head_observation": "whole_head",
+        "posture": "standing",
+        "facing": "image_right",
+        "root_motion": "stationary",
+        "anchor_center_model": "source_envelope",
+        "anchor_diameter_axis": "maximum",
+        "semantic_style": {
+          "role": "primary",
+          "material": "fabric",
+          "evidence": "Agent declared from shot intent and broad visible source category; not measured reflectance"
+        }
+      },
+      {
+        "id": "bench",
+        "label": "wooden bench",
+        "representation": "box",
+        "motion": "static",
+        "observation": "bench",
+        "semantic_style": {
+          "role": "key_prop",
+          "material": "wood",
+          "evidence": "Agent declared from shot intent and broad visible source category; not measured reflectance"
+        }
+      },
+      {
+        "id": "floor",
+        "label": "floor",
+        "representation": "horizontal_surface",
+        "motion": "static",
+        "observation": "floor",
+        "semantic_style": {
+          "role": "support",
+          "material": "stone",
+          "evidence": "Agent declared from shot intent and broad visible source category; not measured reflectance"
+        }
+      }
+    ],
+    "relations": []
+  },
+  "appearance": [
+    {
+      "entity": "actor",
+      "role": "appearance_only",
+      "largest_component": true
+    },
+    {
+      "entity": "bench",
+      "role": "appearance_only",
+      "largest_component": true
+    },
+    {
+      "entity": "floor",
+      "role": "material_only"
+    }
+  ],
+  "id": "adult_sit_on_bench",
+  "seed": 72101,
+  "expected_action": "sit_hold",
+  "split": "fresh_semantic_style_human_pose",
+  "source_prompt": "One continuous realistic full-body side-view shot, fixed wide camera at adult waist height. One adult wearing a plain green work shirt and dark trousers stands just in front of a low wooden bench, facing to the right. The adult slowly bends their knees and hips and sits down naturally on the bench, then remains seated for the final third of the shot, feet staying on the floor. Show the entire head, torso, legs, feet and bench throughout with generous margins. The bench has a flat wooden seat, no backrest, no armrests. Plain gray indoor studio floor and wall, soft natural light. Exactly one adult and one bench. No camera movement, cuts, extra people or furniture.",
+  "downstream_prompt": "生成连续4秒的写实全身侧面镜头：穿绿色工装上衣、深色长裤的成年人朝画面右侧，屈膝弯腰坐到身后的矮木凳上，然后保持坐姿，双脚接地。视频1中球头和相连盒体代表同一人，独立低盒体代表木凳，平面代表地面；沿用人的位置、身体粗占位、头部路径、膝腰弯曲趋势及与凳子的关系。图片1只提供人物外观与服装，图片2提供木凳外形，图片3提供地面材质。生成人体自然比例、手臂和双腿、平衡动作及真实坐下接触；相连盒体不是衣服或身体的最终形状。固定相机，完整人物保持在画面内，不添加人或物体，不保留代理块、文字或水印，无音频。 代理色是实体身份和主次编码，不是目标物体的真实颜色；弱高光只表示粗材质类别，最终颜色、外形和纹理由外观图片与文字决定。",
+  "source_model": "Wan2.1-T2V-14B"
+}

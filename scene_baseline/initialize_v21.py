@@ -196,6 +196,7 @@ def initialize(plan_path,out):
             note['priors']=['unobserved transverse extent uses conservative depth-quantile initialization; requires spatial review']
         else:raise ValueError('Unsupported representation '+rep)
         entity=dict(id=eid,label=spec['label'],motion=motion,parts=parts,entity_to_world=T.tolist(),observed=q.any((1,2)).tolist(),renderable=[True]*n,fit_constraints={'lock_yaw':True},initialization=note)
+        if 'semantic_style' in spec:entity['semantic_style']=copy.deepcopy(spec['semantic_style'])
         entity['fit_constraints'].update(spec.get('fit_constraints',{}))
         if rep=='two_hinge_human':
             entity['fit_constraints']['lock_shape']=True

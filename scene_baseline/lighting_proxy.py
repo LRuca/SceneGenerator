@@ -1,7 +1,7 @@
 """Fixed world light and soft ray-cast shadows. No depth/pose/geometry edits."""
 import numpy as np
 from scene_baseline.geometry import render_parts,rays,ray_interval
-def render(parts,K,c2w,h,w,up,colors=None,light_right=None):
+def render(parts,K,c2w,h,w,up,colors=None,light_right=None,materials=None):
     depth,labels=render_parts(parts,K,c2w,h,w);origin,dirs=rays(K,c2w,h,w)
     hit=np.flatnonzero(np.isfinite(depth.ravel()));world=origin+dirs[hit]*depth.ravel()[hit,None]
     normals=np.zeros_like(world);owner=labels.ravel()[hit]
@@ -32,5 +32,16 @@ def render(parts,K,c2w,h,w,up,colors=None,light_right=None):
     shade=(.50+.47*diffuse)*(1-.25*shadow)
     frame=np.full((h*w,3),[43.,48.,57.])
     albedo=np.array([(colors or {}).get(parts[j]["entity_id"],[245,245,245]) for j in owner])
-    frame[hit]=albedo*shade[:,None]
+    surface=albedo*shade[:,None]
+    if materials:
+        from .semantic_style import MATERIALS
+        view=origin-world;view/=np.linalg.norm(view,axis=1,keepdims=True).clip(1e-9)
+        halfway=view+light;halfway/=np.linalg.norm(halfway,axis=1,keepdims=True).clip(1e-9)
+        ndh=np.abs((normals*halfway).sum(1))
+        params=np.array([MATERIALS[materials.get(parts[j]['entity_id'],'neutral')] for j in owner])
+        # Broad sheen remains readable on coarse box faces; the narrow lobe
+        # alone often disappears after video quantization at this resolution.
+        specular=params[:,0]*(.15*ndh+.85*np.power(ndh,params[:,1]))*(1-shadow)
+        surface=surface+255*specular[:,None]
+    frame[hit]=surface
     return frame.reshape(h,w,3).clip(0,255).astype("uint8")

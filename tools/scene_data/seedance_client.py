@@ -50,6 +50,8 @@ def validate_package(root,require_approval=True):
         assets.append((root/'action_preservation.json',manifest['action_preservation']))
     if 'foreground_exclusion' in manifest:
         assets.append((root/'foreground_exclusion.json',manifest['foreground_exclusion']))
+    if 'semantic_legend' in manifest:
+        assets.append((root/'semantic_legend.json',manifest['semantic_legend']))
     names = []
     for item in manifest['references']:
         name = Path(item['file']['path']).name

@@ -21,11 +21,25 @@ def main():
         else:colors[e['id']]=[205,205,205]
         if e['id']=='water':colors[e['id']]=[65,85,105]
         if e['id']=='pier':colors[e['id']]=[235,235,235]
+    from .semantic_style import resolve,POLICY
+    styles=resolve(s['entities']);materials=None
+    if styles:
+        if set(styles)!={e['id'] for e in s['entities']}:raise ValueError('Declare semantic style for every entity in a styled scene')
+        colors={eid:style['albedo'] for eid,style in styles.items()}
+        materials={eid:style['material'] for eid,style in styles.items()}
+        write_json(p/'semantic_legend.json',dict(policy=POLICY,entities=styles,
+            meaning='Hue identifies entity, saturation/lightness expresses narrative role, broad highlight expresses material. No source textures or measured PBR.',
+            motion_determines_color=False))
+        board=Image.new('RGB',(720,70*len(styles)+30),(28,32,38));draw=ImageDraw.Draw(board)
+        for j,(eid,style) in enumerate(styles.items()):
+            y=20+j*70;draw.rectangle((15,y,75,y+45),fill=tuple(style['albedo']))
+            draw.text((90,y+4),f"{eid}: {style['role']} / {style['material']}",fill='white')
+        board.save(p/'semantic_legend.jpg')
     white=[];colored=[];panels=[];diagnostics=[]
     for t in frames:
         parts=scene_parts(s,int(t));camera=a['c2w'][t]
         pure=lit_render(parts,K[t],camera,h,w,s['ground_normal'],light_right=a['c2w'][0,:3,0])
-        identity=lit_render(parts,K[t],camera,h,w,s['ground_normal'],colors,light_right=a['c2w'][0,:3,0])
+        identity=lit_render(parts,K[t],camera,h,w,s['ground_normal'],colors,light_right=a['c2w'][0,:3,0],materials=materials)
         depth,labels=render_parts(parts,K[t],camera,h,w)
         pix={e['id']:int(sum(np.count_nonzero(labels==j) for j,part in enumerate(parts) if part['entity_id']==e['id'])) for e in s['entities']}
         diagnostics.append(dict(frame=int(t),visible_pixels=pix))
@@ -40,7 +54,7 @@ def main():
             iio.mimwrite(p/(name+'.mp4'),video,fps=fps,codec='libx264',macro_block_size=1,quality=8)
     picks=np.unique(np.linspace(0,len(panels)-1,min(7,len(panels))).round().astype(int))
     Image.fromarray(np.concatenate([panels[t] for t in picks],axis=0)).save(p/'contact.jpg')
-    write_json(p/'render_review.json',dict(scene=reference(args.scene),frames=diagnostics,colors=colors,automatic_acceptance=False,conditioning_video_contains_annotations=False,source_fps=16,source_duration_s=n/16))
+    write_json(p/'render_review.json',dict(scene=reference(args.scene),frames=diagnostics,colors=colors,materials=materials,style_policy=POLICY if styles else 'legacy_motion_palette',automatic_acceptance=False,conditioning_video_contains_annotations=False,source_fps=16,source_duration_s=n/16))
     print('RENDERED',p,flush=True)
 
 
