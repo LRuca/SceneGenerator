@@ -18,14 +18,19 @@ def build_recipes(posture='seated'):
     for eid,label,query,frame in [
         ('actor','adult person','person',0),('case','hinged case','case',0),
         ('table','wooden tabletop','wooden table',0),('head','human head','human head',0),
-        ('lid','case lid','lid',24),
+        ('lid','case lid','lid',24),('face','human face','human face',0),
     ]:
         observations.append(dict(id=eid,label=label,query=query,query_frame=frame,
                                  motion='static' if eid=='table' else 'rigid_dynamic',
                                  kind='box',role='observation'))
+    # Restore the already deployed observation strategies in newly built shots.
+    # Fixed midpoint queries and hair-only head masks are not complete evidence.
+    lid=next(item for item in observations if item['id']=='lid')
+    lid.update(query_frame_policy='parent_max_visible_area',query_parent='case',
+               candidate_association='temporal_fragments_in_parent')
     scene={'entities':[
         dict(id='actor',label=posture+' adult',representation='two_hinge_human',motion='rigid',
-             observation='actor',head_observation='head',posture=posture,facing='camera'),
+             observation='actor',head_observation='whole_head',posture=posture,facing='camera'),
         dict(id='case',label='hinged box',representation='hollow_revolute',motion='rigid',
              observation='case',base_observation='base',lid_observation='lid'),
         dict(id='table',label='wooden tabletop',representation='horizontal_surface',
@@ -37,7 +42,8 @@ def build_recipes(posture='seated'):
              evidence='Declared actor behind case; verify observed ownership and render'),
     ]}
     base=dict(schema='scene_data.recipe.v1',source_family='hinged-container transfer benchmark',
-              observations=observations,derived_observations={'base':{'parent':'case','exclude':'lid'}},
+              observations=observations,derived_observations={'base':{'parent':'case','exclude':'lid'},
+              'whole_head':{'parent':'head','exclude':'face','operation':'union'}},
               scene_plan=scene,source_prompt_policy='semantic_hinged_action',
               appearance=[dict(entity='actor',role='appearance_only',exclude_masks=['case'],largest_component=True,frame=0),
                           dict(entity='case',role='appearance_only',exclude_masks=['actor'],largest_component=True,frame=0),

@@ -50,7 +50,8 @@ def plan(recipe,run_dir):
  return d
 
 def main():
- ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');ap.add_argument('--reuse-observations',action='store_true');ap.add_argument('--stage',choices=['source','geometry','masks','model','package'],required=True);a=ap.parse_args()
+ ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');reuse=ap.add_mutually_exclusive_group();reuse.add_argument('--reuse-observations',action='store_true');reuse.add_argument('--reuse-geometry',action='store_true');ap.add_argument('--stage',choices=['source','geometry','masks','model','package'],required=True);a=ap.parse_args()
+ if (a.reuse_geometry or a.reuse_observations) and not a.reuse_source:ap.error('Geometry/observation reuse requires --reuse-source')
  recipe=json.loads(Path(a.recipe).read_text());out=Path(a.out).resolve()
  if recipe.get('source_prompt_policy'):
   if recipe['source_prompt_policy']=='semantic_rigid_move_hold':
@@ -94,6 +95,9 @@ def main():
    files=['rgb.npy','run.json','rgb.mp4','rgb_contact.jpg']
    for name in files:(run_dir/name).symlink_to(origin/name)
    write(out/'source_reuse.json',{'origin':str(origin),'files':{name:ref(origin/name) for name in files},'scope':'immutable source video reuse; no fitted scene inherited'})
+   if a.reuse_geometry:
+    from reuse_geometry import link_geometry
+    link_geometry(origin,run_dir,out,GAFU)
    if a.reuse_observations:
     previous=json.loads((origin.parent/'recipe.json').read_text())
     if previous['observations']!=recipe['observations']:raise ValueError('Observation specification changed; cannot reuse parsed artifacts')

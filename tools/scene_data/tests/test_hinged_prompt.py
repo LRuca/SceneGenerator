@@ -12,6 +12,20 @@ from hinged_prompt import compile_source,compile_control
 
 
 class SemanticHingeTests(unittest.TestCase):
+    def test_new_shots_keep_component_observability_and_complete_head_bindings(self):
+        for recipe in make_recipes.build_recipes():
+            observations={item['id']:item for item in recipe['observations']}
+            actor=recipe['scene_plan']['entities'][0]
+            lid=observations['lid']
+            self.assertEqual(lid['query_frame_policy'],'parent_max_visible_area')
+            self.assertEqual(lid['query_parent'],'case')
+            self.assertEqual(lid['candidate_association'],'temporal_fragments_in_parent')
+            self.assertEqual(observations['face']['query'],'human face')
+            head=recipe['derived_observations'][actor['head_observation']]
+            self.assertEqual(head,{'parent':'head','exclude':'face','operation':'union'})
+            self.assertEqual(compile_source(recipe),recipe['source_prompt'])
+            self.assertEqual(compile_control(recipe),recipe['downstream_prompt'])
+
     def test_declared_posture_drives_both_prompts_and_proxy_for_each_action(self):
         for posture,verb in [('seated','sits'),('standing','stands'),('crouching','crouches')]:
             for recipe in make_recipes.build_recipes(posture):

@@ -9,7 +9,8 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 
 def main():
- ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');ap.add_argument('--reuse-observations',action='store_true');ap.add_argument('--resume',action='store_true');a=ap.parse_args()
+ ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');reuse=ap.add_mutually_exclusive_group();reuse.add_argument('--reuse-observations',action='store_true');reuse.add_argument('--reuse-geometry',action='store_true');ap.add_argument('--resume',action='store_true');a=ap.parse_args()
+ if (a.reuse_geometry or a.reuse_observations) and not a.reuse_source:ap.error('Geometry/observation reuse requires --reuse-source')
  a.recipe=str(Path(a.recipe).resolve());recipe=json.loads(Path(a.recipe).read_text());out=Path(a.out).resolve()
  from runner import GAFU
  if not out.is_relative_to(GAFU):raise ValueError('Output outside workspace')
@@ -23,11 +24,13 @@ def main():
  artifacts={'source':run/'run.json','geometry':run/'geometry/manifest.json','masks':run/'sam/summary.json','model':out/'result.json'}
  for stage,artifact in artifacts.items():
   if artifact.exists():
-   if not a.resume and not (a.reuse_observations and stage in ('geometry','masks') and (out/'observation_reuse.json').exists()):raise FileExistsError('Existing artifact; use --resume or a new revision')
+   geometry_reused=a.reuse_geometry and stage=='geometry' and (out/'geometry_reuse.json').exists()
+   if not a.resume and not geometry_reused and not (a.reuse_observations and stage in ('geometry','masks') and (out/'observation_reuse.json').exists()):raise FileExistsError('Existing artifact; use --resume or a new revision')
    print('RESUME',stage,flush=True);continue
   command=[sys.executable,str(runtime_root/'runner.py'),'--recipe',a.recipe,'--out',str(out),'--stage',stage]
   if stage=='source' and a.reuse_source:command+=['--reuse-source',a.reuse_source]
   if stage=='source' and a.reuse_observations:command+=['--reuse-observations']
+  if stage=='source' and a.reuse_geometry:command+=['--reuse-geometry']
   try:
    with (logs/(stage+'.log')).open('x') as log:
     print('RUN',stage,flush=True);subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,check=True,cwd=snapshot,env=stage_env)
