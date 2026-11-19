@@ -1,0 +1,22 @@
+{
+  "hypothesis": "A thin lid and its midplane hinge may confound thickness with opening angle. First test whether changing only thickness and the contact convention can explain the closed-state silhouette, without changing source, camera, root, base, head or scale.",
+  "inputs": ["batch_054/open_wooden_chest", "batch_054/open_red_toolbox", "batch_057/wan14"],
+  "fixed": ["all source RGB, geometry and mask bytes", "all fitted scenes and original results", "camera and all entity transforms", "base dimensions, lid width and length", "head geometry and pose", "existing silhouette/depth objective weights", "existing semantic quality thresholds"],
+  "forward_hypotheses": {
+    "frames": "first, integer midpoint, final; identical selection for every case",
+    "angles_deg": "0 to 175 inclusive in 2.5 degree steps, identical to initializer",
+    "lid_thickness_to_base_height": [0.05, 0.1, 0.2, 0.4, 0.8, 1.0],
+    "additional_baseline": "each original estimated thickness, retained exactly",
+    "pivot": ["unchanged legacy midplane", "lower rear edge on base rim, closed underside contacts rim"],
+    "evaluation": "component-alone convex silhouette and original robust depth distance; record terms separately and retain the entire landscape"
+  },
+  "quality_change": "Supplement clip-average agreement with deterministic endpoints and first/last angle-extremum frames using unchanged semantic thresholds. Report all weak frames and phase windows. Missing/empty key-state masks are unresolved. Recompute bound evidence before packaging.",
+  "stop_rule": "One read-only audit per existing case. Do not apply any best per-case thickness or angle, refit scenes, regenerate observations or source, or submit to provider. If thickness/contact alone cannot explain the masks, retain failure and identify the next geometric factor from evidence.",
+  "limitations": ["This bounded diagnostic does not estimate true geometry or prove a transferable repair.", "Three diagnostic states cannot certify a whole temporal sequence.", "Component IoU alone cannot establish correct source head occlusion."],
+  "source_generation_calls": 0,
+  "geometry_prediction_calls": 0,
+  "segmentation_calls": 0,
+  "fitting_calls": 0,
+  "seedance_calls": 0,
+  "training_accepted": false
+}

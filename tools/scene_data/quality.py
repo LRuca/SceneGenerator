@@ -89,6 +89,60 @@ def component_contract(summary):
     return {'passed':not issues,'issues':issues,'scope':'fixed semantic thresholds; visual source topology/action review still required'}
 
 
+def component_state_contract(frames,frame_count,expected_components,angle_sequences=None):
+    """Apply existing part thresholds at endpoints and observed motion extrema.
+
+    This supplements, rather than replaces, the whole-clip gate. Key states are
+    selected mechanically from the timeline; callers cannot nominate good frames.
+    Missing/empty evidence is unresolved, never a zero-error observation.
+    """
+    if not isinstance(frame_count,int) or frame_count<1:raise ValueError('Invalid frame count')
+    expected=set(expected_components)
+    states={0:['initial'],frame_count-1:['terminal']}
+    for name,sequence in (angle_sequences or {}).items():
+        if len(sequence)!=frame_count or not all(math.isfinite(x) for x in sequence):raise ValueError('Invalid state timeline')
+        for label,value in [('minimum',min(sequence)),('maximum',max(sequence))]:
+            # Both ends of a plateau matter; no best-frame selection within it.
+            indices=[i for i,x in enumerate(sequence) if x==value]
+            for t in {indices[0],indices[-1]}:states.setdefault(t,[]).append(name+':'+label)
+    lookup={};issues=[]
+    for row in frames:
+        key=row['entity']+'/'+row['component'];t=row['frame']
+        if not isinstance(t,int) or not 0<=t<frame_count:raise ValueError('Component frame outside timeline')
+        if (key,t) in lookup:raise ValueError('Duplicate component frame')
+        for field in ['coverage','iou']:
+            if not math.isfinite(row[field]) or not 0<=row[field]<=1:raise ValueError('Invalid component agreement')
+        lookup[key,t]=row
+    report={}
+    for key in sorted(expected):
+        missing=[t for t in range(frame_count) if (key,t) not in lookup]
+        if missing:issues.append(dict(component=key,reason='missing_component_frames',frames=missing))
+        part=key.rsplit('/',1)[-1];minimum_iou={'head':.35,'lid':.5}.get(part,.35)
+        weak=[];empty=[];critical=[]
+        for t in range(frame_count):
+            row=lookup.get((key,t))
+            if row is None:continue
+            known=row.get('source_pixels',0)>0
+            passed=known and row['coverage']>=.5 and row['iou']>=minimum_iou
+            if not known:empty.append(t)
+            elif not passed:weak.append(t)
+            if t in states:
+                critical.append(dict(frame=t,states=states[t],known=known,passed=passed,
+                                     coverage=row['coverage'],iou=row['iou']))
+                if not passed:issues.append(dict(component=key,frame=t,states=states[t],reason='insufficient_key_state_evidence' if not known else 'key_state_render_disagreement'))
+        windows={}
+        for name,indices in [('initial',range(min(frame_count,max(2,frame_count//8)))),
+                             ('terminal',range(max(0,frame_count-max(3,math.ceil(frame_count*.2))),frame_count))]:
+            rows=[lookup[key,t] for t in indices if (key,t) in lookup and lookup[key,t].get('source_pixels',0)>0]
+            windows[name]=dict(frames=list(indices),observed_frames=len(rows),
+                               **{field:statistics.mean(r[field] for r in rows) if rows else None for field in ['coverage','iou']})
+        report[key]=dict(critical=critical,weak_frames=weak,empty_source_frames=empty,windows=windows,
+                         thresholds=dict(coverage=.5,iou=minimum_iou))
+    if not expected:issues.append(dict(reason='missing_declared_components'))
+    return dict(passed=not issues,issues=issues,components=report,
+                scope='Existing semantic component thresholds at deterministic endpoints and angle extrema; whole-clip and visual gates remain required. Empty masks cannot establish visibility or complete occlusion.')
+
+
 def framing_contract(reference,generated,min_known_fraction=.8):
     """A center/area match cannot excuse newly cropped source-visible objects.
 

@@ -179,6 +179,12 @@ def main():
   write(out/'action_preservation.json',action_preservation)
   expected_components=[e['id']+'/'+part for e in s['entities'] for part in e.get('component_observations',{})]
   geometry_quality=geometry_contract(component['summary'],independent_review['issues'],independent_review['after']['per_entity'],expected_components)
+  if expected_components:
+   from component_states import evaluate as evaluate_states
+   state_quality=evaluate_states(out/'fit/scene.json',out/'components.json');write(out/'component_states.json',state_quality)
+   geometry_quality['critical_states']=ref(out/'component_states.json')
+   geometry_quality['passed']=geometry_quality['passed'] and state_quality['passed']
+   if not state_quality['passed']:geometry_quality['issues'].append({'reason':'component_key_state_mismatch'})
   if not expected_components:
    from audit_projection import audit
    projection=audit(out/'fit/scene.json',out/'plan.json');write(out/'projection_quality.json',projection)
@@ -196,6 +202,12 @@ def main():
   action_gate=validate_gate(out,result)
   current_review=json.loads((out/'review/review.json').read_text())
   if not geometry_contract(result['components'],current_review['issues'],current_review['after']['per_entity'],result.get('expected_components'))['passed']:raise ValueError('Component or joint ownership quality not passed')
+  if result.get('expected_components'):
+   from component_states import evaluate as evaluate_states
+   state_binding=result['geometry_quality'].get('critical_states')
+   if not state_binding or state_binding!=ref(out/'component_states.json'):raise ValueError('Missing or changed component state gate; create a new revision')
+   state_quality=json.loads((out/'component_states.json').read_text())
+   if state_quality!=evaluate_states(out/'fit/scene.json',out/'components.json') or not state_quality['passed']:raise ValueError('Component state gate failed or evidence changed')
   if result.get('expected_components')==[]:
    projection_binding=result['geometry_quality'].get('source_proxy_projection')
    if not projection_binding or projection_binding!=ref(out/'projection_quality.json'):raise ValueError('Missing or changed source-proxy projection gate; create a new revision')
