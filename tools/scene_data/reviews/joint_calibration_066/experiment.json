@@ -1,0 +1,27 @@
+{
+  "hypothesis": "064 attributes most table errors to fixed base projection;065near-envelope translation removes table errors but breaks frozen lid/head relations. Test simultaneous shared-root/support/human calibration with the assembly hinge newly unlocked, rather than sequential root movement with frozen state.",
+  "inputs": [
+    {
+      "scene": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_054_open_wooden_chest/proposed_scene.json",
+      "recipe": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_054_open_wooden_chest/recipe.json"
+    },
+    {
+      "scene": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_054_open_red_toolbox/proposed_scene.json",
+      "recipe": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_054_open_red_toolbox/recipe.json"
+    },
+    {
+      "scene": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_057_wan14/proposed_scene.json",
+      "recipe": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_057_wan14/recipe.json"
+    }
+  ],
+  "fixed": [
+    "Use063original proposed roots/states, not065translated counterfactuals",
+    "all source/raw geometry/masks/semantic priors/part dimensions/support orientation",
+    "same existing400-step calibration optimizer:resolution96,lr.002,depth_order20,all other weights unchanged",
+    "same represented-human and support variables as original root-only calibration",
+    "unchanged source/proxy action, whole-scene, component, critical-state and20/.12joint visibility gates"
+  ],
+  "change": "Only unlock the observed assembly joint during existing shared-root calibration. Keep one root/shape/hinge topology; independently reconstruct resulting local transforms from original pivot/axis and fitted angles.",
+  "stop_rule": "One coupled400-step calibration per fixed input. No restart, alternate initialization, weight/threshold search, final1000-step fit, package, source/parser/provider calls. Reject actual-action, geometry, contact or joint-visibility failures before a proposal could be frozen. Local success is not training acceptance or new-source transfer.",
+  "training_accepted": false
+}
