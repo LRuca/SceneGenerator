@@ -17,7 +17,9 @@ def evaluate(scene_path,width=160,frames=None):
     for t in selected:
         parts=scene_parts(s,t);depth,labels=render_parts(parts,A@a['K'][t],a['c2w'][t],h,width)
         owner=np.full((h,width),-1,int)
-        for j,p in enumerate(parts):owner[labels==j]=ids.index(p['entity_id'])
+        for j,p in enumerate(parts):
+            # Layout planes are source-region hypotheses, not fake instance masks.
+            owner[labels==j]=ids.index(p['entity_id']) if p['entity_id'] in ids else -2
         truth=np.stack([np.asarray(Image.fromarray(mask[t]).resize((width,h),Image.Resampling.NEAREST),bool) for mask in masks]);unambiguous=truth.sum(0)==1
         for j,eid in enumerate(ids):
             target=truth[j]&unambiguous;pred=owner==j

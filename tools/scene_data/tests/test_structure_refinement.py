@@ -1,0 +1,97 @@
+"""Behavioral regressions for shared perspective, voids and source binding."""
+import copy
+import itertools
+import tempfile
+import unittest
+from pathlib import Path
+import numpy as np
+from scipy.spatial.transform import Rotation
+from scene_baseline.structure_refinement import (SCHEMA, validate, fit_assembly,
+    layout_surface, camera_arrays, project, prepare_camera)
+from scene_baseline.geometry import scene_parts, render_parts
+from scene_baseline.storage import reference
+
+
+def cameras(moving=False):
+    n,h,w=5,96,128
+    K=np.repeat(np.array([[120.,0,63.5],[0,120.,47.5],[0,0,1.]])[None],n,0)
+    pose=np.repeat(np.eye(4)[None],n,0)
+    if moving:pose[:,0,3]=np.linspace(-.25,.25,n)
+    return dict(depth=np.full((n,h,w),4.),K=K,c2w=pose,rgb=np.zeros((n,h,w,3)),times_s=np.arange(n)/12)
+
+
+class StructureTests(unittest.TestCase):
+    def test_oriented_shared_box_recovers_faces_across_moving_camera(self):
+        a=cameras(moving=True);up=np.array([0.,-1.,0.])
+        base=np.diag([1.,-1.,-1.]);R=base@Rotation.from_euler('y',.6).as_matrix()
+        size=np.array([1.6,.9,.8]);center=np.array([.05,.25,4.])
+        local=np.array(list(itertools.product([-.5,.5],repeat=3)))
+        keys=[]
+        for t in [0,2,4]:
+            uv=(project((local*size)@R.T+center,a,t)+.5)/[128,96]
+            keys.append(dict(frame=t,evidence='Synthetic known projected corners',corners=[dict(local=v.tolist(),uv=p.tolist()) for v,p in zip(local,uv)]))
+        spec=dict(entity='object',orientation='upright',evidence='synthetic',keyframes=keys,
+                  parts=[dict(id='body',kind='box',center=[0,0,0],size=[1,1,1])])
+        old=dict(id='object',motion='static',initialization={},entity_to_world=[np.eye(4).tolist()])
+        fitted,report=fit_assembly(old,spec,a,up,{})
+        self.assertLess(report['corner_rms_px'],.15)
+        self.assertGreater(abs(report['yaw_radians']),.2)
+        self.assertEqual(len(fitted['entity_to_world']),1)
+        p0=project((local*report['world_size'])@np.asarray(fitted['entity_to_world'])[0,:3,:3].T+np.asarray(fitted['entity_to_world'])[0,:3,3],a,0)
+        p4=project((local*report['world_size'])@np.asarray(fitted['entity_to_world'])[0,:3,:3].T+np.asarray(fitted['entity_to_world'])[0,:3,3],a,4)
+        self.assertGreater(np.mean(np.linalg.norm(p4-p0,axis=1)),10)
+
+    def test_hollow_parts_leave_real_center_ray_open(self):
+        # A four-wall assembly must not be rendered as its enclosing box.
+        a=cameras();pose=np.eye(4);pose[:3,3]=[0,0,4]
+        parts=[]
+        for center,size in [([-.45,0,0],[.1,1,1]),([.45,0,0],[.1,1,1]),([0,-.45,0],[.8,.1,1]),([0,.45,0],[.8,.1,1])]:
+            M=np.eye(4);M[:3,:3]=np.diag(size);M[:3,3]=center
+            parts.append(dict(id=str(len(parts)),kind='box',canonical_to_entity=M.tolist()))
+        scene=dict(entities=[dict(id='frame',motion='static',parts=parts,entity_to_world=[pose.tolist()],renderable=[True]*5)])
+        depth,labels=render_parts(scene_parts(scene,0),a['K'][0],a['c2w'][0],96,128)
+        self.assertEqual(labels[48,64],-1)
+        self.assertGreater(np.sum(labels>=0),0)
+
+    def test_ground_plane_uses_depth_and_preserves_source_arrays(self):
+        a=cameras();h,w=a['depth'].shape[1:]
+        yy,xx=np.mgrid[:h,:w];rays=np.stack([(xx-63.5)/120,(yy-47.5)/120,np.ones_like(xx)],-1)
+        # Plane y=.8. Only bottom region has positive intersections.
+        z=.8/np.maximum(rays[:,:,1],.001)
+        a['depth'][:]=z
+        original=a['depth'].copy()
+        spec=dict(id='floor',role='ground',evidence='synthetic lower image floor',
+                  regions=[dict(frame=0,polygon=[[.05,.65],[.95,.65],[.95,.98],[.05,.98]])])
+        entity,normal,report=layout_surface(spec,a,np.zeros_like(a['depth'],bool),np.array([0.,-1.,0.]),{})
+        self.assertGreater(normal@np.array([0.,-1.,0.]),.999)
+        self.assertEqual(entity['initialization']['evidence_contract'],'source_regions_not_instance_masks')
+        self.assertTrue(np.array_equal(a['depth'],original))
+
+    def test_fixed_camera_is_explicit_and_preserves_dynamic_projection(self):
+        a=cameras(moving=True);original=copy.deepcopy(a)
+        roots=np.repeat(np.eye(4)[None],5,0);roots[:,:3,3]=[0,0,4]
+        scene=dict(entities=[dict(id='actor',motion='rigid',entity_to_world=roots.tolist())])
+        spec=dict(mode='fixed',evidence='Synthetic fixed-camera declaration',static_regions=[])
+        updated,derived,_=prepare_camera(scene,a,spec,dict(path='evidence',sha256='hash'))
+        self.assertTrue(np.array_equal(a['c2w'],original['c2w']))
+        for t in range(5):
+            before=project(roots[t:t+1,:3,3],a,t)
+            after=project(np.asarray(updated['entities'][0]['entity_to_world'])[t:t+1,:3,3],derived,t)
+            np.testing.assert_allclose(before,after)
+        malformed=copy.deepcopy(updated['camera_model']);malformed['c2w'][0][0][0]=2
+        with self.assertRaises(ValueError):camera_arrays(a,malformed)
+
+    def test_cross_source_and_missing_background_evidence_rejected(self):
+        with tempfile.TemporaryDirectory() as root:
+            source=Path(root)/'source.mp4';source.write_bytes(b'one')
+            doc=dict(schema=SCHEMA,geometry=dict(path='geometry',sha256='same'),source_video=reference(source),
+                image_hw=[96,128],coordinate_space='normalized_image_edges',reviewer='test',analysis='synthetic',
+                camera=dict(mode='estimated',evidence='moving'),layout=[],shapes=[])
+            validate(doc,doc['geometry'],source,(5,96,128),set())
+            source.write_bytes(b'other')
+            with self.assertRaises(ValueError):validate(doc,doc['geometry'],source,(5,96,128),set())
+            doc['source_video']=reference(source);doc['camera']['mode']='fixed'
+            with self.assertRaises(ValueError):validate(doc,doc['geometry'],source,(5,96,128),set())
+
+
+if __name__=='__main__':unittest.main()

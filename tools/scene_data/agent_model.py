@@ -7,7 +7,7 @@ FIT_STEPS=160
 FIT_RESOLUTION=64
 
 
-def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,interaction_hypotheses=None):
+def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,interaction_hypotheses=None,structure_hypotheses=None):
     from runner import plan,run,GF,binding
     from scene_baseline.initialize_v21 import initialize
     from scene_baseline.fit_scene_v21 import fit
@@ -28,6 +28,15 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     def finish():
         write(out/'result.json',result);prepare(out,recipe,result,run_dir,revision_parent)
         print('AGENT REVIEW REQUIRED',out,flush=True)
+    if structure_hypotheses:
+        supplied=Path(structure_hypotheses).read_bytes();saved_structure=out/'structure_hypotheses.json'
+        if saved_structure.exists() and saved_structure.read_bytes()!=supplied:raise ValueError('Structure hypotheses changed; use a new revision')
+        if not saved_structure.exists():saved_structure.write_bytes(supplied)
+        from scene_baseline.structure_refinement import validate as validate_structure
+        from scene_baseline.contracts import load_bundle
+        _,geometry=load_bundle(run_dir/'geometry/manifest.json')
+        validate_structure(json.loads(supplied),ref(run_dir/'geometry/manifest.json'),run_dir/'rgb.mp4',
+                           geometry['depth'].shape,{e['id'] for e in recipe['scene_plan']['entities']})
     if interaction_hypotheses:
         supplied=Path(interaction_hypotheses).read_bytes();saved_interactions=out/'interaction_hypotheses.json'
         if saved_interactions.exists() and saved_interactions.read_bytes()!=supplied:
@@ -79,17 +88,29 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     selected=[e['id'] for e in scene['entities'] if not e['initialization'].get('spatial_hypotheses') and
               (e['initialization']['representation']=='two_hinge_human'
               or (e['motion']!='static' and e['initialization']['representation']=='box'))]
-    coarse=out/('occupancy_fit' if interaction_hypotheses else 'fit')
+    coarse=out/('occupancy_fit' if interaction_hypotheses or structure_hypotheses else 'fit')
     if selected:
         fit(source,coarse,steps=FIT_STEPS,resolution=FIT_RESOLUTION,device='cuda',lr=.002,
             entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.})
     else:
         coarse.mkdir();write(coarse/'scene.json',scene)
         write(coarse/'report.json',dict(scope='Coarse proxy; spatial-hypothesis entities use their joint temporal/reprojection solve, not fragment surface fitting',steps=0))
+    if structure_hypotheses:
+        from scene_baseline.structure_refinement import refine as refine_structure
+        structural=refine_structure(coarse/'scene.json',saved_structure,run_dir/'rgb.mp4',out/'structure')
+        result['structure_policy']='source_bound_layout_oriented_assemblies_v1'
+    else:structural=coarse/'scene.json'
     if interaction_hypotheses:
         from scene_baseline.interaction_refinement import refine
-        refine(coarse/'scene.json',saved_interactions,out/'recipe.json',run_dir/'rgb.mp4',out/'fit',steps=FIT_STEPS)
+        refine(structural,saved_interactions,out/'recipe.json',run_dir/'rgb.mp4',out/'fit',steps=FIT_STEPS)
         result['interaction_policy']='prompt_assessed_source_positive_group_refinement_v1'
+    elif structure_hypotheses:
+        import shutil
+        target=out/'fit';target.mkdir(exist_ok=True)
+        shutil.copyfile(structural,target/'scene.json')
+    if structure_hypotheses:
+        from scene_baseline.structure_refinement import feedback as structure_feedback
+        structure_feedback(out/'fit/scene.json',out/'structure/report.json',out/'structure_feedback')
     review(source,out/'fit/scene.json',out/'review')
     evaluate(out/'fit/scene.json',out/'components.json')
     run(GF,'-m','scene_baseline.render_proxy','--scene',out/'fit/scene.json','--out',out/'render','--width',256)

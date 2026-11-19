@@ -1,0 +1,361 @@
+"""Source-bound layout planes and oriented primitive assemblies.
+
+The Agent declares image evidence and topology. This module estimates world
+parameters; it neither chooses semantic structure nor accepts visual quality.
+Source arrays/masks remain immutable. Background planes have separate evidence.
+"""
+import copy
+import time
+import numpy as np
+from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
+from .storage import read_json, reference, verify, write_json, new_run
+
+SCHEMA = 'scene_baseline.structure_hypotheses.v1'
+
+
+def validate(doc, geometry, source_video, shape, entity_ids):
+    n, h, w = shape
+    if doc.get('schema') != SCHEMA or doc.get('geometry') != geometry or doc.get('source_video') != reference(source_video):
+        raise ValueError('Structure hypotheses must bind current source and geometry')
+    if doc.get('coordinate_space') != 'normalized_image_edges' or doc.get('image_hw') != [h, w]:
+        raise ValueError('Structure image coordinate contract')
+    if not doc.get('reviewer') or not doc.get('analysis'):
+        raise ValueError('Structure needs Agent analysis')
+    camera = doc.get('camera', {})
+    if camera.get('mode') not in ('fixed', 'estimated') or not camera.get('evidence'):
+        raise ValueError('Camera mode needs whole-clip visual evidence')
+    if camera['mode'] == 'fixed' and len(camera.get('static_regions', [])) < 1:
+        raise ValueError('Fixed camera needs background regions for motion diagnostics')
+    names = []
+    for plane in doc.get('layout', []):
+        names.append(plane['id'])
+        if plane['id'] in entity_ids or plane.get('role') not in ('ground', 'wall', 'ceiling', 'surface'):
+            raise ValueError('Layout identity or plane role')
+        if not plane.get('evidence') or not plane.get('regions'):
+            raise ValueError('Layout needs visible source regions')
+        for region in plane['regions']:
+            polygon = np.asarray(region['polygon'], float)
+            if type(region['frame']) is not int or not 0 <= region['frame'] < n or polygon.ndim != 2 or polygon.shape[1] != 2 or len(polygon) < 3 or not np.isfinite(polygon).all():
+                raise ValueError('Invalid layout image polygon')
+    shapes = doc.get('shapes', [])
+    ids = [s['entity'] for s in shapes]
+    if len(set(names)) != len(names) or len(set(ids)) != len(ids) or not set(ids) <= set(entity_ids):
+        raise ValueError('Repeated or unknown structural entity')
+    for spec in shapes:
+        if not spec.get('evidence') or spec.get('orientation') != 'upright' or not spec.get('parts'):
+            raise ValueError('Assembly needs evidence, upright orientation and parts')
+        for key in spec.get('keyframes', []):
+            if type(key['frame']) is not int or not 0 <= key['frame'] < n or not key.get('evidence'):
+                raise ValueError('Assembly keyframe evidence')
+            for point in key.get('corners', []):
+                uv, xyz = np.asarray(point['uv'], float), np.asarray(point['local'], float)
+                if uv.shape != (2,) or xyz.shape != (3,) or not np.isfinite(np.r_[uv, xyz]).all() or np.any(np.abs(xyz) > .500001):
+                    raise ValueError('Assembly corner coordinates')
+        if sum(len(k.get('corners', [])) for k in spec.get('keyframes', [])) < 4:
+            raise ValueError('Oriented shape needs at least four source corner observations')
+        for part in spec['parts']:
+            size, center = np.asarray(part['size'], float), np.asarray(part['center'], float)
+            if part['kind'] not in ('box', 'plane', 'cylinder', 'sphere', 'cone') or size.shape != (3,) or center.shape != (3,) or not np.isfinite(np.r_[size, center]).all() or np.any(size <= 0):
+                raise ValueError('Invalid dimensionless semantic part')
+    return doc
+
+
+def camera_arrays(a, model):
+    """Apply a separately recorded camera model without mutating source geometry."""
+    if model is None:
+        return a
+    if model.get('schema') != 'scene_baseline.camera_model.v1':
+        raise ValueError('Unknown scene camera model')
+    n = len(a['depth'])
+    K, pose = np.asarray(model['K'], float), np.asarray(model['c2w'], float)
+    if K.shape != (n, 3, 3) or pose.shape != (n, 4, 4) or not np.isfinite(K).all() or not np.isfinite(pose).all():
+        raise ValueError('Invalid derived camera timeline')
+    if not np.allclose(pose[:, 3], [0, 0, 0, 1]) or not np.allclose(pose[:, :3, :3].swapaxes(1, 2) @ pose[:, :3, :3], np.eye(3), atol=1e-5) or np.any(np.linalg.det(pose[:, :3, :3]) < .999):
+        raise ValueError('Derived camera pose is not rigid')
+    if np.any(K[:, [0, 1], [0, 1]] <= 0) or not np.allclose(K[:, 2], [0, 0, 1]):
+        raise ValueError('Invalid derived camera calibration')
+    return dict(a, K=K, c2w=pose)
+
+
+def polygon_mask(polygon, h, w):
+    from PIL import Image, ImageDraw
+    image = Image.new('1', (w, h))
+    ImageDraw.Draw(image).polygon([tuple(v) for v in np.asarray(polygon) * [w, h] - .5], fill=1)
+    return np.asarray(image, bool)
+
+
+def lift(uv, depth, a, t):
+    ray = np.c_[uv, np.ones(len(uv))] @ np.linalg.inv(a['K'][t]).T
+    return (ray * np.asarray(depth)[:, None]) @ a['c2w'][t, :3, :3].T + a['c2w'][t, :3, 3]
+
+
+def project(points, a, t):
+    cam = np.linalg.inv(a['c2w'][t])
+    xyz = points @ cam[:3, :3].T + cam[:3, 3]
+    pixel = xyz @ a['K'][t].T
+    return pixel[:, :2] / np.maximum(xyz[:, 2:], 1e-8)
+
+
+def sample_depth(uv, a, t):
+    h, w = a['depth'].shape[1:]
+    values = []
+    for x, y in np.rint(uv).astype(int):
+        x, y = np.clip(x, 0, w-1), np.clip(y, 0, h-1)
+        patch = a['depth'][t, max(0, y-2):min(h, y+3), max(0, x-2):min(w, x+3)]
+        values.append(np.median(patch))
+    return np.asarray(values)
+
+
+def fit_plane(points, normal_hint=None, vertical_to=None):
+    """Trim predicted-depth outliers; diagnostics never decide acceptance."""
+    points = np.asarray(points, float)
+    keep = np.ones(len(points), bool)
+    for _ in range(5):
+        center = np.median(points[keep], axis=0)
+        _, _, axes = np.linalg.svd(points[keep] - center, full_matrices=False)
+        normal = axes[-1]
+        if vertical_to is not None:
+            normal -= vertical_to * (normal @ vertical_to)
+            normal /= np.linalg.norm(normal)
+        residual = np.abs((points-center) @ normal)
+        keep = residual <= np.quantile(residual, .8)
+    if normal_hint is not None and normal @ normal_hint < 0:
+        normal = -normal
+    return center, normal, dict(points=len(points), median_distance=float(np.median(residual)), p90_distance=float(np.quantile(residual, .9)))
+
+
+def background_motion(a, regions):
+    """Measure image tracks in Agent-selected static regions; no quality gate."""
+    import cv2
+    n, h, w = a['depth'].shape
+    gray = [cv2.cvtColor(np.clip(im*255, 0, 255).astype('uint8'), cv2.COLOR_RGB2GRAY) for im in a['rgb']]
+    rows = []
+    for region in regions:
+        t0 = region.get('frame', 0)
+        mask = polygon_mask(region['polygon'], h, w).astype('uint8')*255
+        seeds = cv2.goodFeaturesToTrack(gray[t0], maxCorners=60, qualityLevel=.02, minDistance=6, mask=mask)
+        if seeds is None:
+            rows.append(dict(frame=t0, tracked=0));continue
+        for t in sorted(set([0, n//2, n-1])):
+            dest, good, _ = cv2.calcOpticalFlowPyrLK(gray[t0], gray[t], seeds, None)
+            if dest is None:
+                continue
+            back, valid, _ = cv2.calcOpticalFlowPyrLK(gray[t], gray[t0], dest, None)
+            if back is None:
+                continue
+            keep = good.ravel().astype(bool) & valid.ravel().astype(bool)
+            keep &= np.linalg.norm(back[:, 0]-seeds[:, 0], axis=1) < 1.5
+            flow = dest[keep, 0]-seeds[keep, 0]
+            rows.append(dict(frame=t, tracked=int(keep.sum()), median_flow= np.median(flow, axis=0).tolist() if len(flow) else None))
+    return rows
+
+
+def prepare_camera(scene, a, spec, binding):
+    result = copy.deepcopy(scene)
+    motion = background_motion(a, spec.get('static_regions', []))
+    report = dict(mode=spec['mode'], evidence=spec['evidence'], background_tracks=motion,
+                  original_translation_range=np.ptp(a['c2w'][:, :3, 3], axis=0).tolist(), original_focal_range=float(np.ptp(a['K'][:, 0, 0])))
+    if spec['mode'] == 'estimated':
+        return result, a, report
+    n = len(a['depth'])
+    pose = np.eye(4)
+    pose[:3, :3] = Rotation.from_matrix(a['c2w'][:, :3, :3]).mean().as_matrix()
+    pose[:3, 3] = np.median(a['c2w'][:, :3, 3], axis=0)
+    calibration = np.median(a['K'], axis=0)
+    model = dict(schema='scene_baseline.camera_model.v1', mode='fixed', structure_hypotheses=binding,
+                 evidence=spec['evidence'], K=np.repeat(calibration[None], n, 0).tolist(), c2w=np.repeat(pose[None], n, 0).tolist(),
+                 method='Agent fixed-view hypothesis; shared median intrinsics and SO3 mean pose; original geometry retained')
+    adjusted = camera_arrays(a, model)
+    # Keep dynamic projections when removing predicted camera jitter. Structural
+    # static entities are re-estimated below from shared image/depth evidence.
+    for entity in result['entities']:
+        roots = np.asarray(entity['entity_to_world'])
+        if entity['motion'] != 'static':
+            roots = adjusted['c2w'] @ np.linalg.inv(a['c2w']) @ roots
+        else:
+            root = roots[0]
+            roots = (pose @ np.linalg.inv(a['c2w'][0]) @ root)[None]
+        entity['entity_to_world'] = roots.tolist()
+    result['camera_model'] = model
+    return result, adjusted, report
+
+
+def layout_surface(spec, a, excluded, up, binding):
+    n, h, w = a['depth'].shape
+    points, samples = [], []
+    for region in spec['regions']:
+        t = region['frame']
+        mask = polygon_mask(region['polygon'], h, w) & ~excluded[t]
+        yy, xx = np.nonzero(mask)
+        if not len(xx):
+            continue
+        index = np.linspace(0, len(xx)-1, min(1600, len(xx))).round().astype(int)
+        uv = np.c_[xx[index], yy[index]]
+        points.append(lift(uv, a['depth'][t, yy[index], xx[index]], a, t))
+        samples.append(dict(frame=t, pixels=int(mask.sum())))
+    if not points:
+        raise ValueError('No unoccluded layout evidence: '+spec['id'])
+    role = spec['role']
+    center, normal, report = fit_plane(np.concatenate(points), normal_hint=up if role == 'ground' else None,
+                                      vertical_to=up if role == 'wall' else None)
+    right = a['c2w'][0, :3, 0].copy()
+    right -= normal*(right@normal);right /= np.linalg.norm(right)
+    second = np.cross(normal, right)
+    # Local XY span the surface; local Z is a thin slab. Positive determinant.
+    basis = np.stack([right, second, normal], axis=1)
+    extents = []
+    for region in spec.get('bounds', spec['regions']):
+        t = region['frame']
+        uv = np.asarray(region['polygon'])*[w, h]-.5
+        rays = lift(uv, np.ones(len(uv)), a, t)-a['c2w'][t, :3, 3]
+        numerator = (center-a['c2w'][t, :3, 3])@normal
+        denominator = rays@normal
+        depth = np.divide(numerator, denominator, out=np.full(len(rays), np.nan), where=np.abs(denominator)>1e-8)
+        valid = np.isfinite(depth) & (depth>0) & (depth<float(np.median(a['depth']))*30)
+        extents.extend((rays[valid]*depth[valid,None]+a['c2w'][t,:3,3])@basis)
+    if len(extents) < 3:
+        extents = np.concatenate(points)@basis
+    extents = np.asarray(extents)
+    lo, hi = extents[:, :2].min(0), extents[:, :2].max(0)
+    span = np.maximum(hi-lo, np.median(a['depth'])*.001)
+    thickness = np.median(a['depth'])*.001
+    local_center = np.r_[(lo+hi)/2, center@normal]
+    # Ground visible face sits on fitted plane, solid thickness goes below it.
+    if role == 'ground':
+        local_center[2] -= thickness/2
+    pose = np.eye(4);pose[:3,:3] = basis;pose[:3,3] = basis@local_center
+    part = np.eye(4);part[:3,:3] = np.diag(np.r_[span, thickness])
+    entity = dict(id=spec['id'], label=spec.get('label', role), motion='static',
+                  parts=[dict(id='surface', kind='plane', role=role, canonical_to_entity=part.tolist())], entity_to_world=[pose.tolist()],
+                  observed=[True]*n, renderable=[True]*n, fit_constraints=dict(lock_root=True, lock_yaw=True, lock_shape=True),
+                  semantic_style=dict(role='background', material=spec.get('material','neutral')),
+                  initialization=dict(representation='layout_surface', evidence_contract='source_regions_not_instance_masks',
+                                      structure_hypotheses=binding, evidence=spec['evidence'], role=role))
+    report.update(entity=spec['id'], role=role, normal=normal.tolist(), center=center.tolist(), regions=samples,
+                  extent_policy='ray intersections with fitted plane over declared whole-clip image bounds; rectangular plane envelope')
+    return entity, normal, report
+
+
+def fit_assembly(entity, spec, a, up, binding):
+    n, h, w = a['depth'].shape
+    if entity['motion'] != 'static':
+        raise ValueError('Shared structural fitting currently needs a static entity; use root motion for dynamic occupancy')
+    frames, local, pixels, points = [], [], [], []
+    for key in spec['keyframes']:
+        t = key['frame']
+        uv = np.asarray([v['uv'] for v in key['corners']])*[w, h]-.5
+        local.extend(v['local'] for v in key['corners'])
+        pixels.extend(uv);frames.extend([t]*len(uv))
+        points.extend(lift(uv, sample_depth(uv, a, t), a, t))
+    local, pixels, points, frames = np.asarray(local), np.asarray(pixels), np.asarray(points), np.asarray(frames)
+    right = a['c2w'][0,:3,0].copy();right -= up*(right@up);right /= np.linalg.norm(right)
+    base = np.stack([right, up, np.cross(right,up)],axis=1)
+    affine = np.linalg.lstsq(np.c_[local,np.ones(len(local))],points,rcond=None)[0]
+    axis = affine[0]-up*(affine[0]@up)
+    if np.linalg.norm(axis) < 1e-6:
+        axis=right
+    axis/=np.linalg.norm(axis)
+    yaw = np.arctan2(-(base.T@axis)[2],(base.T@axis)[0])
+    rotation = base@Rotation.from_euler('y',yaw).as_matrix()
+    center = np.median(points-local@np.diag(np.maximum(np.linalg.norm(affine[:3],axis=1),1e-4))@rotation.T,axis=0)
+    size = np.maximum(np.linalg.norm(affine[:3],axis=1),np.median(a['depth'])*.005)
+    scale=float(np.median(a['depth']))
+    def decode(value):
+        return value[:3]*scale,base@Rotation.from_euler('y',value[3]).as_matrix(),np.exp(value[4:])*scale
+    def residual(value):
+        c,R,s=decode(value);world=(local*s)@R.T+c
+        predicted=np.empty_like(pixels)
+        for t in np.unique(frames):
+            gate=frames==t;predicted[gate]=project(world[gate],a,t)
+        return np.r_[((predicted-pixels)/max(h,w)).ravel(),((world-points)/scale*.035).ravel(), (value[4:]-np.log(size/scale))*.006]
+    initial=np.r_[center/scale,yaw,np.log(size/scale)]
+    solved=least_squares(residual,initial,max_nfev=150,loss='soft_l1',f_scale=.01)
+    c,R,size=decode(solved.x);pose=np.eye(4);pose[:3,:3]=R;pose[:3,3]=c
+    parts=[]
+    for part in spec['parts']:
+        matrix=np.eye(4)
+        rotation=Rotation.from_euler('xyz',part.get('rotation_deg',[0,0,0]),degrees=True).as_matrix()
+        matrix[:3,:3]=rotation@np.diag(np.asarray(part['size'])*size)
+        matrix[:3,3]=np.asarray(part['center'])*size
+        parts.append(dict(id=part['id'],kind=part['kind'],canonical_to_entity=matrix.tolist()))
+    updated=copy.deepcopy(entity)
+    updated.update(parts=parts,entity_to_world=[pose.tolist()],fit_constraints=dict(lock_root=True,lock_yaw=True,lock_shape=True))
+    updated.pop('component_observations',None)
+    updated['initialization']=dict(updated['initialization'],representation='oriented_assembly',
+        structure_hypotheses=binding,structure_evidence=spec['evidence'],
+        geometry_policy='shared upright rotation and dimensions from source image corners plus weak depth; dimensionless Agent topology',
+        whole_occupancy_policy='previous full box retained as evidence only; rendered parts now express surface/void topology')
+    # Old complete-box feedback remains inspectable but cannot describe a hollow
+    # assembly as if each part were the original full occupancy.
+    updated['initialization'].pop('temporal_occupancy',None)
+    error=residual(solved.x)[:len(pixels)*2].reshape(-1,2)*max(h,w)
+    report=dict(entity=entity['id'], parts=len(parts),world_size=size.tolist(),yaw_radians=float(solved.x[3]),
+                corner_rms_px=float(np.sqrt(np.mean(error**2))),corner_observations=len(pixels),evaluations=solved.nfev,
+                corner_pixels=pixels.tolist(),corner_frames=frames.tolist(),corner_local=local.tolist(),
+                evidence_status='Agent corner estimates; depth weak and hidden thickness unverified',automatic_acceptance=False)
+    return updated,report
+
+
+def refine(scene_path, hypothesis_path, source_video, out):
+    from .scene import load_scene,validate_scene
+    scene,_,original=load_scene(scene_path)
+    n,h,w=original['depth'].shape
+    doc=validate(read_json(hypothesis_path),scene['geometry_manifest'],source_video,(n,h,w),{e['id'] for e in scene['entities']})
+    binding=reference(hypothesis_path)
+    start=time.monotonic();p=new_run(out)
+    scene,a,camera_report=prepare_camera(scene,original,doc['camera'],binding)
+    with np.load(verify(read_json(verify(scene['masks_manifest']))['data'])) as z:
+        excluded=z['masks'].any(axis=0)
+    up=np.asarray(scene['ground_normal']);layouts=[];plane_reports=[]
+    # Ground supplies a common vertical; walls may be constrained perpendicular.
+    for spec in sorted(doc.get('layout',[]),key=lambda s:s['role']!='ground'):
+        entity,normal,report=layout_surface(spec,a,excluded,up,binding)
+        if spec['role']=='ground':
+            up=normal;scene['ground_normal']=up.tolist()
+        layouts.append(entity);plane_reports.append(report)
+    replacements={};shape_reports=[];entities={e['id']:e for e in scene['entities']}
+    for spec in doc.get('shapes',[]):
+        entity,report=fit_assembly(entities[spec['entity']],spec,a,up,binding)
+        replacements[entity['id']]=entity;shape_reports.append(report)
+    scene['entities']=[replacements.get(e['id'],e) for e in scene['entities']]+layouts
+    scene['structure_hypotheses']=binding
+    scene['stage']='source_bound_structure_candidate_requires_agent_review'
+    scene['limitations']+=['Layout planes from sparse visible regions and predicted depth are approximate; openings require explicit split surfaces.',
+                           'Structural part proportions and image corners are Agent hypotheses, not measured hidden truth.']
+    validate_scene(scene,n);write_json(p/'scene.json',scene)
+    report=dict(schema='scene_baseline.structure_report.v1',input_scene=reference(scene_path),hypotheses=binding,
+                source_video=reference(source_video),producer=reference(__file__),camera=camera_report,
+                layout=plane_reports,assemblies=shape_reports,seconds=time.monotonic()-start,automatic_acceptance=False,
+                source_arrays_modified=False,synthetic_masks_created=False)
+    write_json(p/'report.json',report)
+    return p/'scene.json'
+
+
+def feedback(scene_path, report_path, out):
+    """Draw hypothesis/reprojection only in the Agent review, never control media."""
+    from PIL import Image, ImageDraw
+    from .scene import load_scene
+    import imageio.v2 as iio
+    scene,_,a=load_scene(scene_path);report=read_json(report_path)
+    p=new_run(out);frames=[];n,h,w=a['depth'].shape
+    entities={e['id']:e for e in scene['entities']}
+    for t in range(n):
+        image=Image.fromarray(np.clip(a['rgb'][t]*255,0,255).astype('uint8'))
+        draw=ImageDraw.Draw(image)
+        for item in report['assemblies']:
+            entity=entities[item['entity']];root=np.asarray(entity['entity_to_world'])[0]
+            local=np.asarray(item['corner_local'])*item['world_size']
+            uv=project(local@root[:3,:3].T+root[:3,3],a,t)
+            gate=np.asarray(item['corner_frames'])==t
+            for point in uv:
+                x,y=point;draw.ellipse((x-3,y-3,x+3,y+3),outline=(255,80,70),width=2)
+            for point in np.asarray(item['corner_pixels'])[gate]:
+                x,y=point;draw.ellipse((x-5,y-5,x+5,y+5),outline=(20,230,240),width=2)
+        frames.append(np.asarray(image))
+    iio.mimwrite(p/'overlay.mp4',frames,fps=1/np.median(np.diff(a['times_s'])),codec='libx264',macro_block_size=1)
+    picks=np.unique(np.linspace(0,n-1,7).round().astype(int))
+    Image.fromarray(np.concatenate([frames[t] for t in picks])).save(p/'contact.jpg')
+    write_json(p/'feedback.json',dict(scene=reference(scene_path),report=reference(report_path),
+        meaning='Cyan: Agent source-corner hypothesis at declared frame. Red: final shared structural reprojection. Neither is hidden truth.',
+        conditioning_media=False,automatic_acceptance=False))

@@ -10,9 +10,10 @@ ROOT=Path(__file__).resolve().parent
 
 def main():
  ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');reuse=ap.add_mutually_exclusive_group();reuse.add_argument('--reuse-observations',action='store_true');reuse.add_argument('--reuse-geometry',action='store_true');ap.add_argument('--resume',action='store_true')
- ap.add_argument('--review-policy',choices=['agent','metric_legacy'],default='agent');ap.add_argument('--revision-parent');ap.add_argument('--spatial-hypotheses');ap.add_argument('--interaction-hypotheses');a=ap.parse_args()
+ ap.add_argument('--review-policy',choices=['agent','metric_legacy'],default='agent');ap.add_argument('--revision-parent');ap.add_argument('--spatial-hypotheses');ap.add_argument('--interaction-hypotheses');ap.add_argument('--structure-hypotheses');a=ap.parse_args()
  if a.spatial_hypotheses and a.review_policy!='agent':ap.error('Spatial hypotheses require agent review')
  if a.interaction_hypotheses and a.review_policy!='agent':ap.error('Interaction hypotheses require agent review')
+ if a.structure_hypotheses and a.review_policy!='agent':ap.error('Structure hypotheses require agent review')
  if (a.reuse_geometry or a.reuse_observations) and not a.reuse_source:ap.error('Geometry/observation reuse requires --reuse-source')
  a.recipe=str(Path(a.recipe).resolve());recipe=json.loads(Path(a.recipe).read_text());out=Path(a.out).resolve()
  if a.revision_parent:
@@ -38,6 +39,12 @@ def main():
   if interactions.exists() and interactions.read_bytes()!=supplied:raise ValueError('Interaction hypotheses changed; use a new revision')
   if not interactions.exists():interactions.write_bytes(supplied)
  elif interactions.exists():raise ValueError('Resume must explicitly retain --interaction-hypotheses')
+ structure=out/'structure_hypotheses.json'
+ if a.structure_hypotheses:
+  supplied=Path(a.structure_hypotheses).read_bytes()
+  if structure.exists() and structure.read_bytes()!=supplied:raise ValueError('Structure hypotheses changed; use a new revision')
+  if not structure.exists():structure.write_bytes(supplied)
+ elif structure.exists():raise ValueError('Resume must explicitly retain --structure-hypotheses')
  frozen=out/'recipe.json'
  if frozen.exists() and json.loads(frozen.read_text())!=recipe:raise ValueError('Recipe changed; choose a new output revision')
  policy_path=out/'review_policy.json';policy={'policy':a.review_policy,'revision_parent':str(Path(a.revision_parent).resolve()) if a.revision_parent else None}
@@ -58,6 +65,7 @@ def main():
   if a.revision_parent:command+=['--revision-parent',a.revision_parent]
   if stage=='model' and a.spatial_hypotheses:command+=['--spatial-hypotheses',str(spatial)]
   if stage=='model' and a.interaction_hypotheses:command+=['--interaction-hypotheses',str(interactions)]
+  if stage=='model' and a.structure_hypotheses:command+=['--structure-hypotheses',str(structure)]
   if stage=='source' and a.reuse_source:command+=['--reuse-source',a.reuse_source]
   if stage=='source' and a.reuse_observations:command+=['--reuse-observations']
   if stage=='source' and a.reuse_geometry:command+=['--reuse-geometry']

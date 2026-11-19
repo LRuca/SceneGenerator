@@ -156,6 +156,12 @@ def initialize(manifest,hypothesis,masks_manifest,out):
 
 def load_scene(path):
     scene=read_json(path);m,a=load_bundle(verify(scene["geometry_manifest"]))
+    if scene.get("camera_model"):
+        from .structure_refinement import camera_arrays
+        model=scene["camera_model"]
+        verify(model["structure_hypotheses"])
+        if model["structure_hypotheses"]!=scene.get("structure_hypotheses"):raise ValueError("Camera and structure evidence differ")
+        a=camera_arrays(a,model)
     validate_scene(scene,len(a["depth"]))
     for e in scene["entities"]:
         if "continuous_motion" in e:
