@@ -84,6 +84,19 @@ class StructureTests(unittest.TestCase):
         pose=np.asarray(wall['entity_to_world'][0])
         np.testing.assert_allclose(report['center'],pose[:3,3])
 
+    def test_attached_face_uses_layout_depth_instead_of_independent_depth(self):
+        a=cameras();a['depth'][:]=8.
+        uv=np.array([[.4,.2],[.6,.2],[.6,.7],[.4,.7]])
+        spec=dict(entity='door',orientation='upright',evidence='closed wall leaf',
+            keyframes=[dict(frame=0,evidence='visible four face corners',corners=[dict(local=l,uv=p.tolist())
+                for l,p in zip([[-.5,.5,0],[.5,.5,0],[.5,-.5,0],[-.5,-.5,0]],uv)])],
+            parts=[dict(id='leaf',kind='plane',center=[0,0,0],size=[1,1,.1])])
+        old=dict(id='door',motion='static',initialization={},entity_to_world=[np.eye(4).tolist()])
+        fitted,report=fit_assembly(old,spec,a,np.array([0.,-1.,0.]),{},
+            depth_plane=(np.array([0.,0.,5.9]),np.array([0.,0.,-1.])))
+        self.assertAlmostEqual(np.asarray(fitted['entity_to_world'])[0,2,3],5.9,places=2)
+        self.assertLess(report['corner_rms_px'],.3)
+
     def test_fixed_camera_is_explicit_and_preserves_dynamic_projection(self):
         a=cameras(moving=True);original=copy.deepcopy(a)
         roots=np.repeat(np.eye(4)[None],5,0);roots[:,:3,3]=[0,0,4]

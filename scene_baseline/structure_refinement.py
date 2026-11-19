@@ -58,6 +58,13 @@ def validate(doc, geometry, source_video, shape, entity_ids):
             size, center = np.asarray(part['size'], float), np.asarray(part['center'], float)
             if part['kind'] not in ('box', 'plane', 'cylinder', 'sphere', 'cone') or size.shape != (3,) or center.shape != (3,) or not np.isfinite(np.r_[size, center]).all() or np.any(size <= 0):
                 raise ValueError('Invalid dimensionless semantic part')
+        for ratio in spec.get('dimension_ratios', []):
+            axes=ratio.get('axes', [])
+            if len(axes)!=2 or any(type(v) is not int or v not in (0,1,2) for v in axes) or axes[0]==axes[1] or not np.isfinite(ratio.get('ratio',0)) or ratio.get('ratio',0)<=0 or not ratio.get('evidence'):
+                raise ValueError('Dimension ratio needs distinct axes, positive ratio and Agent evidence')
+        attachment=spec.get('attachment')
+        if attachment and (attachment.get('layout') not in names or not attachment.get('evidence')):
+            raise ValueError('Surface attachment needs declared layout and Agent evidence')
     return doc
 
 
@@ -259,7 +266,7 @@ def layout_surface(spec, a, excluded, up, binding):
     return entity, normal, report
 
 
-def fit_assembly(entity, spec, a, up, binding, surface_points=None):
+def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=None):
     n, h, w = a['depth'].shape
     if entity['motion'] != 'static':
         raise ValueError('Shared structural fitting currently needs a static entity; use root motion for dynamic occupancy')
@@ -269,7 +276,14 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None):
         uv = np.asarray([v['uv'] for v in key['corners']])*[w, h]-.5
         local.extend(v['local'] for v in key['corners'])
         pixels.extend(uv);frames.extend([t]*len(uv))
-        points.extend(lift(uv, sample_depth(uv, a, t), a, t))
+        depths=sample_depth(uv,a,t)
+        if depth_plane is not None:
+            plane_center,plane_normal=depth_plane
+            rays=lift(uv,np.ones(len(uv)),a,t)-a['c2w'][t,:3,3]
+            depths=((plane_center-a['c2w'][t,:3,3])@plane_normal)/(rays@plane_normal)
+            if not np.isfinite(depths).all() or np.any(depths<=0):
+                raise ValueError('Attached surface does not intersect source rays in front of camera')
+        points.extend(lift(uv, depths, a, t))
     local, pixels, points, frames = np.asarray(local), np.asarray(pixels), np.asarray(points), np.asarray(frames)
     right = a['c2w'][0,:3,0].copy();right -= up*(right@up);right /= np.linalg.norm(right)
     base = np.stack([right, up, np.cross(right,up)],axis=1)
@@ -296,7 +310,7 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None):
         terms=[((predicted-pixels)/max(h,w)).ravel(),
                (value[4:]-np.log(size/scale))*.006]
         if surface_points is None:
-            terms.append(((world-points)/scale*.035).ravel())
+            terms.append(((world-points)/scale*(.5 if depth_plane is not None else .035)).ravel())
         else:
             # Region samples come only from source-positive background pixels.
             # Point-to-plane anchors preserve the shared world-depth gauge;
@@ -330,7 +344,8 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None):
     report=dict(entity=entity['id'], parts=len(parts),world_size=size.tolist(),yaw_radians=float(solved.x[3]),
                 corner_rms_px=float(np.sqrt(np.mean(error**2))),corner_observations=len(pixels),evaluations=solved.nfev,
                 corner_pixels=pixels.tolist(),corner_frames=frames.tolist(),corner_local=local.tolist(),
-                depth_anchor='unoccluded_source_region_plane' if surface_points is not None else 'weak_corner_depth',
+                depth_anchor='attached_layout_surface' if depth_plane is not None else ('unoccluded_source_region_plane' if surface_points is not None else 'weak_corner_depth'),
+                attachment=spec.get('attachment'),
                 dimension_ratios=ratios,
                 evidence_status='Agent corner estimates; source depth approximate and hidden thickness unverified',automatic_acceptance=False)
     return updated,report
@@ -355,7 +370,16 @@ def refine(scene_path, hypothesis_path, source_video, out):
         layouts.append(entity);plane_reports.append(report)
     replacements={};shape_reports=[];entities={e['id']:e for e in scene['entities']}
     for spec in doc.get('shapes',[]):
-        entity,report=fit_assembly(entities[spec['entity']],spec,a,up,binding)
+        depth_plane=None
+        if spec.get('attachment'):
+            support=next(e for e in layouts if e['id']==spec['attachment']['layout'])
+            pose=np.asarray(support['entity_to_world'][0]);normal=pose[:3,2].copy()
+            if normal@(a['c2w'][0,:3,3]-pose[:3,3])<0:normal=-normal
+            thickness=np.linalg.norm(np.asarray(support['parts'][0]['canonical_to_entity'])[:3,2])
+            # Put the attached visible face on the camera-facing surface;
+            # a shared scale-relative numerical clearance avoids coplanar slabs.
+            depth_plane=(pose[:3,3]+normal*(thickness/2+np.median(a['depth'])*.001),normal)
+        entity,report=fit_assembly(entities[spec['entity']],spec,a,up,binding,depth_plane=depth_plane)
         replacements[entity['id']]=entity;shape_reports.append(report)
     scene['entities']=[replacements.get(e['id'],e) for e in scene['entities']]+layouts
     scene['structure_hypotheses']=binding
