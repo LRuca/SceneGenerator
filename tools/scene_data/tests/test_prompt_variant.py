@@ -44,13 +44,18 @@ class PromptVariantTests(unittest.TestCase):
     def test_action_evidence_is_copied_and_checked(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);parent=self.package(root);out=root/'variant'
-            m=json.loads((parent/'manifest.json').read_text());m['schema']='scene_baseline.seedance_package.v16'
+            m=json.loads((parent/'manifest.json').read_text());m['schema']='scene_baseline.seedance_package.v17'
             p=parent/'action_preservation.json';p.write_text(json.dumps({'passed':True,'scenes':{'fit':m['scene']}}))
-            m['action_preservation']=ref(p);(parent/'manifest.json').write_text(json.dumps(m))
+            foreground=parent/'foreground_exclusion.json';foreground.write_text(json.dumps({'passed':True,'scene':m['scene']}))
+            m['action_preservation']=ref(p);m['foreground_exclusion']=ref(foreground);(parent/'manifest.json').write_text(json.dumps(m))
             lineage=parent/'conditioning_lineage/quality.json';lineage.parent.mkdir();lineage.write_text(json.dumps({'passed':True,'scene':m['scene'],'reference_video_sha256':m['reference_video']['sha256']}))
             approval=json.loads((parent/'acceptance.json').read_text());approval['conditioning_lineage']=ref(lineage);(parent/'acceptance.json').write_text(json.dumps(approval))
             create_variant(parent,out,'Instruction.')
             self.assertEqual(validate_package(out)['action_preservation']['sha256'],ref(p)['sha256'])
+            self.assertEqual(validate_package(out)['foreground_exclusion']['sha256'],ref(foreground)['sha256'])
+            (out/'foreground_exclusion.json').write_text('{}')
+            with self.assertRaisesRegex(ValueError,'hash mismatch'):validate_package(out)
+            (out/'foreground_exclusion.json').write_bytes(foreground.read_bytes())
             (out/'action_preservation.json').write_text('{}')
             with self.assertRaisesRegex(ValueError,'hash mismatch'):validate_package(out)
 
