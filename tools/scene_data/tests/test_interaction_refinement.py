@@ -14,6 +14,20 @@ from scene_baseline.geometry import box_matrix, scene_parts, render_parts
 
 
 class InteractionTests(unittest.TestCase):
+    def test_rotated_support_relation_keeps_anchor_on_finite_surface(self):
+        from scipy.spatial.transform import Rotation
+        import torch
+        from scene_baseline.interaction_refinement import support_residual
+        pose = np.eye(4)
+        pose[:3, :3] = Rotation.from_euler('y', .7).as_matrix() @ np.diag([2., .1, .5])
+        pose[:3, 3] = [1., 2., 3.]
+        local = np.array([[.1, .5, .3], [.1, 1.5, .9]])
+        world = torch.tensor(local@pose[:3, :3].T+pose[:3, 3], requires_grad=True)
+        error = support_residual(world, torch.tensor(np.repeat(pose[None], 2, axis=0)))
+        np.testing.assert_allclose(error.detach(), [[0.,0.,0.],[0.,.4,.2]], atol=1e-8)
+        error.square().sum().backward()
+        self.assertGreater(float(world.grad[1].norm()), 0.)
+
     def fixture(self, root):
         n=5;h=w=48
         source=root/'rgb.mp4';source.write_bytes(b'synthetic source identity')

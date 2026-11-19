@@ -11,7 +11,7 @@ import torch
 from .storage import read_json, reference, verify, write_json, new_run
 
 SCHEMA = 'scene_baseline.interaction_hypotheses.v1'
-KINDS = {'visible', 'above', 'occludes', 'semantic'}
+KINDS = {'visible', 'above', 'occludes', 'supported_by', 'semantic'}
 
 
 def validate(document, recipe_path, source_video, geometry, entity_ids, n):
@@ -58,12 +58,28 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n):
                     raise ValueError('Prompt-only desired relations cannot override source geometry')
                 if rel.get('subject') not in {m['entity'] for m in group['members']}:
                     raise ValueError('Relation subject outside group')
-                if rel['kind'] in ('above', 'occludes') and (rel.get('object') not in entity_ids or rel['object'] == rel['subject']):
+                if rel['kind'] in ('above', 'occludes', 'supported_by') and (rel.get('object') not in entity_ids or rel['object'] == rel['subject']):
                     raise ValueError('Relation object invalid')
+                if rel['kind'] == 'supported_by':
+                    anchor = np.asarray(rel.get('subject_anchor'), dtype=float)
+                    if (anchor.shape != (3,) or not np.isfinite(anchor).all() or np.any(np.abs(anchor) > .5)
+                        or not rel.get('subject_part') or not rel.get('object_part')):
+                        raise ValueError('Support requires a part-local anchor and a named supporting box or plane')
                 evidence = rel.get('evidence_frames', [])
                 if not evidence or any(type(t) is not int or not start <= t <= end for t in evidence):
                     raise ValueError('Relation needs phase-local visual evidence frames')
     return groups
+
+
+def support_residual(anchor, surface):
+    """Signed distance to the top and overflow beyond its finite footprint."""
+    axes = surface[:, :3, :3]
+    size = torch.linalg.vector_norm(axes, dim=1)
+    local = torch.linalg.solve(axes, (anchor - surface[:, :3, 3]).unsqueeze(-1)).squeeze(-1)
+    across = torch.relu(local[:, [0, 2]].abs() - .5) * size[:, [0, 2]]
+    vertical = (local[:, 1] - .5) * size[:, 1]
+    transverse_size = size[:, [0, 2]].amin(dim=1).detach()
+    return torch.cat([across, vertical[:, None]], dim=1) / transverse_size[:, None]
 
 
 def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=160, device='cuda'):
@@ -137,17 +153,31 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     initial = matrices()
     initial_uv = {eid: project(vertices(value)).detach() for eid, value in initial.items() if eid in freedoms}
     relations = []
+    supports = []
     for g in groups:
         for phase in g['phases']:
             gate = torch.zeros(n, dtype=torch.bool, device=device);gate[phase['frames'][0]:phase['frames'][1]+1] = True
             for rel in phase['relations']:
-                relations.append((rel, gate))
+                if rel['kind'] == 'supported_by':
+                    subject, obj = rel['subject'], rel['object']
+                    source_parts = [part['id'] for part in entities[subject]['parts']]
+                    target_parts = [part['id'] for part in entities[obj]['parts']]
+                    if rel['subject_part'] not in source_parts or rel['object_part'] not in target_parts:
+                        raise ValueError('Support relation refers to an absent part')
+                    j = target_parts.index(rel['object_part'])
+                    if states[obj]['kinds'][j] not in ('box', 'plane'):
+                        raise ValueError('Support surface must be a box or plane top')
+                    supports.append((subject, source_parts.index(rel['subject_part']), f(rel['subject_anchor']), obj, j, gate))
+                else:
+                    relations.append((rel, gate))
     # Fixed source-positive pixels: cannot shrink the denominator by moving a box.
     targets = {}
     for rel, gate in relations:
         if rel['kind'] not in ('visible', 'occludes'):
             continue
         eid = rel['subject']
+        if eid in targets:
+            continue
         if eid not in ids:
             raise ValueError('Visible interaction entity lacks a bound observation')
         mask = masks[ids.index(eid)].copy()
@@ -243,8 +273,14 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 # Above/on is an inequality, never exact support or hidden hand contact.
                 gap = torch.relu((top-bottom)/scale)
                 relation_loss = relation_loss + gap[gate].square().mean()
-        total = 10*occupancy + visibility + 10*depth_order + 10*relation_loss + .1*prior + .2*smooth
-        return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order, above=relation_loss, prior=prior, smooth=smooth)
+        support = zero
+        for subject, i, anchor, obj, j, gate in supports:
+            part = allmat[subject][gate, i]
+            world = part[:, :3, :3] @ anchor + part[:, :3, 3]
+            support = support + support_residual(world, allmat[obj][gate, j]).square().mean()
+        total = 10*occupancy + visibility + 10*depth_order + 10*relation_loss + 10*support + .1*prior + .2*smooth
+        return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
+                           above=relation_loss, support=support, prior=prior, smooth=smooth)
 
     optimizer = torch.optim.Adam(parameters, lr=.01)
     history = []; best = None; best_loss = float('inf')
@@ -282,13 +318,13 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             e['parts'][0]['canonical_to_entity'] = part.tolist()
         changes[eid] = dict(max_root_displacement=float(np.linalg.norm(movement, axis=-1).max()), extent_factors=factor.tolist())
     result['interaction_refinement'] = dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
-        scope='Source-positive group visibility with whole-part image priors; articulated shape/joints unchanged', automatic_acceptance=False)
+        scope='Source-positive group visibility with whole-part image priors and optional declared part support; articulated shape/joints unchanged', automatic_acceptance=False)
     validate_scene(result, n)
     write_json(p/'scene.json', result)
     write_json(p/'report.json', dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
         producer=reference(__file__), output_scene=reference(p/'scene.json'), steps=steps, seconds=time.monotonic()-start,
         history=history, changes=changes, best_loss=best_loss,
-        weights=dict(whole_part_relative_projection=10, source_visibility=1, ray_depth_order=10, above=10, minimum_change=.1, temporal=.2),
+        weights=dict(whole_part_relative_projection=10, source_visibility=1, ray_depth_order=10, above=10, support=10, minimum_change=.1, temporal=.2),
         scope='Agent relations remain hypotheses; fixed visible source pixels; part-relative projection prior preserves small/distant objects; no contact/ownership event inferred from omitted arms',
         metrics_role='advisory_only', automatic_acceptance=False))
     return p/'scene.json'
