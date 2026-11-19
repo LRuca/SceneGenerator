@@ -43,6 +43,9 @@ def plan(recipe,run_dir):
  observed={e['id']:binding(run_dir,e['id']) for e in recipe['observations']}
  for name,definition in recipe.get('derived_observations',{}).items():observed[name]=derive(run_dir,definition['parent'],definition.get('exclude',definition.get('other')),name,definition.get('operation','subtract'))
  d=copy.deepcopy(recipe['scene_plan'])
+ if recipe.get('hinge_evidence_model'):
+  if recipe['hinge_evidence_model'] not in ('legacy','shared_surface'):raise ValueError('Unsupported hinge evidence model')
+  d['hinge_evidence_model']=recipe['hinge_evidence_model']
  for e in d['entities']:
   for field in ['observation','head_observation','base_observation','lid_observation']:
    if field in e:e[field]=observed[e[field]]
@@ -53,6 +56,7 @@ def main():
  ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');reuse=ap.add_mutually_exclusive_group();reuse.add_argument('--reuse-observations',action='store_true');reuse.add_argument('--reuse-geometry',action='store_true');ap.add_argument('--stage',choices=['source','geometry','masks','model','package'],required=True);a=ap.parse_args()
  if (a.reuse_geometry or a.reuse_observations) and not a.reuse_source:ap.error('Geometry/observation reuse requires --reuse-source')
  recipe=json.loads(Path(a.recipe).read_text());out=Path(a.out).resolve()
+ if recipe.get('hinge_evidence_model','legacy') not in ('legacy','shared_surface'):raise ValueError('Unsupported hinge evidence model')
  if recipe.get('source_prompt_policy'):
   if recipe['source_prompt_policy']=='semantic_rigid_move_hold':
    from source_prompt import compile_rigid_move_hold

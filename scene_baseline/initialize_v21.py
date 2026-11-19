@@ -17,8 +17,10 @@ from .articulated_proxy_v15 import human_transforms,SCHEMA,HUMAN_IDS,HUMAN_KINDS
 
 def initialize(plan_path,out):
     d=read_json(plan_path);gm=verify(d['geometry']);_,a=load_bundle(gm);n,H,W=a['depth'].shape;p=new_run(out)
-    allowed={'schema','actor','evidence','geometry','entities','relations'}
+    allowed={'schema','actor','evidence','geometry','entities','relations','hinge_evidence_model'}
     if set(d)-allowed:raise ValueError('Unknown plan fields; coordinates are not supported')
+    hinge_model=d.get('hinge_evidence_model','legacy')
+    if hinge_model not in ('legacy','shared_surface'):raise ValueError('Unsupported hinge evidence model')
     up=-a['c2w'][:,:3,1].mean(0);up/=np.linalg.norm(up)
     right=a['c2w'][0,:3,0].copy();right-=up*(right@up);right/=np.linalg.norm(right)
     R=np.stack([right,up,np.cross(right,up)],1);world_scale=float(np.median(a['depth']))
@@ -157,18 +159,23 @@ def initialize(plan_path,out):
             dd=shared_length
             thick=min(ww*.025,hh*.16)
             baseT=np.tile(np.eye(4),(n,1,1));baseT[:,:3,:3]=B;baseT[:,:3,3]=center
-            from .hinge_surface_v24 import solve_hinge,lid_matrix
+            if hinge_model=='shared_surface':
+                from .hinge_surface_v24 import solve_hinge,lid_matrix
+            else:
+                from .hinge_sequence_v21 import solve_hinge,lid_matrix
             values,hinge_side,hinge_report=solve_hinge(lidpoints,lid_mask,baseT,ww,hh,dd,thick,a)
-            lid_thickness=hinge_report['lid_thickness']
+            lid_thickness=hinge_report.get('lid_thickness',thick)
             if np.ptp(values)<.15:raise ValueError('Lid motion not resolved')
             names=['bottom','left','right','front','rear','lid'];timeline=[]
             for theta in values:
                 timeline.append([box_matrix([0,-hh/2+thick/2,0],[ww,thick,dd]),box_matrix([-ww/2+thick/2,0,0],[thick,hh,dd]),box_matrix([ww/2-thick/2,0,0],[thick,hh,dd]),box_matrix([0,0,dd/2-thick/2],[ww,hh,thick]),box_matrix([0,0,-dd/2+thick/2],[ww,hh,thick]),lid_matrix(ww,lid_thickness,dd,hh,theta,hinge_side)])
             T=np.tile(np.eye(4),(n,1,1));T[:,:3,:3]=B;T[:,:3,3]=center;motion='deformable'
             parts=[dict(id=name,kind='box',canonical_to_entity=timeline[0][j].tolist()) for j,name in enumerate(names)]
-            deformation=dict(schema=SCHEMA,part_ids=names,part_kinds=['box']*6,part_to_entity=np.array(timeline).tolist(),joint_names=['lid_hinge'],joint_angles=values[:,None].tolist(),state_source=['automatic_shared_shape_first_hit_hinge_initialization']*n)
+            state_source='automatic_shared_shape_first_hit_hinge_initialization' if hinge_model=='shared_surface' else 'automatic_component_depth_normal_hinge_initialization'
+            deformation=dict(schema=SCHEMA,part_ids=names,part_kinds=['box']*6,part_to_entity=np.array(timeline).tolist(),joint_names=['lid_hinge'],joint_angles=values[:,None].tolist(),state_source=[state_source]*n)
             note['hinge_sequence']=hinge_report
-            note['priors']=['rectangular hollow base','single lower rear-edge hinge; side ambiguity requires visual review','one shared solid lid thickness independent of wall thickness','shared base extent and lid footprint','signed angle sequence selected jointly from exact camera rays, first-visible-surface depth and temporal evidence']
+            note['priors']=['rectangular hollow base','single rear-edge hinge; side ambiguity requires visual review','shared base extent and lid footprint','signed angle sequence selected jointly from depth, projection and temporal evidence']
+            if hinge_model=='shared_surface':note['priors']+=['lower rear-edge contact hinge','one shared solid lid thickness independent of wall thickness','exact camera rays with depth likelihood conditional on valid first hits']
         elif rep=='box':
             note['priors']=['unobserved transverse extent uses conservative depth-quantile initialization; requires spatial review']
         else:raise ValueError('Unsupported representation '+rep)
