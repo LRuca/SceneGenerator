@@ -1,5 +1,5 @@
 """Run a fixed, predeclared screenplay-derived benchmark using deployed Wan."""
-import argparse, hashlib, json, sys, time
+import argparse, hashlib, inspect, json, sys, time
 from pathlib import Path
 
 R = Path('/home/tione/notebook/home/keithanwang/vlm-vla/gafu')
@@ -36,12 +36,25 @@ def main():
         if not receipt.exists():raise ValueError('Pinned source model installation has not completed')
         installed=json.loads(receipt.read_text())
         if installed['repo']!='Wan-AI/'+a.model or not installed['all_file_hashes_verified']:raise ValueError('Source model installation receipt is invalid')
-    pipe=wan.WanT2V(config=WAN_CONFIGS[models[a.model]],checkpoint_dir=str(checkpoint),device_id=0)
+    config=WAN_CONFIGS[models[a.model]]
+    pipe=wan.WanT2V(config=config,checkpoint_dir=str(checkpoint),device_id=0)
+    # Record the actual conditioning, including defaults hidden by the public
+    # generate API. Explicitly passing the existing default changes no policy.
+    negative_prompt=pipe.sample_neg_prompt
+    implementation_files={Path(inspect.getsourcefile(cls)).resolve() for cls in
+                          [type(pipe),type(pipe.text_encoder),type(pipe.vae)]}
+    implementation_files.add(Path(wm.__file__).resolve())
+    implementation_files.update((P/'Wan2.1/wan/configs').glob('*.py'))
+    runtime=dict(negative_prompt=negative_prompt,negative_prompt_policy='unchanged_model_default',
+                 config_name=config.__name__,text_len=config.text_len,
+                 num_train_timesteps=config.num_train_timesteps,param_dtype=str(config.param_dtype),
+                 implementation_files=[dict(path=str(path),sha256=hashlib.sha256(path.read_bytes()).hexdigest()) for path in sorted(implementation_files)],
+                 scope='Conditioning and selected installed implementation files observed at generator setup; external dependencies are not a frozen environment.')
     for j,c in enumerate(cases):
         if a.only and c['id']!=a.only:continue
         dest=outroot/f"{c['id']}_n{a.steps:02d}";dest.mkdir(exist_ok=False)
         seed=c['seed'];start=time.perf_counter();torch.cuda.reset_peak_memory_stats()
-        rgb=pipe.generate(c['prompt'],size=(480,480),frame_num=49,shift=5,sample_solver='unipc',sampling_steps=a.steps,guide_scale=a.cfg,seed=seed,offload_model=True)
+        rgb=pipe.generate(c['prompt'],size=(480,480),frame_num=49,shift=5,sample_solver='unipc',sampling_steps=a.steps,guide_scale=a.cfg,n_prompt=negative_prompt,seed=seed,offload_model=True)
         torch.cuda.synchronize();seconds=time.perf_counter()-start
         arr=((rgb.float().clamp(-1,1)+1)/2).permute(1,2,3,0).cpu().numpy()
         np.save(dest/'rgb.npy',arr.astype('float16'))
@@ -51,7 +64,7 @@ def main():
             sheet.paste(Image.fromarray((arr[t]*255).astype('uint8')).resize((240,240)),(k*240,25))
             d.text((k*240+5,5),f"{c['id']} N{a.steps} f{t}",fill='white')
         sheet.save(dest/'rgb_contact.jpg')
-        meta=dict(model=a.model,model_installation={'path':str(receipt),'sha256':hashlib.sha256(receipt.read_bytes()).hexdigest()} if receipt.exists() else None,case=c['id'],film=c['film'],source_url=c['source_url'],prompt=c['prompt'],seed=seed,frames=49,fps=16,size=[480,480],steps=a.steps,cfg=a.cfg,shift=5,solver='unipc',artifact='final clean-endpoint output after full declared schedule; not an early x0 preview',seconds=seconds,peak_gpu_GiB=torch.cuda.max_memory_allocated()/2**30,rgb_sha256=hashlib.sha256((dest/'rgb.npy').read_bytes()).hexdigest())
+        meta=dict(model=a.model,model_installation={'path':str(receipt),'sha256':hashlib.sha256(receipt.read_bytes()).hexdigest()} if receipt.exists() else None,runtime=runtime,case=c['id'],film=c['film'],source_url=c['source_url'],prompt=c['prompt'],seed=seed,frames=49,fps=16,size=[480,480],steps=a.steps,cfg=a.cfg,shift=5,solver='unipc',artifact='final clean-endpoint output after full declared schedule; not an early x0 preview',seconds=seconds,peak_gpu_GiB=torch.cuda.max_memory_allocated()/2**30,rgb_sha256=hashlib.sha256((dest/'rgb.npy').read_bytes()).hexdigest())
         (dest/'run.json').write_text(json.dumps(meta,indent=2))
         print(json.dumps(meta),flush=True)
         del rgb,arr;torch.cuda.empty_cache()
