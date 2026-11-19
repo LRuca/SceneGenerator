@@ -1,0 +1,31 @@
+{
+  "hypothesis": "Source-positive bidirectional visibility imposed before state freezing can exclude isolated-lid optima that violate observed actor/assembly occlusion. If fixed geometry has no compatible shared shape/side, report unresolved instead of repeating full fitting.",
+  "initializations": [
+    "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_054_open_wooden_chest",
+    "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_054_open_red_toolbox",
+    "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_057_wan14"
+  ],
+  "fixed": [
+    "061 initial geometry only; no calibrated or fitted scene is reused",
+    "same original RGB/depth/cameras/segmentation, source prompts, human anchor/body priors",
+    "shared thickness candidates .05,.1,.2,.4,.8,1 times base height plus original wall estimate; both sides; 0..175deg step2.5",
+    "lid silhouette/depth likelihood and transition weight .2 unchanged",
+    "existing ownership raster width160, minimum20 evidence pixels, maximum error fraction .12"
+  ],
+  "change": "Hard-filter each candidate using source-visible background positives and source-foreground exclusion of that background, including fixed assembly base depths. No extra weights or per-case policy.",
+  "execution": "Exactly one solver-only call for each initial scene; source evidence and all roots/local non-lid geometry are fixed. Independent foreground audit only for a returned trajectory.",
+  "stop_rule": "No fresh initialization, calibration, human fitting, source generation, parser, seed/prompt search or provider call. Any unresolved visibility/action/coverage result stops progression to full regression. No fallback to another solver per case, no threshold relaxation.",
+  "limitations": [
+    "Old-source solver regression only, not a new-case end-to-end success.",
+    "Background component geometry is an observation-derived hypothesis; infeasibility can implicate anchor/base/camera priors, not necessarily lid state.",
+    "Pairwise declared component checks cannot certify every entity in the full scene."
+  ],
+  "planned_solver_calls": 3,
+  "fitting_calls": 0,
+  "source_generation_calls": 0,
+  "geometry_prediction_calls": 0,
+  "segmentation_calls": 0,
+  "seedance_calls": 0,
+  "training_accepted": false,
+  "hinge_evidence_model": "joint_visibility"
+}

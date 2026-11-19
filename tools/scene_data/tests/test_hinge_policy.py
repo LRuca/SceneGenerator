@@ -12,6 +12,8 @@ def test_policy_is_explicit_and_bound_in_the_generated_plan():
         assert 'hinge_evidence_model' not in plan(recipe,root)
         recipe['hinge_evidence_model']='shared_surface'
         assert plan(recipe,root)['hinge_evidence_model']=='shared_surface'
+        recipe['hinge_evidence_model']='joint_visibility'
+        assert plan(recipe,root)['hinge_evidence_model']=='joint_visibility'
 
 
 def test_unknown_solver_policy_rejects_instead_of_falling_back():

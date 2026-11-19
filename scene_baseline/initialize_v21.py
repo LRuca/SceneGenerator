@@ -20,7 +20,7 @@ def initialize(plan_path,out):
     allowed={'schema','actor','evidence','geometry','entities','relations','hinge_evidence_model'}
     if set(d)-allowed:raise ValueError('Unknown plan fields; coordinates are not supported')
     hinge_model=d.get('hinge_evidence_model','legacy')
-    if hinge_model not in ('legacy','shared_surface'):raise ValueError('Unsupported hinge evidence model')
+    if hinge_model not in ('legacy','shared_surface','joint_visibility'):raise ValueError('Unsupported hinge evidence model')
     up=-a['c2w'][:,:3,1].mean(0);up/=np.linalg.norm(up)
     right=a['c2w'][0,:3,0].copy();right-=up*(right@up);right/=np.linalg.norm(right)
     R=np.stack([right,up,np.cross(right,up)],1);world_scale=float(np.median(a['depth']))
@@ -61,8 +61,15 @@ def initialize(plan_path,out):
         sizes=np.median(np.array(size)[keep],0);sizes=np.maximum(sizes,world_scale*.003)
         return centers@R.T,sizes,by
     def makepart(name,kind,c,size):return dict(id=name,kind=kind,canonical_to_entity=box_matrix(c,size).tolist())
-    output=[];notes=[]
-    for spec,q in zip(d['entities'],masks):
+    output=[];notes=[];initialized={}
+    order=list(range(len(d['entities'])))
+    ownership_masks=[q.copy() for q in masks];occupied=np.zeros((n,H,W),bool)
+    for q in ownership_masks:q &= ~occupied;occupied |= q
+    if hinge_model=='joint_visibility':
+        from .joint_visibility import dependency_order
+        order=dependency_order(d['entities'],d.get('relations',[]))
+    for entity_index in order:
+        spec=d['entities'][entity_index];q=masks[entity_index]
         eid=spec['id'];centers,size,by=estimate(q);rep=spec['representation'];motion=spec['motion']
         T=np.tile(np.eye(4),(1 if motion=='static' else n,1,1));T[:,:3,:3]=R;T[:,:3,3]=np.median(centers,0) if motion=='static' else centers
         parts=[makepart('occupancy','box',[0,0,0],size)];deformation=None
@@ -159,11 +166,18 @@ def initialize(plan_path,out):
             dd=shared_length
             thick=min(ww*.025,hh*.16)
             baseT=np.tile(np.eye(4),(n,1,1));baseT[:,:3,:3]=B;baseT[:,:3,3]=center
-            if hinge_model=='shared_surface':
+            if hinge_model in ('shared_surface','joint_visibility'):
                 from .hinge_surface_v24 import solve_hinge,lid_matrix
             else:
                 from .hinge_sequence_v21 import solve_hinge,lid_matrix
-            values,hinge_side,hinge_report=solve_hinge(lidpoints,lid_mask,baseT,ww,hh,dd,thick,a)
+            kwargs={}
+            if hinge_model=='joint_visibility':
+                from .joint_visibility import constraints_for
+                kwargs['visibility_constraints']=constraints_for(eid,ownership_masks[entity_index],initialized,d.get('relations',[]),mask)
+            try:values,hinge_side,hinge_report=solve_hinge(lidpoints,lid_mask,baseT,ww,hh,dd,thick,a,**kwargs)
+            except ValueError as exc:
+                if hasattr(exc,'report'):write_json(p/'hinge_unresolved.json',dict(entity=eid,plan=reference(plan_path),report=exc.report))
+                raise
             lid_thickness=hinge_report.get('lid_thickness',thick)
             if np.ptp(values)<.15:raise ValueError('Lid motion not resolved')
             names=['bottom','left','right','front','rear','lid'];timeline=[]
@@ -171,11 +185,13 @@ def initialize(plan_path,out):
                 timeline.append([box_matrix([0,-hh/2+thick/2,0],[ww,thick,dd]),box_matrix([-ww/2+thick/2,0,0],[thick,hh,dd]),box_matrix([ww/2-thick/2,0,0],[thick,hh,dd]),box_matrix([0,0,dd/2-thick/2],[ww,hh,thick]),box_matrix([0,0,-dd/2+thick/2],[ww,hh,thick]),lid_matrix(ww,lid_thickness,dd,hh,theta,hinge_side)])
             T=np.tile(np.eye(4),(n,1,1));T[:,:3,:3]=B;T[:,:3,3]=center;motion='deformable'
             parts=[dict(id=name,kind='box',canonical_to_entity=timeline[0][j].tolist()) for j,name in enumerate(names)]
-            state_source='automatic_shared_shape_first_hit_hinge_initialization' if hinge_model=='shared_surface' else 'automatic_component_depth_normal_hinge_initialization'
+            state_source='automatic_shared_shape_first_hit_hinge_initialization' if hinge_model in ('shared_surface','joint_visibility') else 'automatic_component_depth_normal_hinge_initialization'
+            if hinge_model=='joint_visibility':state_source='automatic_source_positive_joint_visibility_hinge_initialization'
             deformation=dict(schema=SCHEMA,part_ids=names,part_kinds=['box']*6,part_to_entity=np.array(timeline).tolist(),joint_names=['lid_hinge'],joint_angles=values[:,None].tolist(),state_source=[state_source]*n)
             note['hinge_sequence']=hinge_report
             note['priors']=['rectangular hollow base','single rear-edge hinge; side ambiguity requires visual review','shared base extent and lid footprint','signed angle sequence selected jointly from depth, projection and temporal evidence']
-            if hinge_model=='shared_surface':note['priors']+=['lower rear-edge contact hinge','one shared solid lid thickness independent of wall thickness','exact camera rays with depth likelihood conditional on valid first hits']
+            if hinge_model in ('shared_surface','joint_visibility'):note['priors']+=['lower rear-edge contact hinge','one shared solid lid thickness independent of wall thickness','exact camera rays with depth likelihood conditional on valid first hits']
+            if hinge_model=='joint_visibility':note['priors']+=['declared observed background components initialized first','bidirectional source-positive visibility rejects incompatible candidates at unchanged width160/min20/max.12 limits']
         elif rep=='box':
             note['priors']=['unobserved transverse extent uses conservative depth-quantile initialization; requires spatial review']
         else:raise ValueError('Unsupported representation '+rep)
@@ -193,7 +209,9 @@ def initialize(plan_path,out):
             entity['fit_constraints'].update(lock_shape=True,lock_root=True,lock_joint=True)
         if rep=='two_hinge_human':entity['component_observations']={'head':spec['head_observation']}
         if rep=='two_hinge_human':entity['observation_contract']={'silhouette_mode':'partial','omitted_parts':['fine limbs'],'evidence':'User-defined coarse body representation'}
-        output.append(entity);notes.append(note)
+        output.append(entity);notes.append(note);initialized[eid]=entity
+    if hinge_model=='joint_visibility':
+        output.sort(key=lambda e:ids.index(e['id']));notes.sort(key=lambda e:ids.index(e['entity']))
     # Resolve only observed ownership priority; do not invent hidden masks.
     occupied=np.zeros((n,H,W),bool)
     for j in range(len(masks)):masks[j]&=~occupied;occupied|=masks[j]
