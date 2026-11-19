@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import math
 
 root = Path(__file__).resolve().parents[1]
 source = root/'runtime/semantic_style.py'
@@ -30,6 +31,21 @@ class SemanticStyleTests(unittest.TestCase):
         a=self.entity('box','primary','metal');b=self.entity('box','primary','wood')
         self.assertEqual(style.resolve([a])['box']['albedo'],style.resolve([b])['box']['albedo'])
         self.assertNotEqual(style.MATERIALS['metal'],style.MATERIALS['wood'])
+
+    def test_cat_chest_hash_collision_is_separated_jointly(self):
+        cat=self.entity('cat','primary','fur');chest=self.entity('chest','key_prop','plastic')
+        colors=style.resolve([cat,chest])
+        self.assertGreater(math.dist(style.lab(colors['cat']['albedo']),style.lab(colors['chest']['albedo'])),50)
+        self.assertEqual(colors,style.resolve([chest,cat]))
+
+    def test_explicit_agent_hues_and_neutral_support(self):
+        cat=self.entity('cat','primary','fur');chest=self.entity('chest','key_prop','plastic')
+        cat['semantic_style']['hue']=.61;chest['semantic_style']['hue']=.08
+        floor=self.entity('floor','support','stone')
+        colors=style.resolve([floor,chest,cat])
+        self.assertEqual(colors['cat']['hue'],.61)
+        self.assertEqual(colors['chest']['hue'],.08)
+        self.assertEqual(len(set(colors['floor']['albedo'])),1)
 
 
 if __name__=='__main__':unittest.main()
