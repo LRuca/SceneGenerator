@@ -36,7 +36,9 @@ def main():
             wait_for(run/'run.json')
             if a.stage=='geometry':
                 from scene_baseline.vggt import export
-                start=time.perf_counter();export(run/'rgb.npy',run/'run.json',run/'geometry',fps=16,frame_count=49)
+                source_metadata=json.loads((run/'run.json').read_text())
+                start=time.perf_counter();export(run/'rgb.npy',run/'run.json',run/'geometry',
+                    fps=float(source_metadata['fps']),frame_count=min(49,source_metadata['frames']))
                 from scene_baseline.contracts import load_bundle
                 from matplotlib import colormaps
                 _,z=load_bundle(run/'geometry/manifest.json');dep=z['depth'];lo,hi=np.quantile(np.log(dep),[.005,.995]);vis=colormaps['magma'](((np.log(dep)-lo)/(hi-lo)).clip(0,1))[...,:3]

@@ -48,13 +48,13 @@ def main():
         for j,(im,label) in enumerate([(rgb,'RGB'),(pure,'Box/hinge proxy'),(identity,'Identity proxy')]):
             panel.paste(Image.fromarray(im),(w*j,24));d.text((w*j+5,4),f'{label} f{t}',fill='white')
         panels.append(np.asarray(panel));white.append(pure);colored.append(identity)
+    fps=1/np.median(np.diff(a['times_s']))
     if not args.keyframes:
-        fps=1/np.median(np.diff(a['times_s']))
         for name,video in [('white',white),('identity',colored),('comparison',panels)]:
             iio.mimwrite(p/(name+'.mp4'),video,fps=fps,codec='libx264',macro_block_size=1,quality=8)
     picks=np.unique(np.linspace(0,len(panels)-1,min(7,len(panels))).round().astype(int))
     Image.fromarray(np.concatenate([panels[t] for t in picks],axis=0)).save(p/'contact.jpg')
-    write_json(p/'render_review.json',dict(scene=reference(args.scene),frames=diagnostics,colors=colors,materials=materials,style_policy=POLICY if styles else 'legacy_motion_palette',automatic_acceptance=False,conditioning_video_contains_annotations=False,source_fps=16,source_duration_s=n/16))
+    write_json(p/'render_review.json',dict(scene=reference(args.scene),frames=diagnostics,colors=colors,materials=materials,style_policy=POLICY if styles else 'legacy_motion_palette',automatic_acceptance=False,conditioning_video_contains_annotations=False,source_fps=float(fps),source_duration_s=float(a['times_s'][-1]-a['times_s'][0]+1/fps),source_times_s=a['times_s'].tolist()))
     print('RENDERED',p,flush=True)
 
 
