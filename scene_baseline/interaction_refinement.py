@@ -120,8 +120,9 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         for eid, state in states.items():
             root = state['root'].clone()
             root[:, :3, 3] = root[:, :3, 3] + state['basis'] @ state['delta'] * scale
-            local = state['local'].clone()
-            local[:, :, :3, :3] = local[:, :, :3, :3] * torch.exp(state['extent'])[None, None, None, :]
+            local = state['local']
+            scaled = local[:, :, :3, :3] * torch.exp(state['extent'])[None, None, None, :]
+            local = torch.cat([torch.cat([scaled, local[:, :, :3, 3:]], -1), local[:, :, 3:, :]], -2)
             result[eid] = root[:, None] @ local
         return result
 

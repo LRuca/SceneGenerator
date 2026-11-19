@@ -85,5 +85,19 @@ class InteractionTests(unittest.TestCase):
             for before,after in zip(original['entities'],corrected['entities']):self.assertEqual(before['parts'],after['parts'])
             self.assertFalse(json.loads((args[-1]/'report.json').read_text())['automatic_acceptance'])
 
+    def test_joint_extent_variables_have_valid_gradients(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scene,a,masks,doc,args=self.fixture(Path(folder))
+            for member in doc['groups'][0]['members']:
+                member['adjust'].append('box_extent')
+            args[1].write_text(json.dumps(doc))
+            with patch('scene_baseline.scene.load_scene',return_value=(scene,None,a)), \
+                 patch('scene_baseline.scene.load_observations',return_value=(None,None,None,None,masks,['parcel','counter','background'])):
+                result=refine(*args,steps=3,device='cpu')
+            corrected=json.loads(result.read_text())
+            self.assertEqual(corrected['entities'][2],scene['entities'][2])
+            report=json.loads((args[-1]/'report.json').read_text())
+            self.assertTrue(np.isfinite(report['best_loss']))
+
 
 if __name__=='__main__':unittest.main()
