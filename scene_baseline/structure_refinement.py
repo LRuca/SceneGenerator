@@ -239,7 +239,7 @@ def layout_surface(spec, a, excluded, up, binding):
                   semantic_style=dict(role='background', material=spec.get('material','neutral')),
                   initialization=dict(representation='layout_surface', evidence_contract='source_regions_not_instance_masks',
                                       structure_hypotheses=binding, evidence=spec['evidence'], role=role))
-    if role == 'wall' or spec.get('vertical', False):
+    if (role == 'wall' or spec.get('vertical', False)) and spec.get('fit_boundary', True):
         # A large plane's depth normal alone does not preserve a wall/beam's
         # image boundary. Fit its rectangular face to separately declared edges.
         bounds=spec.get('bounds',spec['regions'])
