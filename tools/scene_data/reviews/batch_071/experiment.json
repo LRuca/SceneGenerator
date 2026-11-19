@@ -1,0 +1,19 @@
+{
+  "cases": [
+    "toy_truck_pass_stop",
+    "mechanical_wooden_box_open"
+  ],
+  "source_generations_per_case": 1,
+  "model": "Wan2.1-T2V-14B",
+  "steps": 50,
+  "seeds": [
+    71101,
+    71102
+  ],
+  "fresh_source_observations_and_geometry": true,
+  "candidate_budget": "one coarse candidate, at most one evidence-based same-source repair; no sweeps",
+  "review": "Actual Codex source/proxy and generated-output image/temporal inspection; metrics advisory",
+  "prompt_change": "Concise Chinese scene-first control; proxy defines layout/motion, references define real shape/material, natural fine motion in text. Not a same-source prompt ablation.",
+  "assets": "Original independent cutout/material pipeline, same provider parameters; two object-only source scenes, no old rejected assets reused",
+  "training_accepted": false
+}

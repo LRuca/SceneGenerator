@@ -1,0 +1,121 @@
+{
+  "schema": "scene_data.recipe.v1",
+  "source_family": "Independent toy delivery-truck desktop shot; synthetic source, not film footage",
+  "expected_action": "left_to_right",
+  "split": "fresh_agent_review_concise_prompt",
+  "observations": [
+    {
+      "id": "car",
+      "label": "yellow toy delivery truck",
+      "query": "toy truck",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "actor"
+    },
+    {
+      "id": "pencil_box",
+      "label": "closed blue pencil box",
+      "query": "blue pencil box",
+      "query_frame": 0,
+      "motion": "static",
+      "kind": "box",
+      "role": "prop"
+    },
+    {
+      "id": "table",
+      "label": "wooden tabletop",
+      "query": "wooden tabletop",
+      "query_frame": 0,
+      "motion": "static",
+      "kind": "plane",
+      "role": "support"
+    }
+  ],
+  "root_motion_checks": [
+    {
+      "entity": "car",
+      "observation": "car",
+      "terminal_hold": true
+    },
+    {
+      "entity": "pencil_box",
+      "observation": "pencil_box",
+      "expected": "stationary"
+    },
+    {
+      "entity": "table",
+      "observation": "table",
+      "expected": "stationary"
+    }
+  ],
+  "scene_plan": {
+    "entities": [
+      {
+        "id": "car",
+        "label": "toy car occupancy",
+        "representation": "box",
+        "motion": "rigid",
+        "observation": "car",
+        "fit_constraints": {
+          "lock_shape": true,
+          "lock_yaw": true
+        }
+      },
+      {
+        "id": "pencil_box",
+        "label": "closed pencil box occupancy",
+        "representation": "box",
+        "motion": "static",
+        "observation": "pencil_box"
+      },
+      {
+        "id": "table",
+        "label": "wooden tabletop",
+        "representation": "horizontal_surface",
+        "motion": "static",
+        "observation": "table"
+      }
+    ],
+    "relations": [
+      {
+        "subject": "car",
+        "object": "table",
+        "relation": "supported_by",
+        "evidence": "Source car wheels contact the tabletop; verify from same-source observations and joint render.",
+        "contact_mode": "continuous"
+      },
+      {
+        "subject": "pencil_box",
+        "object": "table",
+        "relation": "supported_by",
+        "evidence": "Source stationary pencil box rests on the tabletop; verify from observed geometry.",
+        "contact_mode": "continuous"
+      }
+    ]
+  },
+  "appearance": [
+    {
+      "entity": "car",
+      "role": "appearance_only",
+      "frame": 0,
+      "largest_component": true
+    },
+    {
+      "entity": "pencil_box",
+      "role": "appearance_only",
+      "frame": 0,
+      "largest_component": true
+    },
+    {
+      "entity": "table",
+      "role": "material_only"
+    }
+  ],
+  "source_prompt": "One continuous realistic tabletop shot, fixed wide camera at a slightly elevated side view. A small yellow toy delivery truck is fully visible left of center on a wooden tabletop. A closed blue rectangular pencil box is stationary farther back on the tabletop. The truck drives slowly a short distance from left to right in front of the pencil box, stops right of center, and remains stopped for the final third of the shot. The truck wheels roll naturally on the table. Keep the whole truck, pencil box and both endpoints within the frame with generous margins. Constant scale and identity. Empty neutral background, indoor daylight. No people, hands, cuts, pan or zoom.",
+  "downstream_prompt": "生成一个连续4秒的写实桌面镜头：黄色玩具送货车从左向右驶过后方静止的蓝色文具盒，随后停住，结尾保持停止。视频1是场面调度草图：前方移动色块代表玩具车，后方静止盒体代表文具盒，平面代表木桌；沿用其构图、相对大小、前后遮挡和移动轨迹。图片1给出玩具车的真实外形与材质，图片2给出文具盒外观，图片3给出桌面材质；图片各自独立，不提供摆放位置。把移动代理生成为带车身与车轮的完整玩具车，车轮随行驶自然转动并接触桌面。固定相机，主体全程在画面内，身份一致，无额外物体、文字、水印或音频。最终画面不保留代理色块、直角占位体或草图背景。",
+  "id": "toy_truck_pass_stop",
+  "seed": 71101,
+  "camera_policy": "verify_static_image",
+  "source_model": "Wan2.1-T2V-14B"
+}
