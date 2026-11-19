@@ -1,7 +1,7 @@
 """Same-source observation initialization with optional agent image hypotheses.
 
-Agent plan chooses identity, representation and observation bindings. All metric
-coordinates are estimated here from mask/depth. Semantic shape priors are recorded.
+Agent plan chooses identity, representation and observation bindings. Metric
+coordinates combine mask/depth with optional recorded image hypotheses.
 """
 import argparse,copy
 import numpy as np
@@ -223,8 +223,8 @@ def initialize(plan_path,out):
                 if spatial[eid]['kind']!='box':raise ValueError('Spatial hypothesis representation differs')
                 boxes,trajectory=propagate(spatial[eid],a,q)
                 centers,size,lift=lift_box(boxes,a,q,R)
-                # Moving occupancy remains a full timeline, including static-looking intervals.
-                T=np.tile(np.eye(4),(n,1,1));T[:,:3,:3]=R;T[:,:3,3]=centers
+                T=np.tile(np.eye(4),(1 if motion=='static' else n,1,1));T[:,:3,:3]=R
+                T[:,:3,3]=np.median(centers,0) if motion=='static' else centers
                 parts=[makepart('occupancy','box',[0,0,0],size)]
                 note.update(coordinate_source='source-bound agent complete image boxes and visible anchor tracks',
                     spatial_hypotheses=d['spatial_hypotheses'],temporal_occupancy=trajectory,spatial_lift=lift,
@@ -239,7 +239,7 @@ def initialize(plan_path,out):
             entity['fit_constraints'].update(lock_shape=True,lock_root=True,lock_joint=True)
         if rep=='two_hinge_human':
             entity['fit_constraints']['lock_shape']=True
-            if spec.get('root_motion')!='stationary':
+            if eid not in spatial and spec.get('root_motion')!='stationary':
                 entity['fit_constraints']['lock_joint']=True
                 note['hidden_pose_policy']='head-only moving-root evidence cannot identify knee/waist separately; retain semantic initial posture'
 

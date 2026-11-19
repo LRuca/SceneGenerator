@@ -1,0 +1,25 @@
+{
+  "reviewer": "Codex visual agent",
+  "decision": "accept",
+  "inspected": [
+    "source_preview",
+    "comparison",
+    "render/comparison.mp4",
+    "render/identity.mp4",
+    "spatial_overlay",
+    "spatial_preview",
+    "spatial_hypotheses"
+  ],
+  "uncertainties": [
+    "Single-view hidden anatomy and depth remain approximate priors.",
+    "Only coarse control suitability is accepted; not training acceptance."
+  ],
+  "analysis": "Inspected all 49 comparison frames and all 49 spatial-overlay frames, with source pages and enlarged f0/16/32/48. Whole-dog box now extends left offscreen at the start, with its bottom near the floor instead of following the floating head. It enters smoothly and passes in front of the carrier. The carrier remains distinguishable behind it; the shared large occupancy intentionally abstracts legs and tail. No previous abrupt high-to-low box jump remains. Accept as control of the observed foreground walk, not of the original behind-and-stop request.",
+  "observations": [
+    "f0-15: later complete body informs the large offscreen-left extent; visible head does not become the body center.",
+    "f16-32: body enters smoothly; foreground proxy covers carrier as observed.",
+    "f33-48: full body crosses to the right and continues moving; proxy never shrinks to a head fragment."
+  ],
+  "source_prompt_assessment": "Original request failed: dog crosses in front of a tall pet carrier, remains initially cropped and continues walking instead of stopping. Actual-action label is separate; do not count as original-prompt compliance.",
+  "control_prompt": "生成连续4秒写实侧面镜头：一只金棕色犬从画面左侧进入，持续向右自然行走，从蓝白色宠物航空箱的前方经过；开头身体大部分在画面左边之外，随后身体逐渐进入。紫色移动盒体表示整只狗的大致占位，粉褐色盒体表示后方航空箱，低饱和面表示地面。沿用视频1的取景、移动路径、大致体积和前后遮挡关系，狗始终在航空箱前方，自然连续迈步直到结束。图片1提供犬的外形和毛发，图片2提供蓝白航空箱外观，图片3提供地面材质。由文本和外观恢复自然四足步态、头颈、腿与尾巴；占位盒包括粗整体范围，不要生成方块形动物。代理色只表示实体身份与主次，目标颜色和纹理由图片决定。保持一个狗和一个航空箱，不增添人、动物或道具，不保留代理块、标记、水印，无音频。"
+}

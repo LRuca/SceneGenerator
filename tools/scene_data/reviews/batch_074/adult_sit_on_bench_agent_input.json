@@ -1,0 +1,25 @@
+{
+  "reviewer": "Codex visual agent",
+  "decision": "accept",
+  "inspected": [
+    "source_preview",
+    "comparison",
+    "render/comparison.mp4",
+    "render/identity.mp4",
+    "spatial_overlay",
+    "spatial_preview",
+    "spatial_hypotheses"
+  ],
+  "uncertainties": [
+    "Single-view hidden anatomy and depth remain approximate priors.",
+    "Only coarse control suitability is accepted; not training acceptance."
+  ],
+  "analysis": "Inspected all 49 decoded comparison frames and all 49 spatial-overlay frames, plus source 49-frame pages and enlarged keyframes. The human now has a coherent standing-bending-sitting timeline even when the head is cropped. Feet and knee stay near the source lower body, waist moves toward the right edge of the bench, and the torso rises after sitting. No abrupt identity/scale jump or stand-up reversal. Proxy is deliberately narrow and simplified; bench is a solid box, floor has approximate slab edges, and seat contact is only approximate. These deviations do not invalidate this coarse control test.",
+  "observations": [
+    "f0-14: complete head is inferred above/off right edge; represented lower body remains near visible trousers and feet.",
+    "f15-24: head appears as torso lowers and hips approach the seat.",
+    "f25-48: seated knee/waist bend persists, torso straightens, head returns toward upper crop."
+  ],
+  "source_prompt_assessment": "Sitting and seated ending are realized. Requested full body/generous margins and fully visible head were not realized; preserve this source framing failure.",
+  "control_prompt": "生成连续4秒写实侧面镜头：一位穿绿色工装上衣和深色长裤的成年人朝右，先屈膝前倾，再坐到身后的低木凳右端，随后坐稳并逐渐抬起上身，双脚在地面附近自然调整。沿用视频1的人物粗占位、下坐轨迹、膝腰弯曲趋势、凳子关系和取景裁切；允许头部按参考移出画面。绿色相连盒体与球头共同代表一个人，黄褐色盒体代表木凳，低饱和面代表地面。图片1提供人物外形与衣服，图片2提供木凳外形，图片3提供地面材质。生成自然人体比例、双腿、手臂、重心调整和真实坐下接触。代理色仅标识主体和主次，方块不是最终身体或家具外形。保留镜头构图与空间关系，画面不出现代理块、标记或水印，无音频。"
+}

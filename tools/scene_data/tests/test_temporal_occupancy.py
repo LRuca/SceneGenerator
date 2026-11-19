@@ -39,6 +39,17 @@ class TemporalOccupancyTests(unittest.TestCase):
         self.assertIn('dog',temporal.validate(document,geometry,(9,80,100),['dog']))
         with self.assertRaises(ValueError):temporal.validate(document,dict(path='other',sha256='x'),(9,80,100),['dog'])
 
+    def test_later_patch_tracks_backward_but_stops_when_occluded(self):
+        import cv2
+        rng=np.random.default_rng(12);texture=rng.integers(0,255,(80,100),dtype=np.uint8)
+        gray=[cv2.warpAffine(texture,np.float32([[1,0,2*t],[0,1,0]]),(100,80)) for t in range(7)]
+        masks=np.ones((7,80,100),bool);masks[:2]=False
+        observations=temporal.track_patch(gray,masks,6,[52,40])
+        by_frame={t:point for t,point,weight in observations}
+        self.assertIn(2,by_frame)
+        self.assertNotIn(1,by_frame)
+        np.testing.assert_allclose(by_frame[2],[44,40],atol=1.)
+
     def test_joint_human_lift_preserves_shared_segments_through_sit(self):
         n=7;K=np.tile([[240.,0,100],[0,240.,100],[0,0,1]],(n,1,1))
         a=dict(K=K,c2w=np.tile(np.eye(4),(n,1,1)),depth=np.full((n,200,200),4.))

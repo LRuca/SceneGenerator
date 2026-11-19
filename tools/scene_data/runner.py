@@ -1,7 +1,7 @@
 """Recipe-driven fresh video -> observations -> scene -> fit -> quality gate.
 
-All metric coordinates come from current-source observations. A recipe contains
-semantic topology/action only. Outputs are immutable and bound to recipe/code.
+Metric coordinates come from current-source observations and optional separately
+bound agent image hypotheses. Recipes contain semantic topology/action only.
 """
 from __future__ import annotations
 import argparse,copy,hashlib,json,os,subprocess,sys,uuid
@@ -68,7 +68,7 @@ def plan(recipe,run_dir,agent_review=False,spatial_hypotheses=None):
  for e in d['entities']:
   for field in ['observation','head_observation','base_observation','lid_observation']:
    if field in e:e[field]=observed[e[field]]
- d.update(schema='scene_baseline.initialization_plan.v17',actor='recipe_runner',geometry=ref(run_dir/'geometry/manifest.json'),evidence='Frozen semantic recipe with unique observed identities; metric coordinates inferred from fresh observations only')
+ d.update(schema='scene_baseline.initialization_plan.v17',actor='recipe_runner',geometry=ref(run_dir/'geometry/manifest.json'),evidence='Frozen semantic recipe with unique observed identities; optional source-bound agent image hypotheses remain separately recorded priors')
  return d
 
 def main():
