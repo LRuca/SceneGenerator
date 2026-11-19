@@ -22,9 +22,18 @@ def motion_contract(angles_deg,expected,closed_max=20.,open_min=45.,max_step=30.
     a=[float(x) for x in angles_deg]
     if len(a)<5 or not all(math.isfinite(x) for x in a):raise ValueError('Invalid angle sequence')
     k=max(2,len(a)//8);start=float(statistics.median(a[:k]));end=float(statistics.median(a[-k:]));issues=[]
+    hold_count=max(3,math.ceil(len(a)*.2));hold=a[-hold_count:]
+    temporal_evidence={
+        'frames':len(a),'endpoint_window_frames':k,
+        'terminal_window':{'start_frame':len(a)-hold_count,'end_frame_inclusive':len(a)-1,
+                           'frames':hold_count,'min_deg':min(hold),'max_deg':max(hold),
+                           'range_deg':max(hold)-min(hold),'range_limit_deg':15.,
+                           'required':expected in ('open_hold','close_hold')},
+        'max_frame_step_deg':max(abs(y-x) for x,y in zip(a,a[1:])),
+        'thresholds':{'closed_max_deg':closed_max,'open_min_deg':open_min,'max_frame_step_deg':max_step},
+        'scope':'Estimated hinge angles in the declared base frame; not independent source-motion measurements. Terminal-window variation alone does not certify a hold.'}
     if max(abs(y-x) for x,y in zip(a,a[1:]))>max_step:issues.append('unsupported_state_jump')
     if expected in ('open_hold','close_hold'):
-        hold=a[-max(3,math.ceil(len(a)*.2)):]
         if max(hold)-min(hold)>15:issues.append('source_missing_terminal_hold')
     if expected=='open_hold':
         if start>closed_max:issues.append('source_not_initially_closed')
@@ -41,7 +50,7 @@ def motion_contract(angles_deg,expected,closed_max=20.,open_min=45.,max_step=30.
     elif expected=='open_close':
         if start>closed_max or end>closed_max or max(a)<open_min:issues.append('source_missing_open_close_cycle')
     else:raise ValueError('Unknown action contract')
-    return {'passed':not issues,'issues':issues,'start_deg':start,'end_deg':end,'expected':expected,'scope':'geometric state estimate; independent visual check needed on ambiguity'}
+    return {'passed':not issues,'issues':issues,'start_deg':start,'end_deg':end,'expected':expected,'temporal_evidence':temporal_evidence,'scope':'geometric state estimate; independent visual check needed on ambiguity'}
 
 def spatial_contract(reference,generated,center_limit=.06,relative_area_limits=(.5,2.),min_known_frames=5,min_known_fraction=.8):
     """Compare masked component trajectories at normalized image coordinates.
