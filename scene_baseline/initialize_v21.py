@@ -85,7 +85,8 @@ def initialize(plan_path,out):
             note['proportion_status']='semantic prior, not observed whole-body measurement'
             note['amodal_anchor']=anchor_report
             note['whole_shape_inference']='shared anchor scale divided by semantic head/body ratio, root from articulated anchor offset'
-            posture=spec.get('posture','standing');priors={'standing':[0.,0.],'crouching':[1.2,-1.2],'seated':[1.55,-1.55]}
+            if 'posture' not in spec:raise ValueError('Human proxy requires an explicit semantic posture prior')
+            posture=spec['posture'];priors={'standing':[0.,0.],'crouching':[1.2,-1.2],'seated':[1.55,-1.55]}
             if posture not in priors:raise ValueError('Unknown posture')
             angles=torch.tensor([priors[posture]]*n);local,landmarks=human_transforms(torch.tensor(height),angles)
             # Sagittal direction follows semantic orientation, not guessed coordinates.
@@ -102,6 +103,8 @@ def initialize(plan_path,out):
             parts=[dict(id=name,kind=kind,canonical_to_entity=local[0,j].tolist()) for j,(name,kind) in enumerate(zip(HUMAN_IDS,HUMAN_KINDS))]
             deformation=dict(schema=SCHEMA,part_ids=HUMAN_IDS,part_kinds=HUMAN_KINDS,part_to_entity=local.tolist(),joint_names=['knee','waist'],joint_angles=angles.tolist(),body_height=height,state_source=['automatic_head_mask_depth_with_posture_prior']*n)
             note['priors']=['shared human proportions','semantic initial posture','unobserved foot support is unverified; no invented floor']
+            note['posture_prior']=posture
+            note['posture_prior_status']='Declared semantic prior; hidden knee/waist pose is not established by the visible head'
         elif rep=='axial_assembly':
             # Generic elongated occupancy: source-mask horizontal principal extent,
             # per-section depth samples; no animal-specific lengths or image points.

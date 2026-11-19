@@ -53,8 +53,13 @@ def main():
  ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');ap.add_argument('--reuse-observations',action='store_true');ap.add_argument('--stage',choices=['source','geometry','masks','model','package'],required=True);a=ap.parse_args()
  recipe=json.loads(Path(a.recipe).read_text());out=Path(a.out).resolve()
  if recipe.get('source_prompt_policy'):
-  from source_prompt import compile_rigid_move_hold
-  if recipe['source_prompt_policy']!='semantic_rigid_move_hold' or recipe['source_prompt']!=compile_rigid_move_hold(recipe):raise ValueError('Source prompt does not match its declared semantic compiler')
+  if recipe['source_prompt_policy']=='semantic_rigid_move_hold':
+   from source_prompt import compile_rigid_move_hold
+   if recipe['source_prompt']!=compile_rigid_move_hold(recipe):raise ValueError('Source prompt does not match its declared semantic compiler')
+  elif recipe['source_prompt_policy']=='semantic_hinged_action':
+   from hinged_prompt import compile_source,compile_control
+   if recipe['source_prompt']!=compile_source(recipe) or recipe['downstream_prompt']!=compile_control(recipe):raise ValueError('Hinge source/control prompts or proxy posture differ from the declared semantic contract')
+  else:raise ValueError('Unsupported source prompt policy')
  if not out.is_relative_to(GAFU):raise ValueError('All remote outputs must stay under configured workspace')
  out.mkdir(parents=True,exist_ok=True);record=out/'recipe.json'
  if record.exists():
@@ -198,7 +203,10 @@ def main():
   label=result.get('action_label')
   if label and not approval.get('observed_action_verified'):raise ValueError('Observed dataset label requires explicit visual verification')
   prompt=recipe['downstream_prompt']
-  if label:
+  if recipe.get('source_prompt_policy')=='semantic_hinged_action':
+   from hinged_prompt import compile_control
+   prompt=compile_control(recipe,action_gate)
+  elif label:
    if label.get('family')=='root_motion':prompt=label['prompt']
    else:
     from prompt_label import observed_control_prompt
