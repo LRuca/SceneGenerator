@@ -1,0 +1,14 @@
+{
+  "hypothesis": "A foreground proxy that under-projects must not make observed foreground ownership disappear from the joint visibility check. Test source-positive foreground pixels inside each related observed background component's solo projection.",
+  "inputs": ["batch_054/open_wooden_chest", "batch_054/open_red_toolbox", "batch_057/wan14", "regression_061/batch_054_open_wooden_chest", "regression_061/batch_054_open_red_toolbox", "regression_061/batch_057_wan14"],
+  "stage_selection": "Use furthest executed scene deterministically: fit/scene.json, otherwise rigid_calibration/fit/scene.json, otherwise initial/scene.json. Original result must already be terminal. A rejected proposal remains rejected.",
+  "evidence": "Declared occludes relation; source foreground entity mask; observed background component mask; analytic component-alone and full-scene render. Exclude source pixels positive in both masks. No hidden source mask, true anatomy, per-case coordinates or manual expected visibility fraction.",
+  "fixed_limits": "Reuse existing ownership evidence minimum20 pixels and maximum.12 fraction. No numerical threshold search.",
+  "stop_rule": "One read-only audit per listed run. No model calls or geometry edits. Report absence of projection overlap as unknown; it cannot prove complete or correct occlusion. Preserve all existing results and visual failures; the audit cannot itself accept a sample.",
+  "source_generation_calls": 0,
+  "geometry_prediction_calls": 0,
+  "segmentation_calls": 0,
+  "fitting_calls": 0,
+  "seedance_calls": 0,
+  "training_accepted": false
+}
