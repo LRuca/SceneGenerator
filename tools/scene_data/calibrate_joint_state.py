@@ -16,7 +16,8 @@ def proposal_policy(scene):
         if entity.get('deformation',{}).get('joint_names')!=['lid_hinge']:continue
         roots=np.asarray(entity['entity_to_world'])
         if not np.allclose(roots,roots[0],atol=1e-7):raise ValueError('Coupled calibration requires a stationary assembly root')
-        entity.setdefault('fit_constraints',{}).update(lock_root=False,lock_shape=True,lock_joint=False,lock_yaw=True)
+        entity.setdefault('fit_constraints',{}).update(lock_root=False,lock_shape=True,lock_joint=False,lock_yaw=True,
+                                                     contact_joint_policy='fixed_support_envelope')
         selected.append(entity['id'])
     if not selected:raise ValueError('No observed hinged assembly')
     parents={r['object'] for r in proposal.get('relations',[]) if r.get('relation')=='supported_by' and r['subject'] in selected}
@@ -51,7 +52,7 @@ def calibrate(source,out,expected_action):
     from scene_baseline.scene import load_scene
     from scene_baseline.storage import reference,write_json,new_run
     from scene_baseline.fit_scene_v21 import fit
-    from scene_baseline.support_contact import contact_constraints
+    from scene_baseline.support_contact import contact_constraints,_height_extrema
     from scene_baseline.review_scene_v16 import review
     from scene_baseline.component_quality import evaluate as components
     from action_preservation import hinge_reports,summary
@@ -63,6 +64,7 @@ def calibrate(source,out,expected_action):
     if not source_action['passed']:raise ValueError('Frozen source action evidence failed; cannot repair it with a fitted trajectory')
     proposal,selected,parents,optimized=proposal_policy(scene)
     contacts=contact_constraints(proposal,selected,optimized=optimized)
+    write_json(out/'preflight.json',dict(input=input_ref,contacts=contacts,source_action=source_action,code=reference(__file__)))
     folder=new_run(out/'proposal');write_json(folder/'scene.json',proposal)
     fit(folder/'scene.json',out/'fit',steps=400,resolution=96,device='cuda',lr=.002,entity_ids=sorted(optimized),
         joint_visibility=True,term_weights={'depth_order':20.},enforce_support_contacts=True)
@@ -76,7 +78,10 @@ def calibrate(source,out,expected_action):
             if not np.allclose(delta,normal*(delta@normal),atol=1e-6):raise ValueError('Support moved outside its observed normal subspace')
             roots=np.asarray(entity['entity_to_world']);gap=float(np.max(np.abs(roots[:,:3,3]@normal-contact['root_height']-delta@normal)))
             if gap>1e-6:raise ValueError('Coupled calibration broke exact base/support contact')
-            checks.append(dict(entity=entity['id'],contact_max_error=gap,**invariant))
+            actual_bottom,_=_height_extrema(entity,normal,roots[0])
+            actual_gap=float(np.max(np.abs(roots[:,:3,3]@normal+actual_bottom-contact['support_plane_height']-delta@normal)))
+            if actual_gap>2e-5:raise ValueError('Actual articulated surfaces broke the proven support envelope')
+            checks.append(dict(entity=entity['id'],contact_max_error=gap,actual_surface_contact_max_error=actual_gap,**invariant))
         if entity['id'] in parents:
             before=original[entity['id']]
             if not np.allclose([p['canonical_to_entity'] for p in entity['parts']],[p['canonical_to_entity'] for p in before['parts']],atol=2e-5):
