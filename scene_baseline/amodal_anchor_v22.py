@@ -13,6 +13,7 @@ from PIL import Image
 
 def estimate_spherical_anchor(mask,a,occluder=None,minimum_frames=3, diameter_axis='isotropic',center_model='sphere'):
     if center_model not in ('sphere','source_envelope'):raise ValueError('Unsupported anchor center model')
+    if diameter_axis not in ('horizontal','vertical','maximum','isotropic'):raise ValueError('Unsupported anchor diameter convention')
     n,H,W=mask.shape
     occluder=np.zeros_like(mask) if occluder is None else occluder
     rows=[]
@@ -22,9 +23,12 @@ def estimate_spherical_anchor(mask,a,occluder=None,minimum_frames=3, diameter_ax
         x0,x1=np.quantile(xx,[.02,.98]);y0,y1=np.quantile(yy,[.02,.98])
         z=float(np.median(a['depth'][t][mask[t]]))
         dx=x1-x0+1;dy=y1-y0+1
+        normalized=np.array([dx/a['K'][t,0,0],dy/a['K'][t,1,1]])
+        extent_diameter={'horizontal':normalized[0],'vertical':normalized[1],
+                         'maximum':float(np.max(normalized)),'isotropic':float(np.sqrt(np.prod(normalized)))}[diameter_axis]
         boundary=bool(x0<2 or y0<2 or x1>W-3 or y1>H-3)
         touching=float((binary_dilation(mask[t],iterations=2)&occluder[t]).sum()/max(len(xx),1))
-        rows.append(dict(t=t,z=z,uv=np.array([(x0+x1)/2,(y0+y1)/2]),extent=np.array([dx/a['K'][t,0,0],dy/a['K'][t,1,1]]),diameter=(dx/a['K'][t,0,0] if diameter_axis=='horizontal' else np.sqrt(dx*dy/(a['K'][t,0,0]*a['K'][t,1,1])))*z,area=len(xx)*z*z/(a['K'][t,0,0]*a['K'][t,1,1]),border=boundary,touching=touching))
+        rows.append(dict(t=t,z=z,uv=np.array([(x0+x1)/2,(y0+y1)/2]),extent=normalized,diameter=extent_diameter*z,area=len(xx)*z*z/(a['K'][t,0,0]*a['K'][t,1,1]),border=boundary,touching=touching))
     if len(rows)<minimum_frames:raise ValueError('Amodal scale unobservable: insufficient anchor frames')
     # Reject obvious crop/foreground contact; choose maximal reliable projected
     # area corrected for depth. These are candidates, not certified full visibility.
@@ -90,4 +94,4 @@ def estimate_spherical_anchor(mask,a,occluder=None,minimum_frames=3, diameter_ax
         ray=np.linalg.inv(a['K'][t])@np.r_[centers[t],1.]
         world.append(a['c2w'][t,:3,:3]@(ray*depth[t])+a['c2w'][t,:3,3])
     uncertainty=float(np.std([r['diameter'] for r in trusted])/max(diameter,1e-8))
-    return np.asarray(world),diameter,dict(schema='amodal_anchor.v23',shape='sphere',center_model=center_model,source_envelope_semiaxes=envelope.tolist(),source_envelope_calibration_frames=[r['t'] for r in calibration] if center_model=='source_envelope' else [],source_envelope_status='Shared elliptic prior fitted to maximal-visibility frames without foreground contact; not verified complete source geometry',center_search='multi-start visible-fragment candidates plus temporal interpolation',trusted_scale_frames=keys,shared_diameter=diameter,relative_scale_dispersion=uncertainty,center_uv=centers.tolist(),depth_policy='visible surface depth plus spherical radius gives approximate center depth; interpolation from trusted frames; hidden depth not independently measured',frames=evidence,limitations=['largest reliable visibility is not proof of complete shape','shape prior is approximate','single-view scale/depth ambiguity remains','source-envelope prior assumes approximately stable projected shape after camera/depth normalization'])
+    return np.asarray(world),diameter,dict(schema='amodal_anchor.v23',shape='sphere',diameter_axis=diameter_axis,diameter_convention='Maximal-visibility depth-normalized mask extent; full source shape remains a prior',center_model=center_model,source_envelope_semiaxes=envelope.tolist(),source_envelope_calibration_frames=[r['t'] for r in calibration] if center_model=='source_envelope' else [],source_envelope_status='Shared elliptic prior fitted to maximal-visibility frames without foreground contact; not verified complete source geometry',center_search='multi-start visible-fragment candidates plus temporal interpolation',trusted_scale_frames=keys,shared_diameter=diameter,relative_scale_dispersion=uncertainty,center_uv=centers.tolist(),depth_policy='visible surface depth plus spherical radius gives approximate center depth; interpolation from trusted frames; hidden depth not independently measured',frames=evidence,limitations=['largest reliable visibility is not proof of complete shape','shape prior is approximate','single-view scale/depth ambiguity remains','source-envelope prior assumes approximately stable projected shape after camera/depth normalization'])

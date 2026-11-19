@@ -77,7 +77,7 @@ def initialize(plan_path,out):
             for relation in d.get('relations',[]):
                 if relation.get('relation')=='occludes' and relation.get('object')==eid:
                     foreground|=masks[ids.index(relation['subject'])]
-            head,diameter,anchor_report=estimate_spherical_anchor(headmask,a,foreground,diameter_axis='horizontal',center_model=spec.get('anchor_center_model','sphere'))
+            head,diameter,anchor_report=estimate_spherical_anchor(headmask,a,foreground,diameter_axis=spec.get('anchor_diameter_axis','horizontal'),center_model=spec.get('anchor_center_model','sphere'))
             ratio=float(spec.get('anchor_to_body_ratio',.16))
             if not .08<=ratio<=.3:raise ValueError('Unsupported semantic anchor/body proportion')
             height=diameter/ratio

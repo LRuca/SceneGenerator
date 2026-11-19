@@ -52,5 +52,17 @@ class SourceEnvelopeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'unresolved'):
             estimate_spherical_anchor(masks,a,front,diameter_axis='horizontal',center_model='source_envelope')
 
+    def test_maximum_diameter_preserves_extent_convention_under_occlusion(self):
+        masks,a,front,_=observation(22,38)
+        _,horizontal,_=estimate_spherical_anchor(masks,a,front,diameter_axis='horizontal',center_model='source_envelope')
+        _,vertical,_=estimate_spherical_anchor(masks,a,front,diameter_axis='vertical',center_model='source_envelope')
+        _,maximum,report=estimate_spherical_anchor(masks,a,front,diameter_axis='maximum',center_model='source_envelope')
+        self.assertEqual(maximum,vertical)
+        self.assertGreater(maximum,horizontal*1.5)
+        self.assertEqual(report['diameter_axis'],'maximum')
+        self.assertTrue(all(t<5 for t in report['trusted_scale_frames']))
+        with self.assertRaisesRegex(ValueError,'diameter convention'):
+            estimate_spherical_anchor(masks,a,front,diameter_axis='unknown')
+
 
 if __name__=='__main__':unittest.main()
