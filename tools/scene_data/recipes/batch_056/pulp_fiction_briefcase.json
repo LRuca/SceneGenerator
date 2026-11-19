@@ -1,0 +1,148 @@
+{
+  "schema": "scene_data.recipe.v1",
+  "source_family": "Pulp Fiction 1994 briefcase-opening situation paraphrase; synthetic source, not film footage",
+  "observations": [
+    {
+      "id": "actor",
+      "label": "adult person",
+      "query": "person",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "case",
+      "label": "black hinged briefcase",
+      "query": "briefcase",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "table",
+      "label": "wooden tabletop",
+      "query": "wooden table",
+      "query_frame": 0,
+      "motion": "static",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "head",
+      "label": "human head",
+      "query": "human head",
+      "query_frame": 0,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    },
+    {
+      "id": "lid",
+      "label": "briefcase lid",
+      "query": "briefcase lid",
+      "query_frame": 24,
+      "motion": "rigid_dynamic",
+      "kind": "box",
+      "role": "observation"
+    }
+  ],
+  "derived_observations": {
+    "base": {
+      "parent": "case",
+      "exclude": "lid"
+    }
+  },
+  "scene_plan": {
+    "entities": [
+      {
+        "id": "actor",
+        "label": "seated adult",
+        "representation": "two_hinge_human",
+        "motion": "rigid",
+        "observation": "actor",
+        "head_observation": "head",
+        "posture": "seated",
+        "facing": "camera",
+        "anchor_center_model": "source_envelope",
+        "anchor_diameter_axis": "maximum",
+        "fit_constraints": {
+          "root_translation_mode": "anchor_ray",
+          "anchor_part": "head"
+        }
+      },
+      {
+        "id": "case",
+        "label": "hinged box",
+        "representation": "hollow_revolute",
+        "motion": "rigid",
+        "observation": "case",
+        "base_observation": "base",
+        "lid_observation": "lid"
+      },
+      {
+        "id": "table",
+        "label": "wooden tabletop",
+        "representation": "horizontal_surface",
+        "motion": "static",
+        "observation": "table"
+      }
+    ],
+    "relations": [
+      {
+        "subject": "case",
+        "object": "table",
+        "relation": "supported_by",
+        "evidence": "Declared source support to verify from masks and render"
+      },
+      {
+        "subject": "case",
+        "object": "actor",
+        "relation": "occludes",
+        "evidence": "Declared actor behind case; verify observed ownership and render"
+      }
+    ]
+  },
+  "source_prompt_policy": "semantic_hinged_action",
+  "appearance": [
+    {
+      "entity": "actor",
+      "role": "appearance_only",
+      "exclude_masks": [
+        "case"
+      ],
+      "largest_component": true,
+      "frame": 0
+    },
+    {
+      "entity": "case",
+      "role": "appearance_only",
+      "exclude_masks": [
+        "actor"
+      ],
+      "largest_component": true,
+      "frame": 0
+    },
+    {
+      "entity": "table",
+      "role": "material_only"
+    }
+  ],
+  "id": "pulp_fiction_briefcase",
+  "seed": 56101,
+  "expected_action": "open_hold",
+  "split": "fixed_semantics_model_substitution",
+  "semantic_context": {
+    "actor_posture": "seated",
+    "actor_description": "adult man wearing a dark suit and white shirt",
+    "container_description": "black rectangular hinged briefcase",
+    "support_description": "wooden tabletop"
+  },
+  "source_prompt": "One continuous locked frontal medium-wide shot, centered with generous margins. Exactly one seated adult behind the wooden tabletop and exactly one hinged rectangular container on that support. The entire head and entire container remain inside the frame throughout. The container base stays on the support. The adult man wearing a dark suit and white shirt sits behind the black rectangular hinged briefcase. The container starts closed. The adult opens its lid around the rear hinge, then keeps it open through the end of the shot. Keep the adult seated and looking at the container. The lid stays attached to its rear hinge. No camera motion, cuts, zoom, extra people or objects. Natural hands and ordinary indoor lighting.",
+  "downstream_prompt": "Create one continuous four-second photorealistic shot. Video 1 supplies spatial bounding volumes, scale, depth, camera framing, support and trajectories. Replace every proxy surface with realistic appearance. The sphere and attached boxes represent one seated adult. The articulated hollow box represents the hinged container. Image 1 supplies only the appearance of the adult man wearing a dark suit and white shirt. Image 2 supplies only the appearance of the black rectangular hinged briefcase. Image 3 supplies only the material of the wooden tabletop. Images are independent normalized appearance references and supply no spatial layout. The container starts closed. The adult opens its lid around the rear hinge, then keeps it open through the end of the shot. Keep the black rectangular hinged briefcase supported by the wooden tabletop, following Video 1. Preserve the occlusion of the adult man wearing a dark suit and white shirt by the black rectangular hinged briefcase, following Video 1. Preserve the head path, component trajectories, relative scale and visibility of Video 1. Generate natural hands and omitted limbs from the action, keeping the adult seated. Fixed camera, fixed identities, no additional people or objects, no proxy blocks or proxy colors, no labels, no watermark, no audio.",
+  "screenplay_source_url": "https://imsdb.com/scripts/Pulp-Fiction.html",
+  "adaptation_policy": "Grounded in the diner briefcase-opening action. Seated single adult, wooden tabletop, rear-hinge geometry, locked frontal framing and terminal open hold are controlled experimental additions. Other characters, weapons, dialogue and glow are omitted. No screenplay quotation.",
+  "calibration_policy": "shared_rigid_root",
+  "source_model": "Wan2.1-T2V-14B"
+}
