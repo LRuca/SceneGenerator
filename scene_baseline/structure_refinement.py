@@ -244,16 +244,22 @@ def layout_surface(spec, a, excluded, up, binding):
             keys.append(dict(frame=region['frame'],evidence=spec['evidence'],corners=[dict(local=l,uv=v) for l,v in zip(face,region['polygon'])]))
         assembly=dict(entity=spec['id'],orientation='upright',evidence=spec['evidence'],keyframes=keys,
                       parts=[dict(id='surface',kind='plane',center=[0,0,0],size=[1,1,.1])])
-        fitted,face_report=fit_assembly(entity,assembly,a,up,binding)
+        # Corners may lie on a foreground shelf or outside the crop. They
+        # constrain projection, never provide the wall's depth measurements.
+        fitted,face_report=fit_assembly(entity,assembly,a,up,binding,
+                                       surface_points=np.concatenate(points))
         entity['parts']=fitted['parts'];entity['parts'][0]['role']=role
         entity['entity_to_world']=fitted['entity_to_world']
         report['boundary_fit']=face_report
-    report.update(entity=spec['id'], role=role, normal=normal.tolist(), center=center.tolist(), regions=samples,
+    actual_pose=np.asarray(entity['entity_to_world'][0])
+    actual_normal=actual_pose[:3,2]
+    report.update(entity=spec['id'], role=role, normal=actual_normal.tolist(), center=actual_pose[:3,3].tolist(),
+                  initial_depth_normal=normal.tolist(), initial_depth_center=center.tolist(), regions=samples,
                   extent_policy='ray intersections with fitted plane over declared whole-clip image bounds; rectangular plane envelope')
     return entity, normal, report
 
 
-def fit_assembly(entity, spec, a, up, binding):
+def fit_assembly(entity, spec, a, up, binding, surface_points=None):
     n, h, w = a['depth'].shape
     if entity['motion'] != 'static':
         raise ValueError('Shared structural fitting currently needs a static entity; use root motion for dynamic occupancy')
@@ -277,6 +283,9 @@ def fit_assembly(entity, spec, a, up, binding):
     center = np.median(points-local@np.diag(np.maximum(np.linalg.norm(affine[:3],axis=1),1e-4))@rotation.T,axis=0)
     size = np.maximum(np.linalg.norm(affine[:3],axis=1),np.median(a['depth'])*.005)
     scale=float(np.median(a['depth']))
+    # A semantic radial primitive cannot inherit a nearly zero depth axis from
+    # a silhouette. Explicit Agent ratios resolve only unobserved dimensions.
+    ratios=spec.get('dimension_ratios',[])
     def decode(value):
         return value[:3]*scale,base@Rotation.from_euler('y',value[3]).as_matrix(),np.exp(value[4:])*scale
     def residual(value):
@@ -284,7 +293,19 @@ def fit_assembly(entity, spec, a, up, binding):
         predicted=np.empty_like(pixels)
         for t in np.unique(frames):
             gate=frames==t;predicted[gate]=project(world[gate],a,t)
-        return np.r_[((predicted-pixels)/max(h,w)).ravel(),((world-points)/scale*.035).ravel(), (value[4:]-np.log(size/scale))*.006]
+        terms=[((predicted-pixels)/max(h,w)).ravel(),
+               (value[4:]-np.log(size/scale))*.006]
+        if surface_points is None:
+            terms.append(((world-points)/scale*.035).ravel())
+        else:
+            # Region samples come only from source-positive background pixels.
+            # Point-to-plane anchors preserve the shared world-depth gauge;
+            # unlike corner-depth lifting, they cannot copy a foreground edge.
+            signed=(surface_points-c)@R[:,2]/scale
+            terms.append(signed*.5/np.sqrt(len(signed)/len(points)))
+        for ratio in ratios:
+            i,j=ratio['axes'];terms.append(np.atleast_1d((value[4+i]-value[4+j]-np.log(ratio['ratio']))*.1))
+        return np.concatenate(terms)
     initial=np.r_[center/scale,yaw,np.log(size/scale)]
     solved=least_squares(residual,initial,max_nfev=150,loss='soft_l1',f_scale=.01)
     c,R,size=decode(solved.x);pose=np.eye(4);pose[:3,:3]=R;pose[:3,3]=c
@@ -309,7 +330,9 @@ def fit_assembly(entity, spec, a, up, binding):
     report=dict(entity=entity['id'], parts=len(parts),world_size=size.tolist(),yaw_radians=float(solved.x[3]),
                 corner_rms_px=float(np.sqrt(np.mean(error**2))),corner_observations=len(pixels),evaluations=solved.nfev,
                 corner_pixels=pixels.tolist(),corner_frames=frames.tolist(),corner_local=local.tolist(),
-                evidence_status='Agent corner estimates; depth weak and hidden thickness unverified',automatic_acceptance=False)
+                depth_anchor='unoccluded_source_region_plane' if surface_points is not None else 'weak_corner_depth',
+                dimension_ratios=ratios,
+                evidence_status='Agent corner estimates; source depth approximate and hidden thickness unverified',automatic_acceptance=False)
     return updated,report
 
 

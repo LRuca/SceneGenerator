@@ -67,6 +67,23 @@ class StructureTests(unittest.TestCase):
         self.assertEqual(entity['initialization']['evidence_contract'],'source_regions_not_instance_masks')
         self.assertTrue(np.array_equal(a['depth'],original))
 
+    def test_wall_boundary_foreground_depth_does_not_pull_wall_forward(self):
+        a=cameras();a['depth'][:]=6.
+        # All declared rectangle corners land on a foreground frame. Only
+        # the central source-positive region observes the actual rear wall.
+        for x,y in [(12,8),(115,8),(115,86),(12,86)]:
+            a['depth'][:,y-3:y+4,x-3:x+4]=2.
+        spec=dict(id='wall',role='wall',evidence='rear wall between foreground frame',
+            regions=[dict(frame=0,polygon=[[.3,.3],[.7,.3],[.7,.7],[.3,.7]])],
+            bounds=[dict(frame=0,polygon=[[12.5/128,8.5/96],[115.5/128,8.5/96],
+                                               [115.5/128,86.5/96],[12.5/128,86.5/96]])])
+        wall,_,report=layout_surface(spec,a,np.zeros_like(a['depth'],bool),np.array([0.,-1.,0.]),{})
+        depth,_=render_parts(scene_parts(dict(entities=[wall]),0),a['K'][0],a['c2w'][0],96,128)
+        self.assertGreater(depth[48,64],5.8)
+        self.assertLess(report['boundary_fit']['corner_rms_px'],1.)
+        pose=np.asarray(wall['entity_to_world'][0])
+        np.testing.assert_allclose(report['center'],pose[:3,3])
+
     def test_fixed_camera_is_explicit_and_preserves_dynamic_projection(self):
         a=cameras(moving=True);original=copy.deepcopy(a)
         roots=np.repeat(np.eye(4)[None],5,0);roots[:,:3,3]=[0,0,4]
