@@ -48,7 +48,8 @@ def joint_only_invariant(before,after):
                 root_rotation_error=rotation_error,shared_root=shared_root,max_angle_change_deg=float(np.rad2deg(angle_change)))
 
 
-def calibrate(source,out,expected_action):
+def calibrate(source,out,expected_action,visibility_policy='none'):
+    if visibility_policy not in ('none','source_positive'):raise ValueError('Unknown coupled visibility policy')
     from scene_baseline.scene import load_scene
     from scene_baseline.storage import reference,write_json,new_run
     from scene_baseline.fit_scene_v21 import fit
@@ -64,10 +65,11 @@ def calibrate(source,out,expected_action):
     if not source_action['passed']:raise ValueError('Frozen source action evidence failed; cannot repair it with a fitted trajectory')
     proposal,selected,parents,optimized=proposal_policy(scene)
     contacts=contact_constraints(proposal,selected,optimized=optimized)
-    write_json(out/'preflight.json',dict(input=input_ref,contacts=contacts,source_action=source_action,code=reference(__file__)))
+    write_json(out/'preflight.json',dict(input=input_ref,contacts=contacts,source_action=source_action,code=reference(__file__),visibility_policy=visibility_policy))
     folder=new_run(out/'proposal');write_json(folder/'scene.json',proposal)
     fit(folder/'scene.json',out/'fit',steps=400,resolution=96,device='cuda',lr=.002,entity_ids=sorted(optimized),
-        joint_visibility=True,term_weights={'depth_order':20.},enforce_support_contacts=True)
+        joint_visibility=True,term_weights={'depth_order':20.},enforce_support_contacts=True,
+        source_positive_constraints=visibility_policy=='source_positive')
     result,_,_=load_scene(out/'fit/scene.json');original={e['id']:e for e in scene['entities']};checks=[]
     for entity in result['entities']:
         if entity['id'] in selected:
@@ -95,12 +97,18 @@ def calibrate(source,out,expected_action):
     proxy_action=summary(hinge_reports(result,expected_action))
     gates=dict(whole_scene=not whole['issues'],component_average=component_contract(comp['summary'])['passed'],
                critical_states=critical['passed'],joint_visibility=joint['passed'],source_action=source_action['passed'],proxy_action=proxy_action['passed'])
+    if visibility_policy=='source_positive':
+        from scene_baseline.storage import read_json
+        constraint_report=read_json(out/'fit/source_visibility_constraints.json')
+        if constraint_report['scene']!=reference(out/'fit/scene.json'):raise ValueError('Optimizer constraints belong to another proposal')
+        gates['optimizer_source_positive']=constraint_report['passed']
     if reference(source)!=input_ref:raise ValueError('Frozen source geometry changed')
     report=dict(input=input_ref,proposal=reference(out/'fit/scene.json'),code=reference(__file__),
                 status='calibration_constraints_pass' if all(gates.values()) else 'rejected_joint_calibration',gates=gates,
                 checks=checks,whole_scene_issues=whole['issues'],critical_issues=critical['issues'],
+                visibility_policy=visibility_policy,
                 source_action=source_action,proxy_action=proxy_action,training_accepted=False,
-                policy='Existing400-step joint scene optimizer; only the assembly joint is newly unlocked alongside shared root. Shapes, support contact/orientation and all weights/thresholds unchanged. No final human fit, package or provider call.')
+                policy='Existing400-step joint scene optimizer with shared root and joint. Shapes, support contact/orientation and base objective weights/thresholds unchanged. Optional explicit source-positive per-frame inequalities. No final human fit, package or provider call.')
     write_json(out/'calibration.json',report)
     print('JOINT_CALIBRATION',report['status'],gates,flush=True)
     return report
@@ -109,4 +117,5 @@ def calibrate(source,out,expected_action):
 if __name__=='__main__':
     import argparse
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--scene',required=True);ap.add_argument('--out',required=True);ap.add_argument('--expected-action',required=True,choices=['open_hold','close_hold','open_close'])
-    args=ap.parse_args();calibrate(args.scene,args.out,args.expected_action)
+    ap.add_argument('--visibility-policy',choices=['none','source_positive'],default='none')
+    args=ap.parse_args();calibrate(args.scene,args.out,args.expected_action,args.visibility_policy)

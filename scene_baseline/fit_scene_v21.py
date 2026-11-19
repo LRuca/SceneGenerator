@@ -61,8 +61,10 @@ def _surface_distance(q,kind):
     return torch.minimum(lateral,(q[...,1]+.5).abs())+torch.relu(q[...,1].abs()-.5)
 
 def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_ids=None,
-        surface_mode="first_hit",scan_entity=None,audit_only=False,term_weights=None,optimize_parts=False,joint_visibility=False,enforce_support_contacts=False):
+        surface_mode="first_hit",scan_entity=None,audit_only=False,term_weights=None,optimize_parts=False,joint_visibility=False,enforce_support_contacts=False,
+        source_positive_constraints=False):
     if surface_mode not in ("sdf","first_hit","visible_faces"):raise ValueError("Unknown surface mode")
+    if source_positive_constraints and not joint_visibility:raise ValueError('Source-positive constraints require joint visibility')
     if not 1<=steps<=10000 or not 8<=resolution<=256 or not 0<lr<1:raise ValueError("Invalid fit budget")
     torch.set_num_threads(8)
     scene,m,a=load_scene(initial_scene)
@@ -155,6 +157,10 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
             "renderable":f(e["renderable"]),"mask_available":f(sampled[ids.index(e["id"])].any(-1))})
     from .pose_seed_v19 import seed_pose
     pose_seeds=seed_pose(nodes,K,w2c,H,W,uu,vv)
+    constraint_data=None
+    if source_positive_constraints:
+        from .source_visibility_constraints import compile_constraints,InequalityDual
+        constraint_data=compile_constraints(scene,a,masks,ids,device);constraint_dual=InequalityDual()
     nodes_by_id={node["entity"]["id"]:node for node in nodes}
     def transform(node):
         y=node["yaw"];c=torch.cos(y);s=torch.sin(y);z=torch.zeros_like(y);one=torch.ones_like(y)
@@ -178,6 +184,7 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
         total_surface=torch.zeros((),device=device);total_sil=torch.zeros_like(total_surface)
         total_landmark=torch.zeros_like(total_surface);coverage_loss=torch.zeros_like(total_surface);component_loss=torch.zeros_like(total_surface)
         soft_alphas=[];soft_depths=[];component_targets=[];partial_targets=[];full_targets=[]
+        constraint_depths=[];constraint_alphas=[];constraint_soft_depths=[]
         predicted=[];free=torch.zeros_like(total_surface);owned_diagnostic=torch.zeros_like(total_surface)
         per_entity={};ownership_logits=[];entity_masks=[]
         for node in nodes:
@@ -204,6 +211,14 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
                 dp=_intersection(o,d,part["source"]["kind"])
                 dp=torch.where(node["renderable"][:,None]>0,dp,torch.full_like(dp,1e6))
                 part_depth.append(dp)
+                if constraint_data is not None:
+                    co=torch.einsum('nij,nsj->nsi',inverse,constraint_data['origin']-shift[:,None,:])
+                    cd=torch.einsum('nij,nsj->nsi',inverse,constraint_data['directions'])
+                    hard=_intersection(co,cd,part['source']['kind'])
+                    hard=torch.where(node['renderable'][:,None]>0,hard,torch.full_like(hard,1e6))
+                    from .joint_visibility_v20 import soft_hit
+                    alpha,soft_depth=soft_hit(co,cd,part['source']['kind'],world_scale)
+                    constraint_depths.append(hard);constraint_alphas.append(alpha*node['renderable'][:,None]);constraint_soft_depths.append(soft_depth)
                 if joint_visibility:
                     from .joint_visibility_v20 import soft_hit
                     sa,sz=soft_hit(o,d,part["source"]["kind"],world_scale)
@@ -367,6 +382,12 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
         weights={"joint_visibility":3.,"surface":1.,"depth":1.,"silhouette":.4,"free_space":.5,"shape_prior":.01,"motion":.0001,"support":.3,"landmark":1.,"ownership":.1,"joint_prior":1.,"coverage":4.,"depth_order":1.,"components":8.}
         if term_weights:weights.update(term_weights)
         loss=sum(weights[k]*v for k,v in pieces.items())
+        if constraint_data is not None:
+            from .source_visibility_constraints import measure
+            from .joint_visibility_v20 import visible_layers
+            constraint_visible=visible_layers(constraint_alphas,constraint_soft_depths,world_scale)
+            g,applicable,rows=measure(constraint_data['constraints'],constraint_depths,constraint_visible)
+            loss_value.constraint=(g,applicable,rows)
         loss_value.per_entity=per_entity
         loss_value.weights=weights
         return loss,pieces
@@ -398,15 +419,23 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
     write_json(run_dir/"audit.json",audit)
     if audit_only:return audit
     optimizer=torch.optim.Adam(params,lr=lr)
-    history=[];start=time.perf_counter();best=None;best_value=float("inf")
+    history=[];start=time.perf_counter();best=None;best_value=float("inf");best_key=None
     for step in range(steps+1):
-        optimizer.zero_grad();loss,terms=loss_value()
+        optimizer.zero_grad();objective,terms=loss_value();loss=objective
+        value=float(objective.detach());key=(value,)
+        if constraint_data is not None:
+            from .source_visibility_constraints import checkpoint_key
+            g,applicable,_=loss_value.constraint
+            loss=objective+constraint_dual.penalty(g,applicable)
+            key=checkpoint_key(g,applicable,value)
         if not torch.isfinite(loss):raise ValueError("Nonfinite scene fit loss")
-        value=float(loss.detach())
-        if value<best_value:
-            best_value=value;best=[p.detach().clone() for p in params]
+        if best_key is None or key<best_key:
+            best_key=key;best_value=value;best=[p.detach().clone() for p in params]
         if step%20==0 or step==steps:
             row={"step":step,"loss":value,**{k:float(v.detach()) for k,v in terms.items()}}
+            if constraint_data is not None:
+                row.update(source_positive_max_violation=float(g.clamp_min(0).max()),source_positive_known=int(applicable.sum()),
+                           augmented_objective=float(loss.detach()),dual_max=float(constraint_dual.value.max()))
             history.append(row);print(row,flush=True)
         if step==steps:break
         loss.backward()
@@ -416,8 +445,12 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
             for node in nodes:
                 node["logscale"].clamp_(-.7,.7)
                 node["state"].constrain()
+        if constraint_data is not None:constraint_dual.update(g,applicable)
     with torch.no_grad():
         for parameter,value in zip(params,best):parameter.copy_(value)
+        if constraint_data is not None:
+            from .source_visibility_constraints import report as constraint_report
+            loss_value();source_constraint_report=constraint_report(loss_value.constraint[2])
     result=copy.deepcopy(scene)
     with torch.no_grad():
         for e,node in zip(result["entities"],nodes):
@@ -443,6 +476,13 @@ def fit(initial_scene,out,steps=160,resolution=48,device="cpu",lr=.015,entity_id
         "seconds":time.perf_counter()-start,"known_pixel_fraction":float(known.mean().cpu()),"camera_optimized":False,
         "train_protocol":"all selected times; independent heldout evaluation not implemented",
         "inputs":{"scene":reference(initial_scene),"geometry":scene["geometry_manifest"],"masks":scene["masks_manifest"]}}
+    if constraint_data is not None:
+        source_constraint_report.update(bindings=constraint_data['bindings'],checkpoint_key=list(best_key),
+            scene=reference(run_dir/'scene.json'),part_order=constraint_data['part_order'],
+            multiplier_policy='One nonnegative dual per frame/direction; unit penalty/update, sum of inequalities; no per-case tuning',
+            training_accepted=False)
+        write_json(run_dir/'source_visibility_constraints.json',source_constraint_report)
+        report['source_positive_constraints']=reference(run_dir/'source_visibility_constraints.json')
     write_json(run_dir/"report.json",report);return report
 
 

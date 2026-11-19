@@ -1,0 +1,38 @@
+{
+  "hypothesis": "The old depth-order term gates on foreground AND background proxy hits; a missing foreground projection gives no force against a ghost background component. Enforce source-positive frame/direction inequalities on the independent audit raster, with hard-forward labels and a soft gradient, during coupled root/state optimization.",
+  "inputs": [
+    {
+      "scene": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_054_open_wooden_chest/proposed_scene.json",
+      "recipe": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_054_open_wooden_chest/recipe.json"
+    },
+    {
+      "scene": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_054_open_red_toolbox/proposed_scene.json",
+      "recipe": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_054_open_red_toolbox/recipe.json"
+    },
+    {
+      "scene": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/joint_solver_063/batch_057_wan14/proposed_scene.json",
+      "recipe": "/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/scene_data_runs/regression_061/batch_057_wan14/recipe.json"
+    }
+  ],
+  "visibility_policy": "source_positive",
+  "fixed": [
+    "Exact063proposed source scenes and recipes; no067fit inheritance",
+    "Original400-step optimizer budget, base objective weights, shapes, camera/depth/masks, semantic priors and support envelope/contact constraints",
+    "Original fit sampling remains unchanged; extra constraint rays alone use the independent width160 resized camera grid",
+    "Independent source/proxy action, whole-scene, component/critical and joint-visibility gates; minimum20pixels,maximum.12 unchanged"
+  ],
+  "change": [
+    "Compile explicit relation/component source masks without parent clipping or foreground-proxy support gating",
+    "One inequality and nonnegative multiplier per applicable frame/direction; unit augmented-Lagrangian penalty/update, no per-case multiplier selection",
+    "Hard current labels/support/denominator supply actual forward fractions; soft visibility supplies straight-through gradients only",
+    "Checkpoint selection prioritizes hard feasibility, then the original objective; no minimum augmented-loss checkpoint when duals change"
+  ],
+  "prechecks": "Known-camera independent-ray forward equivalence, restoring gradient when foreground misses, no dilution by good frames, unknown/ambiguous frames, feasibility checkpoint order. Original contact/action/math tests retained.",
+  "stop_rule": "Exactly one coupled400-step calibration per original input. No restarts, threshold/weight/seed/prompt search, source/parser generation, final1000-step fit, packaging or provider calls. All cases use one policy. Any original independent gate failure stops progression to full pipeline.",
+  "limitations": [
+    "Straight-through derivatives and incremental primal/dual optimization are surrogates, not a guarantee of a feasible global optimum.",
+    "Single-view shape/depth priors may be incompatible; unresolved output remains rejected.",
+    "Old-source regression, not new-source transfer or training acceptance."
+  ],
+  "training_accepted": false
+}

@@ -14,6 +14,8 @@ def main():
     from code_snapshot import freeze_code,snapshot_environment
     workspace=Path(os.environ.get('SCENE_DATA_WORKSPACE','/home/tione/notebook/home/keithanwang/vlm-vla/gafu')).resolve()
     protocol_path=Path(args.protocol).resolve();protocol=json.loads(protocol_path.read_text())
+    visibility_policy=protocol.get('visibility_policy','none')
+    if visibility_policy not in ('none','source_positive'):raise ValueError('Unsupported common visibility policy')
     if not out.is_relative_to(workspace):raise ValueError('Output outside configured workspace')
     inputs=[(Path(item['scene']).resolve(),Path(item['recipe']).resolve()) for item in protocol['inputs']]
     if not inputs or len({s.parent.name for s,_ in inputs})!=len(inputs):raise ValueError('Missing or duplicate calibration inputs')
@@ -28,7 +30,7 @@ def main():
             expected=json.loads(recipe.read_text())['expected_action']
             with (out/(name+'.log')).open('x') as log:
                 result=subprocess.run([sys.executable,str(snapshot/'tools/scene_data/calibrate_joint_state.py'),
-                    '--scene',str(scene),'--out',str(dest),'--expected-action',expected],env=env,cwd=snapshot,stdout=log,stderr=subprocess.STDOUT)
+                    '--scene',str(scene),'--out',str(dest),'--expected-action',expected,'--visibility-policy',visibility_policy],env=env,cwd=snapshot,stdout=log,stderr=subprocess.STDOUT)
             if before!=dict(scene=ref(scene),recipe=ref(recipe)):raise ValueError('Frozen inputs changed')
             if result.returncode:
                 summary[name]=dict(status='failed_execution',returncode=result.returncode,inputs=before,log=ref(out/(name+'.log')))
