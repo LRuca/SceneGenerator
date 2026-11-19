@@ -28,9 +28,12 @@ def first_hit(matrix,origin,directions):
 
 def surface_residual(matrix,origin,directions,observed_depth,scale):
     predicted=first_hit(matrix,origin,directions)
-    error=np.ones_like(observed_depth,dtype=float)
     valid=np.isfinite(predicted)&(predicted>0)
-    error[valid]=np.minimum(np.abs(predicted[valid]-observed_depth[valid])/scale,1.)
+    # A missed ray is an occupancy mismatch, already measured by silhouette IoU.
+    # Its depth is undefined. Inserting a fictitious max-depth error makes the
+    # median jump when ray coverage crosses 50%, even for smooth motion.
+    if not valid.any():return 1.
+    error=np.minimum(np.abs(predicted[valid]-observed_depth[valid])/scale,1.)
     return float(np.median(error))
 
 
@@ -76,10 +79,16 @@ def solve_hinge(lidpoints,lidmask,base_to_world,width,height,length,thickness,a,
                                      costs=costs,overlaps=overlaps,depths=depths))
     alternatives.sort(key=lambda row:row['score']);best=alternatives[0]
     opposite=min(row['score'] for row in alternatives if row['side']!=best['side'])
-    frames=[dict(frame=t,angle_deg=float(np.rad2deg(best['angles'][t])),
-                 iou=float(best['overlaps'][t,best['path'][t]]),
-                 first_hit_depth_cost=float(best['depths'][t,best['path'][t]])) for t in observed]
-    report=dict(schema='hinge_sequence.v24',method='shared solid lid, lower-edge rim hinge, exact camera rays, first-visible-surface depth, reversible temporal path',
+    frames=[]
+    for t in observed:
+        T=base_to_world[0 if len(base_to_world)==1 else t]
+        matrix=T@lid_matrix(width,best['thickness'],length,height,best['angles'][t],best['side'])
+        hit=first_hit(matrix,prepared[t]['origin'],prepared[t]['sparse'])
+        frames.append(dict(frame=t,angle_deg=float(np.rad2deg(best['angles'][t])),
+                           iou=float(best['overlaps'][t,best['path'][t]]),
+                           first_hit_depth_cost=float(best['depths'][t,best['path'][t]]),
+                           source_ray_hit_fraction=float((np.isfinite(hit)&(hit>0)).mean())))
+    report=dict(schema='hinge_sequence.v25',method='shared solid lid, lower-edge rim hinge, exact camera rays, depth conditional on ray hits, reversible temporal path',
                 monotonic_constraint=False,angles_deg=np.rad2deg(best['angles']).tolist(),hinge_side=best['side'],
                 score_margin=float(opposite-best['score']),observed_frames=observed,candidate_angles_deg=ANGLES_DEG.tolist(),
                 lid_thickness=float(best['thickness']),shared_shape=True,pivot='lower_rear_edge_on_base_rim',

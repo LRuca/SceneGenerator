@@ -23,6 +23,15 @@ def test_contained_point_is_not_a_surface_match():
     assert surface_residual(M,origin,directions,np.array([5.]),2.)==1.
 
 
+def test_misses_do_not_become_fictitious_depth_measurements():
+    M=np.eye(4);M[2,3]=4.;origin=np.zeros(3)
+    center=np.array([[0.,0.,1.]])
+    with_misses=np.array([[0.,0.,1.],[2.,0.,1.],[-2.,0.,1.]])
+    assert surface_residual(M,origin,center,np.array([3.5]),1.)==0.
+    assert surface_residual(M,origin,with_misses,np.array([3.5,3.5,3.5]),1.)==0.
+    assert surface_residual(M,origin,with_misses[1:],np.array([3.5,3.5]),1.)==1.
+
+
 def test_noninteger_resizing_matches_independent_analytic_renderer():
     H,W=73,101;K=np.array([[90.,0,50.],[0,90.,36.],[0,0,1.]])
     c2w=np.eye(4);T=np.eye(4);T[2,3]=4.

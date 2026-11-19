@@ -1,0 +1,16 @@
+{
+  "hypothesis": "Counting missed rays as maximal depth errors creates a median discontinuity at 50% ray coverage. Occupancy misses belong to the unchanged silhouette term; depth likelihood must be conditional on rays with a defined first hit.",
+  "inputs": ["regression_059/batch_054_open_wooden_chest", "regression_059/batch_054_open_red_toolbox", "regression_059/batch_057_wan14"],
+  "fixed": ["all 059 initialized base poses and dimensions", "same source geometry and masks", "same shape/angle grids, hinge convention, objective weights and temporal transition", "same original action and quality thresholds"],
+  "change": "Only the treatment of missed rays inside the depth statistic: median of valid first-hit residuals; an entirely missing intersection remains unsupported. Silhouette IoU still scores occupancy misses.",
+  "execution": "Run only the common solver on the existing initial evidence, once per case. No source, parser, initializer, calibration, fitter, renderer video or provider calls. Preserve 059 scenes/results.",
+  "stop_rule": "Report action checks and all trajectory changes. A smoother path alone is not acceptance. Do not tune weights/limits or run heavy fitting before this fixed objective comparison is assessed.",
+  "source_generation_calls": 0,
+  "geometry_prediction_calls": 0,
+  "segmentation_calls": 0,
+  "initialization_calls": 0,
+  "fitting_calls": 0,
+  "solver_calls": 3,
+  "seedance_calls": 0,
+  "training_accepted": false
+}
