@@ -152,7 +152,7 @@ def smooth_candidates(costs, shifts, predicted, scale, motion_direction=0):
     return shifts[chosen[::-1]]
 
 
-def fit_boundary(scene, entity, event, name, a, intrinsics, h, w, *, mask_candidate=False):
+def fit_boundary(scene, entity, event, name, a, intrinsics, h, w, *, reserved_frames=None):
     roots = np.asarray(entity['entity_to_world'])
     samples = event['samples']
     frames = np.asarray([row['frame'] for row in samples])
@@ -206,7 +206,7 @@ def fit_boundary(scene, entity, event, name, a, intrinsics, h, w, *, mask_candid
         contexts.append((camera, blocker, target))
 
     # Give the mask-supported window a gradual handoff to the existing trajectory.
-    if mask_candidate:
+    if reserved_frames is not None:
         window_size = len(frames)
         anchor = frames[-1] if toward_visible > 0 else frames[0]
         camera = a['c2w'][anchor]
@@ -215,7 +215,7 @@ def fit_boundary(scene, entity, event, name, a, intrinsics, h, w, *, mask_candid
         projection_offset = predicted[-1 if toward_visible > 0 else 0]-uv[axis]/uv[2]
         for t in range(1, 4):
             k = hidden+toward_visible*(window_size-1+t)
-            if not 0 <= k < len(times) or not entity['renderable'][k]:
+            if not 0 <= k < len(times) or k in reserved_frames or not entity['renderable'][k]:
                 break
             camera = a['c2w'][k]
             local = camera[:3,:3].T @ (baseline[k,:3,3]-camera[:3,3])
@@ -348,7 +348,7 @@ def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
                         continue
                     trial = copy.deepcopy(entity)
                     outcome = fit_boundary(scene, trial, event, name, a, intrinsics, height, width,
-                                           mask_candidate=True)
+                                           reserved_frames=manual_frames)
                     if outcome['status'] == 'fitted' and all(row['visible_pixels'] > 0
                             for row in outcome['frames'] if row['target_axis_interval'] is not None):
                         entity.update(trial)

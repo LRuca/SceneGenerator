@@ -106,11 +106,18 @@ def main():
     transition_report = Path(args.scene).with_name('visibility_report.json')
     if not args.keyframes and transition_report.is_file():
         report = read_json(transition_report)
-        flagged = [t for item in report.get('review', []) for t in (item['frames'][0], item['frames'][-1])]
-        for event in report['transitions']:
+        flagged = []
+        automatic = [event for event in report['transitions'] if event.get('evidence_source') == 'reviewed_mask']
+        for event in automatic:
             rows = event.get('frames', [])
             endpoints = rows[:2] if event['transition'] == 'reappearance' else rows[-2:]
             flagged.extend(row['frame'] for row in endpoints)
+        flagged.extend(t for item in report.get('review', []) for t in (item['frames'][0], item['frames'][-1]))
+        for event in report['transitions']:
+            rows = event.get('frames', [])
+            if rows and event not in automatic:
+                endpoints = rows[:2] if event['transition'] == 'reappearance' else rows[-2:]
+                flagged.extend(row['frame'] for row in endpoints)
         focus = sorted(list(dict.fromkeys(flagged))[:8])
         if focus:
             Image.fromarray(np.concatenate([panels[t] for t in focus], axis=0)).save(p/'visibility_contact.jpg')

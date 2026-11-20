@@ -59,6 +59,14 @@ def validate(doc, geometry, source_video, shape, entity_ids):
     for spec in shapes:
         if not spec.get('evidence') or spec.get('orientation') != 'upright' or not spec.get('parts'):
             raise ValueError('Assembly needs evidence, upright orientation and parts')
+        if 'depth_anchor' in spec:
+            anchor = spec['depth_anchor']
+            uv = np.asarray(anchor['uv'], float)
+            if (spec['entity'] not in background_ids or spec.get('attachment')
+                    or type(anchor['frame']) is not int or not 0 <= anchor['frame'] < n
+                    or uv.shape != (2,) or not np.isfinite(uv).all()
+                    or np.any((uv < 0) | (uv > 1))):
+                raise ValueError('Background depth anchor needs a visible source point')
         for key in spec.get('keyframes', []):
             if type(key['frame']) is not int or not 0 <= key['frame'] < n or not key.get('evidence'):
                 raise ValueError('Assembly keyframe evidence')
@@ -514,6 +522,12 @@ def refine(scene_path, hypothesis_path, source_video, out):
             # Put the attached visible face on the camera-facing surface;
             # a shared scale-relative numerical clearance avoids coplanar slabs.
             depth_plane=(pose[:3,3]+normal*(thickness/2+np.median(a['depth'])*.001),normal)
+        elif 'depth_anchor' in spec:
+            anchor = spec['depth_anchor']
+            frame = anchor['frame']
+            uv = np.asarray([anchor['uv']])*[w,h]-.5
+            point = lift(uv, sample_depth(uv,a,frame), a, frame)[0]
+            depth_plane = (point, a['c2w'][frame,:3,2])
         eid = spec['entity']
         entity = entities.get(eid)
         if entity is None:
@@ -521,6 +535,8 @@ def refine(scene_path, hypothesis_path, source_video, out):
                           observed=[False]*n, renderable=[True]*n, initialization={},
                           semantic_style=dict(role='background', material=spec.get('material','neutral')))
         fitted, report = fit_assembly(entity, spec, a, up, binding, depth_plane=depth_plane)
+        if 'depth_anchor' in spec:
+            report['depth_anchor'] = dict(kind='source_point_camera_depth', **spec['depth_anchor'])
         replacements[eid] = fitted
         shape_reports.append(report)
     scene['entities']=[replacements.pop(e['id'],e) for e in scene['entities']]+layouts+list(replacements.values())

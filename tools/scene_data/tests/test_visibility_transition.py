@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 from scene_baseline.geometry import box_matrix, render_parts, scene_parts
-from scene_baseline.visibility_transition import bridge_occlusion, fit_boundary, validate_event
+from scene_baseline.visibility_transition import bridge_occlusion, edge_candidates, fit_boundary, validate_event
 
 
 def entity(name, roots, size, shown):
@@ -29,6 +29,22 @@ class VisibilityTransitionTests(unittest.TestCase):
         self.size = 72
         self.cameras = dict(c2w=np.repeat(np.eye(4)[None], 7, axis=0), times_s=np.arange(7)*.2)
         self.K = np.repeat(np.array([[65,0,35.5],[0,65,35.5],[0,0,1.]])[None], 7, axis=0)
+
+    def test_moving_edge_is_automated_and_interior_mask_start_is_reviewed(self):
+        mask = np.zeros((7, 60, 100), dtype=bool)
+        for frame, start in enumerate((98, 95, 91, 86, 81), start=2):
+            mask[frame, 20:40, start:start+6] = True
+        for images, name, boundary in ((mask, 'reappearance', 1), (mask[::-1], 'disappearance', 5)):
+            candidates, pending = edge_candidates(images, [])
+            self.assertFalse(pending)
+            self.assertEqual(len(candidates), 1)
+            kind, candidate = candidates[0]
+            self.assertEqual(kind, name)
+            self.assertEqual(candidate['side'], 'right')
+            validate_event(candidate, name, boundary, len(images), 'subject')
+        candidates, pending = edge_candidates(np.roll(mask, -20, axis=2), [])
+        self.assertFalse(candidates)
+        self.assertEqual(pending[0]['frames'], [1, 2])
 
     def test_right_entry_starts_outside_and_is_clipped_on_first_visible_frame(self):
         traveler = entity('traveler', [[0,0,5],[1.8,0,5],[1.5,0,5],[1.3,0,5],
