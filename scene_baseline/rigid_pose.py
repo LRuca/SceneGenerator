@@ -3,6 +3,7 @@ import itertools
 
 import numpy as np
 from scipy.optimize import least_squares
+from scipy.sparse import lil_matrix
 from scipy.spatial.transform import Rotation, Slerp
 
 from .temporal_occupancy import _sparsity, project, visible_spans
@@ -71,6 +72,8 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown):
             root, basis = centers[t], rotation
         initial.append(np.r_[(root-centers[t])/scene_scale, Rotation.from_matrix(basis).as_rotvec()])
 
+    neighbor = np.flatnonzero([shown[left:right+1].all() for left, right in zip(frames[:-1], frames[1:])])
+
     def decode(value):
         shape = size0 * np.exp(value[:3])
         state = value[3:].reshape(-1, 6)
@@ -87,8 +90,14 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown):
                           np.minimum(depth / scene_scale - .01, 0.)))
         prior = value[:3] * .015
         if 'size_ratio' in spec:
-            prior = np.r_[prior, (value[:3] - value[:3].mean()) * .06]
+            prior = np.r_[prior, (value[:3] - value[:3].mean()) * .12]
         terms.extend((prior, value[3:].reshape(-1, 6)[:, :3].ravel() * .06))
+        # A skinny planar face admits nearly indistinguishable PnP branches.
+        # Prefer a continuous branch in each visible span when the data permits.
+        if len(neighbor):
+            relative = bases[neighbor].transpose(0, 2, 1) @ bases[neighbor+1]
+            changes = Rotation.from_matrix(relative).as_rotvec()
+            terms.append((changes * .04 / np.sqrt(np.diff(frames)[neighbor, None])).ravel())
         return np.concatenate(terms)
 
     x0 = np.r_[np.zeros(3), np.ravel(initial)]
@@ -114,6 +123,7 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown):
     weights = np.full(len(shown), .1)
     weights[frames] = 1.5
     smooth = shown[:-2] & shown[1:-1] & shown[2:]
+    point_count = sum(len(points) for points in local)
 
     def translation_residual(flat):
         center = flat.reshape(-1, 3)
@@ -121,10 +131,19 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown):
         envelope = np.c_[uv.min(1), uv.max(1)]
         error = np.c_[(envelope-boxes)/image_scale, (center-seed)/scene_scale*weights[:, None]]
         delta = np.diff(center, n=2, axis=0) / scene_scale
-        return np.r_[(error*shown[:, None]).ravel(), (delta*smooth[:, None]*.5).ravel()]
+        landmarks = [((image((points*shape)@basis.T + center[t], t)[0] - uv) / image_scale).ravel()
+                     for t, points, uv, basis in zip(frames, local, pixels, bases)]
+        return np.concatenate([(error*shown[:, None]).ravel(), (delta*smooth[:, None]*.5).ravel(), *landmarks])
 
+    sparsity = lil_matrix((len(shown)*7+max(0, len(shown)-2)*3+2*point_count, len(shown)*3), dtype=int)
+    start = sparsity.shape[0]-2*point_count
+    sparsity[:start] = _sparsity(len(shown), 0, 3, 7)
+    for t, points in zip(frames, local):
+        stop = start+2*len(points)
+        sparsity[start:stop, 3*t:3*t+3] = 1
+        start = stop
     tracking = least_squares(translation_residual, seed.ravel(),
-                             jac_sparsity=_sparsity(len(shown), 0, 3, 7),
+                             jac_sparsity=sparsity.tocsr(),
                              max_nfev=45, loss='soft_l1', f_scale=.025)
     result = tracking.x.reshape(-1, 3)
     errors = [float(np.sqrt(np.mean((image((p*shape)@r.T + result[t], t)[0]-uv)**2)))

@@ -68,6 +68,10 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
                         or ('subject_anchors' in rel and ('subject_anchor' in rel or len(anchors) == 1))
                         or not rel.get('subject_part') or not rel.get('object_part')):
                         raise ValueError('Support requires a local point, edge or face and named parts')
+                    if len(anchors) == 4:
+                        fixed = np.ptp(anchors, axis=0) == 0
+                        if fixed.sum() != 1 or abs(anchors[0, fixed][0]) != .5 or np.any(abs(anchors) != .5):
+                            raise ValueError('Face support needs the four corners of one box face')
                 if rel['kind'] == 'traverses':
                     if rel.get('object') not in passage_ids or 'root' not in next(
                             m.get('adjust', []) for m in group['members'] if m['entity'] == rel['subject']):
@@ -98,6 +102,48 @@ def support_residual(anchor, surface):
     transverse_size = size[:, [0, 2]].amin(dim=1).detach()
     residual = torch.cat([across, vertical[..., None]], dim=-1) / transverse_size[:, None, None]
     return residual[:, 0] if anchor.ndim == 2 else residual
+
+
+def seed_face_support(root, part, surface, anchors, active, shown, keys):
+    """Align a declared box face with its support and preserve the approach."""
+    from scipy.spatial.transform import Rotation
+    from .temporal_occupancy import visible_spans
+
+    normal = surface[:, :3, 1].copy()
+    normal /= np.linalg.norm(normal, axis=1, keepdims=True)
+    center = anchors.mean(0)
+    axis = int(np.argmin(np.ptp(anchors, axis=0)))
+    side = -np.sign(center[axis]) * part[:, :3, axis]
+    side /= np.linalg.norm(side, axis=1, keepdims=True)
+    facing = np.einsum('nij,nj->ni', root[:, :3, :3], side)
+    cross = np.cross(facing, normal)
+    sine = np.linalg.norm(cross, axis=1)
+    cosine = (facing * normal).sum(1)
+    direction = np.divide(cross, sine[:, None], out=np.zeros_like(cross), where=sine[:, None] > 1e-8)
+    opposite = (sine <= 1e-8) & (cosine < 0)
+    direction[opposite] = surface[opposite, :3, 0] / np.linalg.norm(surface[opposite, :3, 0], axis=1, keepdims=True)
+    angle = np.arctan2(sine, cosine)
+    correction = direction * angle[:, None]
+    rotation = Rotation.from_rotvec(correction).as_matrix() @ root[:, :3, :3]
+    offset = np.einsum('nij,j->ni', part[:, :3, :3], center) + part[:, :3, 3]
+    contact = np.einsum('nij,nj->ni', rotation, offset) + root[:, :3, 3]
+    top = surface[:, :3, 3] + surface[:, :3, 1]/2
+    displacement = ((top-contact)*normal).sum(1)[:, None]*normal
+    for span in visible_spans(shown):
+        for phase in visible_spans(active[span]):
+            start, end = span.start + phase.start, span.start + phase.stop
+            before = max((t for t in keys if span.start <= t < start), default=start)
+            after = min((t for t in keys if end <= t < span.stop), default=end-1)
+            indices = np.arange(before, after+1)
+            weights = np.ones(len(indices))
+            if before < start:
+                weights[:start-before] = (indices[:start-before]-before)/(start-before)
+            if after >= end:
+                weights[end-before:] = (after-indices[end-before:])/(after-end+1)
+            nearest = indices.clip(start, end-1)
+            root[indices, :3, :3] = Rotation.from_rotvec(correction[nearest]*weights[:, None]).as_matrix() @ root[indices, :3, :3]
+            root[indices, :3, 3] += displacement[nearest]*weights[:, None]
+    return root
 
 
 def seed_traversal(roots, a, passage, keys, shown):
@@ -151,11 +197,14 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     entities = {e['id']: e for e in scene['entities']}
     freedoms = {m['entity']: m.get('adjust', []) for g in groups for m in g['members']}
     traversals = {}
+    face_supports = {}
     for group in groups:
         for phase in group['phases']:
             for rel in phase['relations']:
                 if rel['kind'] == 'traverses':
                     traversals.setdefault(rel['subject'], []).append(rel)
+                if rel['kind'] == 'supported_by' and len(rel.get('subject_anchors', [])) == 4:
+                    face_supports.setdefault(rel['subject'], []).append((phase['frames'], rel))
     traversal_fit = []
     corners = f(np.array(np.meshgrid(*[[-.5, .5]]*3)).reshape(3, -1).T)
     camera = f(np.linalg.inv(a['c2w']))
@@ -163,7 +212,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     up = f(scene['ground_normal'])
     states = {}; parameters = []
     for eid, e in entities.items():
-        root = np.asarray(e['entity_to_world'])
+        root = np.array(e['entity_to_world'])
         static = len(root) == 1
         if static:
             root = np.repeat(root, n, axis=0)
@@ -175,7 +224,22 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             raise ValueError('Extent refinement requires one rigid occupancy box')
         # Sparse time knots, shared static root, no per-case coordinates or rates.
         shown = np.asarray(e.get('renderable', [True]*n), dtype=bool)
-        keys = e.get('initialization', {}).get('temporal_occupancy', {}).get('keyframes', [])
+        note = e.get('initialization', {})
+        keys = note.get('temporal_occupancy', {}).get('keyframes', [])
+        for (first, last), rel in face_supports.get(eid, []):
+            support = entities[rel['object']]
+            if static or 'root' not in adjust or support['motion'] != 'static' or e['motion'] != 'rigid':
+                continue
+            subject_part = next((part for part in e['parts'] if part['id'] == rel['subject_part']), None)
+            object_part = next((part for part in support['parts'] if part['id'] == rel['object_part']), None)
+            if subject_part is None or object_part is None or subject_part['kind'] != 'box':
+                continue
+            surface = np.asarray(support['entity_to_world'][0]) @ np.asarray(object_part['canonical_to_entity'])
+            anchors = np.asarray(rel['subject_anchors'])
+            active = (np.arange(n) >= first) & (np.arange(n) <= last) & shown & np.asarray(support['renderable'])
+            start_keys = sorted(set(keys) | set(note.get('spatial_lift', {}).get('rigid_pose', {}).get('keyframes', [])))
+            root = seed_face_support(root, np.broadcast_to(np.asarray(subject_part['canonical_to_entity']), (n, 4, 4)),
+                                     np.broadcast_to(surface, (n, 4, 4)), anchors, active, shown, start_keys)
         scale_votes = []
         for rel in traversals.get(eid, []):
             if static:
