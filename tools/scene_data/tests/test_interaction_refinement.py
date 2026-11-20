@@ -14,6 +14,22 @@ from scene_baseline.geometry import box_matrix, scene_parts, render_parts
 
 
 class InteractionTests(unittest.TestCase):
+    def test_traversal_preserves_identity_and_crosses_at_the_observed_key(self):
+        from scene_baseline.interaction_refinement import seed_traversal
+
+        a = dict(c2w=np.tile(np.eye(4),(5,1,1)))
+        a['c2w'][:,0,3] = np.linspace(-.1,.1,5)
+        original = np.tile([0.,0.,2.], (5,1))
+        passage = dict(origin=[0,0,4], inward=[0,0,1], right=[1,0,0], width=1.)
+        keys = [dict(frame=t,distance=s) for t,s in [(0,-1.),(2,0.),(4,.75)]]
+        corrected, idx, target, ratio = seed_traversal(original,a,passage,keys,np.ones(5,dtype=bool))
+        np.testing.assert_array_equal(idx, np.arange(5))
+        np.testing.assert_allclose(corrected[:,2]-4., target)
+        np.testing.assert_allclose(corrected-a['c2w'][:,:3,3],
+                                   (original-a['c2w'][:,:3,3])*ratio[:,None])
+        with self.assertRaises(ValueError):
+            seed_traversal(original,a,passage,keys,np.array([True,True,False,True,True]))
+
     def test_rotated_support_relation_keeps_anchor_on_finite_surface(self):
         from scipy.spatial.transform import Rotation
         import torch

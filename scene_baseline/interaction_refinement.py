@@ -121,7 +121,7 @@ def seed_traversal(roots, a, passage, keys, shown):
     across = (corrected[idx]-origin)@right
     influence = np.maximum(0, 1-np.abs(target)/width)
     corrected[idx] += ((np.clip(across, -.33*width, .33*width)-across)*influence)[:,None]*right
-    return corrected, idx, target
+    return corrected, idx, target, ratio
 
 
 def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=160, device='cuda'):
@@ -171,12 +171,21 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         # Sparse time knots, shared static root, no per-case coordinates or rates.
         shown = np.asarray(e.get('renderable', [True]*n), dtype=bool)
         keys = e.get('initialization', {}).get('temporal_occupancy', {}).get('keyframes', [])
+        scale_votes = []
         for rel in traversals.get(eid, []):
             if static:
                 raise ValueError('A static subject cannot traverse a passage')
             passage = passages[rel['object']]
-            root[:, :3, 3], idx, target = seed_traversal(root[:, :3, 3], a, passage, rel['keys'], shown)
-            traversal_fit.append((eid, rel['object'], idx, f(target), passage))
+            root[:, :3, 3], idx, target, ratio = seed_traversal(
+                root[:, :3, 3], a, passage, rel['keys'], shown)
+            measured = np.asarray(e.get('observed', shown))[idx]
+            scale_votes.extend(ratio[measured].tolist())
+            traversal_fit.append((eid, rel['object'], idx, target, passage))
+        # A change in lifting depth changes the inferred metric scale.
+        # Use one size for the whole identity, based only on observed frames.
+        size_factor = float(np.median(scale_votes)) if scale_votes else 1.
+        parts = parts.copy()
+        parts[:, :, :3] *= size_factor
         if static:
             basis = np.ones((n, 1))
         else:
@@ -192,7 +201,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         extent = torch.nn.Parameter(f(np.zeros(3)), requires_grad='box_extent' in adjust)
         parameters.extend(v for v in (delta, extent) if v.requires_grad)
         states[eid] = dict(root=f(root), local=f(parts), basis=f(basis), delta=delta, extent=extent,
-                           static=static, kinds=[v['kind'] for v in e['parts']],
+                           static=static, kinds=[v['kind'] for v in e['parts']], size_factor=size_factor,
                            shown=torch.as_tensor(shown, device=device))
     if not parameters:
         raise ValueError('No adjustable interaction variables')
@@ -393,6 +402,18 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         movement = (s['basis'] @ delta * scale).detach().cpu().numpy()
         root[:, :3, 3] += movement
         e['entity_to_world'] = (root[:1] if s['static'] else root).tolist()
+        if s['size_factor'] != 1.:
+            for part in e['parts']:
+                matrix = np.asarray(part['canonical_to_entity'])
+                matrix[:3] *= s['size_factor']
+                part['canonical_to_entity'] = matrix.tolist()
+            if e['motion'] == 'deformable':
+                deformed = e['deformation']
+                local = np.asarray(deformed['part_to_entity'])
+                local[:, :, :3] *= s['size_factor']
+                deformed['part_to_entity'] = local.tolist()
+                if 'body_height' in deformed:
+                    deformed['body_height'] *= s['size_factor']
         factor = torch.exp(extent).cpu().numpy()
         if 'box_extent' in freedoms[eid]:
             part = np.asarray(e['parts'][0]['canonical_to_entity']);part[:3, :3] *= factor[None]
@@ -407,7 +428,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         passage_reports.append(dict(entity=eid, passage=name, frames=idx.tolist(),
                                     signed_distance=(relative@passage['inward']).tolist(),
                                     lateral_offset=(relative@passage['right']).tolist(),
-                                    target_distance=(target.cpu().numpy()/passage['width']).tolist()))
+                                    target_distance=(target/passage['width']).tolist()))
     validate_scene(result, n)
     write_json(p/'scene.json', result)
     write_json(p/'report.json', dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),

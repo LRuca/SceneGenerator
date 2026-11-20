@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
-from scene_baseline.structure_refinement import (SCHEMA, validate, fit_assembly,
+from scene_baseline.structure_refinement import (SCHEMA, validate, fit_assembly, cut_wall_openings,
     layout_surface, camera_arrays, project, prepare_camera)
 from scene_baseline.geometry import scene_parts, render_parts
 from scene_baseline.storage import reference
@@ -21,6 +21,27 @@ def cameras(moving=False):
 
 
 class StructureTests(unittest.TestCase):
+    def test_wall_opening_remains_empty_under_two_camera_views(self):
+        a = cameras(moving=True)
+        up = np.array([0., -1., 0.])
+        wall_pose = np.eye(4)
+        wall_pose[2, 3] = 4.
+        wall = dict(id='partition', motion='static', renderable=[True]*5,
+                    entity_to_world=[wall_pose.tolist()],
+                    parts=[dict(id='surface', kind='plane',
+                                canonical_to_entity=np.diag([3., 2., .01, 1.]).tolist())])
+        corners = np.array([[-.4,-.6,4.],[.4,-.6,4.],[.4,.9,4.],[-.4,.9,4.]])
+        opening = dict(id='opening', evidence='Visible jambs',
+                       views=[dict(frame=t, uv=((project(corners,a,t)+.5)/[128,96]).tolist()) for t in (0,4)])
+        passage = cut_wall_openings(wall, [opening], a, up)['opening']
+        np.testing.assert_allclose(passage['origin'], [0.,.9,4.], atol=1e-8)
+        self.assertAlmostEqual(passage['width'], .8)
+        for t in (0,4):
+            pixels = project(np.array([[0.,0.,4.],[.9,0.,4.]]), a, t).round().astype(int)
+            _, labels = render_parts(scene_parts(dict(entities=[wall]),t),a['K'][t],a['c2w'][t],96,128)
+            self.assertEqual(labels[pixels[0,1], pixels[0,0]], -1)
+            self.assertGreaterEqual(labels[pixels[1,1], pixels[1,0]], 0)
+
     def test_single_semantic_face_uses_declared_hidden_extent(self):
         a = cameras(moving=True)
         up = np.array([0., -1., 0.])
