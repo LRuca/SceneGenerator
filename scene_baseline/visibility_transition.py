@@ -33,6 +33,8 @@ def validate_event(event, name, boundary, n, entity_id):
         if hidden or box.shape != (4,) or not np.isfinite(box).all() or not (
                 (box[:2] >= 0).all() and (box[2:] <= 1).all() and (box[2:] > box[:2]).all()):
             raise ValueError('Use a source-visible image box, or null at the hidden endpoint')
+        if 'partial' in sample and type(sample['partial']) is not bool:
+            raise ValueError('Partial visibility is a boolean source annotation')
 
 
 def interval(mask, axis):
@@ -40,7 +42,7 @@ def interval(mask, axis):
     return (int(coordinates.min()), int(coordinates.max())+1) if coordinates.size else None
 
 
-def match_scores(depth, blocker, shifts, axis, side, target, edge, pad):
+def match_scores(depth, blocker, shifts, axis, side, target, edge, pad, partial=False):
     """Score translated image support against the selected physical boundary."""
     h, w = blocker.shape
     size = (w, h)[axis]
@@ -49,6 +51,7 @@ def match_scores(depth, blocker, shifts, axis, side, target, edge, pad):
         return np.full(len(shifts), np.inf)
     scores = []
     width = max(span[1]-span[0], 3)
+    total = np.isfinite(depth).sum()
     for shift in shifts:
         x = pad-int(shift) if axis == 0 else pad
         y = pad-int(shift) if axis == 1 else pad
@@ -63,12 +66,17 @@ def match_scores(depth, blocker, shifts, axis, side, target, edge, pad):
                 error = (max(inside, 0)+.2*max(-inside, 0))/width
             else:
                 # For a declared occlusion, the projected body must remain inside the crop.
-                error = 2*(1-(support & ~visible).sum()/max(np.isfinite(depth).sum(), 1))
+                error = 8*(1-(support & ~visible).sum()/total)
         elif extent is None:
             # A source-positive key needs an actual visible silhouette.
             error = 3
         else:
             error = sum(abs(a-b) for a,b in zip(extent,target))/width
+            if partial:
+                fraction = min(.8, (target[1]-target[0])/width)
+                error += 2*abs(visible.sum()/total-fraction)
+                if visible.sum() == total:
+                    error += .5
         scores.append(error)
     return np.asarray(scores)
 
@@ -131,7 +139,8 @@ def fit_boundary(scene, entity, event, name, a, intrinsics, h, w):
             return dict(status='boundary_geometry_outside_fitting_view')
         box = sample['visible_box']
         target = None if box is None else (box[axis]*size, box[axis+2]*size)
-        score = match_scores(depth, blocker, shifts, axis, side, target, edge, pad)
+        score = match_scores(depth, blocker, shifts, axis, side, target, edge, pad,
+                             sample.get('partial', False))
         if target is None and not edge:
             # Prefer the declared side if the blocker covers many possible poses.
             limit = interval(np.isfinite(blocker), axis)[0 if side < 0 else 1]
@@ -147,13 +156,34 @@ def fit_boundary(scene, entity, event, name, a, intrinsics, h, w):
     corrected = baseline[frames].copy()
     corrected[:, :3, 3] += np.asarray(directions)*chosen[:, None]
     roots[frames] = corrected
+    # Screen translations approximate the change at each part's own depth.
+    # Verify the hidden endpoint with the exact perspective renderer.
+    camera, blocker, _ = contexts[i]
+    geometric_hidden = False
+    visible_at_endpoint = None
+    for offset in (0, -1, 1, -2, 2, -3, 3, -4, 4):
+        roots[hidden,:3,3] = corrected[i,:3,3]+directions[i]*offset
+        proxy['entity_to_world'] = roots.tolist()
+        endpoint, _ = render_parts(scene_parts(dict(entities=[proxy]), int(hidden)),
+                                   extended[hidden], camera, h+2*pad, w+2*pad)
+        support = np.isfinite(endpoint)
+        exposed = np.isfinite(endpoint[crop]) & (endpoint[crop] < blocker)
+        visible_at_endpoint = int(exposed.sum())
+        inside_crop = int(support[crop].sum())
+        valid_position = inside_crop == 0 if edge else inside_crop == support.sum()
+        if support.any() and valid_position and visible_at_endpoint == 0:
+            geometric_hidden = True
+            chosen[i] += offset
+            break
+    if not geometric_hidden:
+        roots[hidden] = baseline[hidden]
     entity['entity_to_world'] = roots.tolist()
     for frame in frames:
-        entity['renderable'][int(frame)] = True
+        entity['renderable'][int(frame)] = frame != hidden or geometric_hidden
 
     diagnostics = []
     for frame, shift, (camera, blocker, target) in zip(frames, chosen, contexts):
-        parts = scene_parts(dict(entities=[entity]), int(frame))
+        parts = scene_parts(dict(entities=[dict(entity, renderable=[True]*len(times))]), int(frame))
         depth, _ = render_parts(parts, extended[frame], camera, h+2*pad, w+2*pad)
         full = interval(np.isfinite(depth), axis)
         visible = np.isfinite(depth[crop]) & (depth[crop] < blocker)
@@ -161,10 +191,39 @@ def fit_boundary(scene, entity, event, name, a, intrinsics, h, w):
                                 total_axis_interval=None if full is None else [v-pad for v in full],
                                 visible_axis_interval=interval(visible, axis),
                                 visible_pixels=int(visible.sum()), screen_shift_px=int(shift)))
-    return dict(status='fitted', frames=diagnostics)
+    return dict(status='fitted' if geometric_hidden else 'unresolved_hidden_endpoint',
+                geometric_hidden=geometric_hidden, frames=diagnostics)
 
 
-def refine(scene_path, hypotheses, out, width=160):
+def bridge_occlusion(scene, entity, gap, a, intrinsics, h, w):
+    exit_event, enter_event = gap.get('disappearance', {}), gap.get('reappearance', {})
+    occluder = exit_event.get('occluder')
+    if (gap['basis'] != 'occluded' or not occluder or enter_event.get('occluder') != occluder
+            or exit_event['side'] == enter_event['side']):
+        return 'unknown'
+    first, last = gap['frames']
+    if not (entity['renderable'][first] and entity['renderable'][last]):
+        return 'unresolved_endpoints'
+    if last-first < 2:
+        return 'endpoints_only'
+    roots = np.asarray(entity['entity_to_world'])
+    times = a['times_s']
+    portion = (times[first:last+1]-times[first])/(times[last]-times[first])
+    roots[first:last+1,:3,3] = (1-portion[:,None])*roots[first,:3,3]+portion[:,None]*roots[last,:3,3]
+    proxy = dict(entity, entity_to_world=roots.tolist(), renderable=[True]*len(times))
+    blockers = [item for item in scene['entities'] if item['id'] == occluder]
+    for t in range(first+1, last):
+        camera = a['c2w'][t]
+        body, _ = render_parts(scene_parts(dict(entities=[proxy]), t), intrinsics[t], camera, h, w)
+        foreground, _ = render_parts(scene_parts(dict(entities=blockers), t), intrinsics[t], camera, h, w)
+        if not np.isfinite(body).any() or np.any(body < foreground):
+            return 'interpolation_visible_or_offscreen'
+    entity['entity_to_world'] = proxy['entity_to_world']
+    entity['renderable'][first+1:last] = [True]*(last-first-1)
+    return 'plausible_behind_same_occluder'
+
+
+def refine(scene_path, hypotheses, out, width=256):
     start = time.monotonic()
     source, _, a = load_scene(scene_path)
     scene = copy.deepcopy(source)
@@ -174,6 +233,7 @@ def refine(scene_path, hypotheses, out, width=160):
     intrinsics = transform @ a['K']
     entities = {entity['id']: entity for entity in scene['entities']}
     reports = []
+    gaps = []
     for spec in hypotheses['entities']:
         entity = entities[spec['id']]
         for invisible in spec.get('unseen_intervals', []):
@@ -185,10 +245,13 @@ def refine(scene_path, hypotheses, out, width=160):
                            fit_boundary(scene, entity, event, name, a, intrinsics, height, width))
                 reports.append(dict(entity=entity['id'], transition=name, cause=event['cause'],
                                     side=event['side'], occluder=event.get('occluder'), **outcome))
+            if entity['motion'] != 'static' and ('disappearance' in invisible or 'reappearance' in invisible):
+                status = bridge_occlusion(scene, entity, invisible, a, intrinsics, height, width)
+                gaps.append(dict(entity=entity['id'], frames=invisible['frames'], status=status))
     validate_scene(scene, len(a['times_s']))
     output = new_run(out)
     write_json(output/'scene.json', scene)
     write_json(output/'visibility_report.json', dict(input_scene=reference(scene_path),
-        frames_hw=[height,width], transitions=reports, seconds=time.monotonic()-start,
+        frames_hw=[height,width], transitions=reports, gaps=gaps, seconds=time.monotonic()-start,
         metrics_role='advisory_only'))
     return output/'scene.json'
