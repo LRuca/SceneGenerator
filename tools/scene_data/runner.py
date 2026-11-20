@@ -141,6 +141,9 @@ def main():
    if a.reuse_observations:raise ValueError('Observation reuse requires explicit source reuse')
    run(GF,ROOT/'workers/generate_sources.py','--root',out,'--steps',50,'--cfg',5,'--model',recipe.get('source_model','Wan2.1-T2V-1.3B'))
   if not (run_dir/'run.json').exists():raise RuntimeError('Source worker did not produce successful artifact')
+  if a.review_policy == 'agent':
+   from agent_review import prepare_planning
+   prepare_planning(out, recipe, run_dir)
   return
  if a.stage in ['geometry','masks']:
   run(SAM if a.stage=='masks' else GF,ROOT/'workers/observe.py','--root',out,'--steps',50,'--stage','sam' if a.stage=='masks' else 'geometry')

@@ -51,7 +51,10 @@ def validate(doc, geometry, source_video, shape, entity_ids):
             raise ValueError('A ground passage requires a fitted ground plane')
     shapes = doc.get('shapes', [])
     ids = [s['entity'] for s in shapes]
-    if len(set(names)) != len(names) or set(names) & set(entity_ids) or len(set(ids)) != len(ids) or not set(ids) <= set(entity_ids):
+    background_ids = {s['entity'] for s in shapes if s.get('unsegmented_background') is True}
+    if (len(set(names)) != len(names) or set(names) & (set(entity_ids) | background_ids)
+            or len(set(ids)) != len(ids) or background_ids & set(entity_ids)
+            or not set(ids) <= set(entity_ids) | background_ids):
         raise ValueError('Repeated or unknown structural entity')
     for spec in shapes:
         if not spec.get('evidence') or spec.get('orientation') != 'upright' or not spec.get('parts'):
@@ -511,9 +514,16 @@ def refine(scene_path, hypothesis_path, source_video, out):
             # Put the attached visible face on the camera-facing surface;
             # a shared scale-relative numerical clearance avoids coplanar slabs.
             depth_plane=(pose[:3,3]+normal*(thickness/2+np.median(a['depth'])*.001),normal)
-        entity,report=fit_assembly(entities[spec['entity']],spec,a,up,binding,depth_plane=depth_plane)
-        replacements[entity['id']]=entity;shape_reports.append(report)
-    scene['entities']=[replacements.get(e['id'],e) for e in scene['entities']]+layouts
+        eid = spec['entity']
+        entity = entities.get(eid)
+        if entity is None:
+            entity = dict(id=eid, label=spec.get('label', eid), motion='static',
+                          observed=[False]*n, renderable=[True]*n, initialization={},
+                          semantic_style=dict(role='background', material=spec.get('material','neutral')))
+        fitted, report = fit_assembly(entity, spec, a, up, binding, depth_plane=depth_plane)
+        replacements[eid] = fitted
+        shape_reports.append(report)
+    scene['entities']=[replacements.pop(e['id'],e) for e in scene['entities']]+layouts+list(replacements.values())
     if passages:
         scene['passages'] = passages
     scene['structure_hypotheses']=binding

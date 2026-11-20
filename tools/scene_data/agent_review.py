@@ -7,9 +7,14 @@ import argparse,hashlib,json
 from pathlib import Path
 
 POLICY='agent_review_v1'
+PLANNING_GUIDANCE = '''一次看原始 prompt 和源片全景。把用户指令和实际出现的事件对照后，统一给出主体、关键道具与静态结构清单。
+静态结构按构图、透视、尺度、支撑、遮挡或通行作用选取，记录它与人物或其他场景结构的关系。给关键结构选少量源帧依据和最简单的可用几何。平面用可见区域，组合体用主边、轮廓点与部件比例。
+为需要分割的实体给查询词和参考帧。画框边界优先复用已绑定身份的连续分割。只补有歧义的身份、遮挡参照和局部证据。
+核验时一次对照全景和局部疑点，统一返回结论。'''
 GUIDANCE='''核验目标是单视角粗白模能否为后续生成保留拍摄方案。
 先看源与白模的同步预览，必要时播放视频，再读诊断；不要从passed或IoU推导结论。
 综合分析主体是否齐全、大小/前后/遮挡是否合理、镜头/构图/轨迹、关键道具状态和时间变化。
+同一次核验中查看主透视线和前中后空间层次，确认有构图、尺度、遮挡或通行作用的背景结构已进入白模。
 区分同一实体和连续路径。对照入画、遮挡、出画和再次出现的前后帧，检查补出的部分是否留在实际不可见的范围。用相机视角、遮挡物边缘、运动方向和可用时间判断隐蔽路径是否合理。分割漏检时按源片可见证据修正，整段不可见且路径无依据时保留身份并分段拟合可见轨迹。
 有可见性变化时，分别核对消失和重现的原因、局部运动及露出顺序。查看完整投影、可见轮廓和参照边界，留意从画面内部突然出现、错误遮挡及关联道具的时序。未知的中间路线保留为未知。
 保留动作依赖的门洞、通道、支撑和遮挡边界。在源片支持主体穿过开口时，对照主体、开口和周围遮挡的前后帧，核对主体是否在正确一侧、是否经过通行空间，以及穿过后仍可见的部分。
@@ -38,6 +43,20 @@ def verify(binding):
     return Path(binding['path'])
 
 
+def prepare_planning(out, recipe, source_dir):
+    source_dir = Path(source_dir)
+    packet = dict(requested_source_prompt=recipe['source_prompt'],
+                  source_video=ref(source_dir/'rgb.mp4'),
+                  source_preview=ref(source_dir/'rgb_contact.jpg'),
+                  guidance=PLANNING_GUIDANCE)
+    path = Path(out)/'agent_planning_packet.json'
+    if path.exists():
+        if json.loads(path.read_text()) != packet:
+            raise ValueError('Planning packet source changed')
+    else:
+        write(path, packet)
+
+
 def prepare(out,recipe,result,source_dir,revision_parent=None):
     out=Path(out).resolve();source_dir=Path(source_dir)
     evidence={}
@@ -47,6 +66,7 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'scene':out/'fit/scene.json','source_metadata':source_dir/'run.json',
         'sam_summary':source_dir/'sam/summary.json','geometry_manifest':source_dir/'geometry/manifest.json',
         'source_video':source_dir/'rgb.mp4','source_preview':source_dir/'rgb_contact.jpg',
+        'planning':out/'agent_planning_packet.json',
         'comparison':out/'review/after.jpg','initial_comparison':out/'review/before.jpg',
         'whole_scene_diagnostics':out/'review/review.json','component_diagnostics':out/'components.json',
         'source_action_diagnostics':out/'source_action_quality.json',
@@ -59,6 +79,7 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'interaction_diagnostics':out/'fit/report.json',
         'interaction_before_visibility':out/'fit_before_visibility/report.json',
         'visibility_transitions':out/'fit/visibility_report.json',
+        'visibility_preview':out/'render/visibility_contact.jpg',
         'spatial_feedback':out/'spatial_feedback/feedback.json',
         'spatial_overlay':out/'spatial_feedback/overlay.mp4',
         'spatial_preview':out/'spatial_feedback/contact.jpg',

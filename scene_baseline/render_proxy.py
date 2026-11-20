@@ -103,6 +103,17 @@ def main():
     Image.fromarray(np.concatenate([panels[t] for t in picks],axis=0)).save(p/'contact.jpg')
     if facing_rows:
         Image.fromarray(np.concatenate([np.asarray(row) for row in facing_rows])).save(p/'facing_contact.jpg')
+    transition_report = Path(args.scene).with_name('visibility_report.json')
+    if not args.keyframes and transition_report.is_file():
+        report = read_json(transition_report)
+        flagged = [t for item in report.get('review', []) for t in (item['frames'][0], item['frames'][-1])]
+        for event in report['transitions']:
+            rows = event.get('frames', [])
+            endpoints = rows[:2] if event['transition'] == 'reappearance' else rows[-2:]
+            flagged.extend(row['frame'] for row in endpoints)
+        focus = sorted(list(dict.fromkeys(flagged))[:8])
+        if focus:
+            Image.fromarray(np.concatenate([panels[t] for t in focus], axis=0)).save(p/'visibility_contact.jpg')
     write_json(p/'render_review.json',dict(scene=reference(args.scene),frames=diagnostics,colors=colors,materials=materials,style_policy=POLICY if styles else 'legacy_motion_palette',automatic_acceptance=False,conditioning_video_contains_annotations=False,source_fps=float(fps),source_duration_s=float(a['times_s'][-1]-a['times_s'][0]+1/fps),source_times_s=a['times_s'].tolist()))
     print('RENDERED',p,flush=True)
 

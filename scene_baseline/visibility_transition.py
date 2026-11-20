@@ -6,10 +6,61 @@ import numpy as np
 
 from .geometry import render_parts, scene_parts
 from .scene import load_scene, validate_scene
-from .storage import new_run, reference, write_json
+from .storage import new_run, read_json, reference, verify, write_json
 
 
 SIDES = {'left': (0, -1), 'right': (0, 1), 'top': (1, -1), 'bottom': (1, 1)}
+
+
+def edge_candidates(mask, gaps):
+    """Use a contiguous, moving edge silhouette from an already selected track."""
+    n, h, w = mask.shape
+    boxes = {}
+    for t, image in enumerate(mask):
+        y, x = np.nonzero(image)
+        if x.size:
+            boxes[t] = np.array([x.min(), y.min(), x.max()+1, y.max()+1])
+    observed = np.array([t in boxes for t in range(n)])
+    flips = np.flatnonzero(observed[1:] != observed[:-1])
+    candidates, unresolved = [], []
+    for t in flips:
+        entering = bool(observed[t+1])
+        name, step = ('reappearance', 1) if entering else ('disappearance', -1)
+        visible = int(t+1 if entering else t)
+        hidden = visible-step
+        nearby = next((gap for gap in gaps if gap['frames'][0] <= hidden <= gap['frames'][1]
+                       or abs(gap['frames'][int(entering)]-hidden) <= 2), None)
+        if nearby and name in nearby:
+            continue
+        if any(gap['frames'][0] <= visible <= gap['frames'][1] and gap is not nearby for gap in gaps):
+            continue
+        run = []
+        for k in range(visible, visible+6*step, step):
+            if k not in boxes:
+                break
+            run.append(k)
+        first = boxes[visible]
+        edge_distances = [first[0], w-first[2], first[1], h-first[3]]
+        sides = [side for side, d in zip(SIDES, edge_distances) if d <= 1]
+        if len(sides) == 1 and len(run) >= 3 and (nearby is None or nearby['basis'] == 'offscreen'):
+            side = sides[0]
+            axis, sign = SIDES[side]
+            inward = -sign*np.array([boxes[k][axis]+boxes[k][axis+2] for k in run])/2
+            if inward[-1]-inward[0] >= 2 and np.count_nonzero(np.diff(inward) > 0) >= 2:
+                bound = 0 if sign < 0 else (w,h)[axis]
+                edge_index = axis if sign < 0 else axis+2
+                rows = [dict(frame=hidden, visible_box=None)]
+                for k in run:
+                    box = boxes[k]
+                    rows.append(dict(frame=k, visible_box=(box/[w,h,w,h]).tolist(),
+                                     partial=bool(abs(box[edge_index]-bound) <= 1)))
+                candidates.append((name, dict(cause='frame_edge', side=side,
+                    evidence='Reviewed mask shows a contiguous crossing at the image edge',
+                    samples=sorted(rows, key=lambda row: row['frame']))))
+                continue
+        unresolved.append(dict(transition=name, frames=sorted([hidden, visible]),
+                               reason='mask_transition_without_clear_frame_edge_evidence'))
+    return candidates, unresolved
 
 
 def validate_event(event, name, boundary, n, entity_id):
@@ -81,16 +132,18 @@ def match_scores(depth, blocker, shifts, axis, side, target, edge, pad, partial=
     return np.asarray(scores)
 
 
-def smooth_candidates(costs, shifts, predicted, scale):
+def smooth_candidates(costs, shifts, predicted, scale, motion_direction=0):
     """Select image offsets jointly, with a small prior on world velocity."""
     costs = np.asarray(costs)
     screen = np.asarray(predicted)[:, None]+shifts[None, :]
     scores = costs[0]
     parents = []
     for i in range(1, len(costs)):
-        velocity_error = (screen[i][None, :]-screen[i-1][:, None]
-                          -(predicted[i]-predicted[i-1]))/scale
+        displacement = screen[i][None, :]-screen[i-1][:, None]
+        velocity_error = (displacement-(predicted[i]-predicted[i-1]))/scale
         scores_by_parent = scores[:, None]+.24*velocity_error**2
+        if motion_direction:
+            scores_by_parent += 6*(np.maximum(0, -motion_direction*displacement)/scale)**2
         parents.append(scores_by_parent.argmin(axis=0))
         scores = costs[i]+scores_by_parent.min(axis=0)
     chosen = [int(scores.argmin())]
@@ -99,7 +152,7 @@ def smooth_candidates(costs, shifts, predicted, scale):
     return shifts[chosen[::-1]]
 
 
-def fit_boundary(scene, entity, event, name, a, intrinsics, h, w):
+def fit_boundary(scene, entity, event, name, a, intrinsics, h, w, *, mask_candidate=False):
     roots = np.asarray(entity['entity_to_world'])
     samples = event['samples']
     frames = np.asarray([row['frame'] for row in samples])
@@ -152,7 +205,33 @@ def fit_boundary(scene, entity, event, name, a, intrinsics, h, w):
         predicted.append(float(np.mean(interval(np.isfinite(depth), axis)))-pad)
         contexts.append((camera, blocker, target))
 
-    chosen = smooth_candidates(costs, shifts, predicted, max(size*.035, 2))
+    # Give the mask-supported window a gradual handoff to the existing trajectory.
+    if mask_candidate:
+        window_size = len(frames)
+        anchor = frames[-1] if toward_visible > 0 else frames[0]
+        camera = a['c2w'][anchor]
+        local = camera[:3,:3].T @ (baseline[anchor,:3,3]-camera[:3,3])
+        uv = intrinsics[anchor] @ local
+        projection_offset = predicted[-1 if toward_visible > 0 else 0]-uv[axis]/uv[2]
+        for t in range(1, 4):
+            k = hidden+toward_visible*(window_size-1+t)
+            if not 0 <= k < len(times) or not entity['renderable'][k]:
+                break
+            camera = a['c2w'][k]
+            local = camera[:3,:3].T @ (baseline[k,:3,3]-camera[:3,3])
+            if local[2] <= 0:
+                break
+            uv = intrinsics[k] @ local
+            predicted.append(float(uv[axis]/uv[2] + projection_offset))
+            costs.append((.6*t)*(shifts/max(size*.035,2))**2)
+            directions.append(camera[:3,axis]*local[2]/intrinsics[k,axis,axis])
+            frames = np.append(frames, k)
+        order = np.argsort(frames)
+        direction = -side if name == 'reappearance' else side
+        chosen = smooth_candidates(np.asarray(costs)[order], shifts, np.asarray(predicted)[order],
+                                   max(size*.035,2), direction)[np.argsort(order)]
+    else:
+        chosen = smooth_candidates(costs, shifts, predicted, max(size*.035, 2))
     corrected = baseline[frames].copy()
     corrected[:, :3, 3] += np.asarray(directions)*chosen[:, None]
     roots[frames] = corrected
@@ -223,7 +302,7 @@ def bridge_occlusion(scene, entity, gap, a, intrinsics, h, w):
     return 'plausible_behind_same_occluder'
 
 
-def refine(scene_path, hypotheses, out, width=256):
+def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
     start = time.monotonic()
     source, _, a = load_scene(scene_path)
     scene = copy.deepcopy(source)
@@ -234,7 +313,8 @@ def refine(scene_path, hypotheses, out, width=256):
     entities = {entity['id']: entity for entity in scene['entities']}
     reports = []
     gaps = []
-    for spec in hypotheses['entities']:
+    specs = {spec['id']: spec for spec in hypotheses.get('entities', [])}
+    for spec in specs.values():
         entity = entities[spec['id']]
         for invisible in spec.get('unseen_intervals', []):
             for name in ('disappearance', 'reappearance'):
@@ -248,10 +328,40 @@ def refine(scene_path, hypotheses, out, width=256):
             if entity['motion'] != 'static' and ('disappearance' in invisible or 'reappearance' in invisible):
                 status = bridge_occlusion(scene, entity, invisible, a, intrinsics, height, width)
                 gaps.append(dict(entity=entity['id'], frames=invisible['frames'], status=status))
+    review = []
+    if scan_masks:
+        manifest = read_json(verify(scene['masks_manifest']))
+        with np.load(verify(manifest['data']), allow_pickle=False) as data:
+            for entity_id, mask in zip(data['ids'].tolist(), data['masks']):
+                entity = entities.get(entity_id)
+                if not entity or entity['motion'] == 'static' or 'state_source' in entity:
+                    continue
+                intervals = specs.get(entity_id, {}).get('unseen_intervals', [])
+                candidates, unresolved = edge_candidates(mask, intervals)
+                review.extend(dict(entity=entity_id, **item) for item in unresolved)
+                manual_frames = {row['frame'] for gap in intervals
+                                 for name in ('disappearance', 'reappearance')
+                                 for row in gap.get(name, {}).get('samples', [])}
+                for name, event in candidates:
+                    sample_frames = [row['frame'] for row in event['samples']]
+                    if manual_frames.intersection(sample_frames):
+                        continue
+                    trial = copy.deepcopy(entity)
+                    outcome = fit_boundary(scene, trial, event, name, a, intrinsics, height, width,
+                                           mask_candidate=True)
+                    if outcome['status'] == 'fitted' and all(row['visible_pixels'] > 0
+                            for row in outcome['frames'] if row['target_axis_interval'] is not None):
+                        entity.update(trial)
+                    else:
+                        review.append(dict(entity=entity_id, transition=name, frames=sample_frames,
+                                           reason=outcome['status'] if outcome['status'] != 'fitted'
+                                           else 'source_positive_silhouette_unmatched'))
+                    reports.append(dict(entity=entity_id, transition=name, cause=event['cause'],
+                                        side=event['side'], evidence_source='reviewed_mask', **outcome))
     validate_scene(scene, len(a['times_s']))
     output = new_run(out)
     write_json(output/'scene.json', scene)
     write_json(output/'visibility_report.json', dict(input_scene=reference(scene_path),
-        frames_hw=[height,width], transitions=reports, gaps=gaps, seconds=time.monotonic()-start,
+        frames_hw=[height,width], transitions=reports, gaps=gaps, review=review, seconds=time.monotonic()-start,
         metrics_role='advisory_only'))
     return output/'scene.json'
