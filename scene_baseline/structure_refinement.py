@@ -27,6 +27,16 @@ def validate(doc, geometry, source_video, shape, entity_ids):
         raise ValueError('Camera mode needs whole-clip visual evidence')
     if camera['mode'] == 'fixed' and len(camera.get('static_regions', [])) < 1:
         raise ValueError('Fixed camera needs background regions for motion diagnostics')
+    if 'vertical_edges' in camera:
+        edges = camera['vertical_edges']
+        if len(edges) < 2:
+            raise ValueError('Vertical orientation needs two source lines')
+        for edge in edges:
+            uv = np.asarray(edge['uv'], float)
+            if (type(edge['frame']) is not int or not 0 <= edge['frame'] < n or not edge.get('evidence')
+                    or uv.shape != (2, 2) or not np.isfinite(uv).all()
+                    or np.any((uv < 0) | (uv > 1)) or np.linalg.norm(uv[1]-uv[0]) < 1e-6):
+                raise ValueError('Vertical line needs two distinct visible source points')
     names = []
     layout_names = {p['id'] for p in doc.get('layout', [])}
     for plane in doc.get('layout', []):
@@ -226,14 +236,17 @@ def sample_depth(uv, a, t):
     return np.asarray(values)
 
 
-def fit_plane(points, normal_hint=None, vertical_to=None):
+def fit_plane(points, normal_hint=None, vertical_to=None, fixed_normal=None):
     """Trim predicted-depth outliers; diagnostics never decide acceptance."""
     points = np.asarray(points, float)
     keep = np.ones(len(points), bool)
     for _ in range(5):
         center = np.median(points[keep], axis=0)
-        _, _, axes = np.linalg.svd(points[keep] - center, full_matrices=False)
-        normal = axes[-1]
+        if fixed_normal is None:
+            _, _, axes = np.linalg.svd(points[keep] - center, full_matrices=False)
+            normal = axes[-1]
+        else:
+            normal = fixed_normal.copy()
         if vertical_to is not None:
             normal -= vertical_to * (normal @ vertical_to)
             normal /= np.linalg.norm(normal)
@@ -300,7 +313,24 @@ def prepare_camera(scene, a, spec, binding):
     return result, adjusted, report
 
 
-def layout_surface(spec, a, excluded, up, binding):
+def source_vertical(edges, a, up):
+    h, w = a['depth'].shape[1:]
+    normals = []
+    for edge in edges:
+        t = edge['frame']
+        uv = np.asarray(edge['uv']) * [w, h] - .5
+        rays = np.c_[uv, np.ones(2)] @ np.linalg.inv(a['K'][t]).T
+        normal = a['c2w'][t, :3, :3] @ np.cross(*rays)
+        normals.append(normal / np.linalg.norm(normal))
+    _, singular, basis = np.linalg.svd(normals, full_matrices=True)
+    vertical = basis[-1]
+    if vertical @ up < 0:
+        vertical = -vertical
+    return vertical, dict(line_plane_rms=float(np.sqrt(np.mean((np.asarray(normals) @ vertical)**2))),
+                          conditioning=float(singular[1]/singular[0]), edges=edges)
+
+
+def layout_surface(spec, a, excluded, up, binding, vertical=None):
     n, h, w = a['depth'].shape
     points, samples = [], []
     for region in spec['regions']:
@@ -317,7 +347,8 @@ def layout_surface(spec, a, excluded, up, binding):
         raise ValueError('No unoccluded layout evidence: '+spec['id'])
     role = spec['role']
     center, normal, report = fit_plane(np.concatenate(points), normal_hint=up if role == 'ground' else None,
-                                      vertical_to=up if role == 'wall' else None)
+                                      vertical_to=up if role == 'wall' else None,
+                                      fixed_normal=vertical if role == 'ground' else None)
     right = a['c2w'][0, :3, 0].copy()
     right -= normal*(right@normal);right /= np.linalg.norm(right)
     second = np.cross(normal, right)
@@ -368,7 +399,8 @@ def layout_surface(spec, a, excluded, up, binding):
         # Corners may lie on a foreground shelf or outside the crop. They
         # constrain projection, never provide the wall's depth measurements.
         fitted,face_report=fit_assembly(entity,assembly,a,up,binding,
-                                       surface_points=np.concatenate(points))
+                                       surface_points=np.concatenate(points),
+                                       plane_seed=(center, normal) if 'boundary_keys' in spec else None)
         entity['parts']=fitted['parts'];entity['parts'][0]['role']=role
         entity['entity_to_world']=fitted['entity_to_world']
         report['boundary_fit']=face_report
@@ -387,7 +419,7 @@ def layout_surface(spec, a, excluded, up, binding):
     return entity, normal, report
 
 
-def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=None):
+def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=None, plane_seed=None):
     n, h, w = a['depth'].shape
     if entity['motion'] != 'static':
         raise ValueError('Shared structural fitting currently needs a static entity; use root motion for dynamic occupancy')
@@ -449,9 +481,30 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
             terms.append(signed*.5/np.sqrt(len(signed)/len(points)))
         for ratio in ratios:
             i,j=ratio['axes'];terms.append(np.atleast_1d((value[4+i]-value[4+j]-np.log(ratio['ratio']))*.1))
+        if plane_seed is not None:
+            depths = ((world - a['c2w'][frames, :3, 3]) * a['c2w'][frames, :3, 2]).sum(1)
+            terms.append(np.minimum(depths/scale-.03, 0))
         return np.concatenate(terms)
     initial=np.r_[center/scale,yaw,np.log(initial_size/scale)]
-    solved=least_squares(residual,initial,max_nfev=150,loss='soft_l1',f_scale=.01)
+    if plane_seed is None:
+        solved=least_squares(residual,initial,max_nfev=150,loss='soft_l1',f_scale=.01)
+    else:
+        # Boundary landmarks often lie on occlusion edges or outside the crop.
+        # Seed from positive region depth and several upright headings instead
+        # of treating the boundary pixels' depths as a fitted world rectangle.
+        seed_center, seed_normal = plane_seed
+        region_depth = np.median(np.linalg.norm(surface_points - a['c2w'][0,:3,3], axis=1))
+        focal = np.median(a['K'][:, 0, 0])
+        initial_size = np.r_[np.maximum(np.ptp(pixels, axis=0) * region_depth / focal, scale*.01), scale*.005]
+        normal = base.T @ seed_normal
+        depth_yaw = np.arctan2(normal[0], normal[2])
+        depth_yaw = (depth_yaw+np.pi/2) % np.pi - np.pi/2
+        seeds = [np.r_[seed_center/scale, angle, np.log(initial_size/scale)]
+                 for angle in (depth_yaw, -.65, 0., .65)]
+        low = np.r_[[-np.inf]*4, np.log(initial_size/scale)-2.]
+        high = np.r_[[np.inf]*4, np.log(initial_size/scale)+2.]
+        solved = min((least_squares(residual, seed, bounds=(low, high), max_nfev=85,
+                                    loss='soft_l1', f_scale=.01) for seed in seeds), key=lambda result: result.cost)
     c,R,size=decode(solved.x);pose=np.eye(4);pose[:3,:3]=R;pose[:3,3]=c
     parts=[]
     for part in spec['parts']:
@@ -494,10 +547,15 @@ def refine(scene_path, hypothesis_path, source_video, out):
         excluded=masks.any(axis=0)
         mask_index={eid: i for i, eid in enumerate(z['ids'].tolist())}
     initial_up=np.asarray(scene['ground_normal'])
-    up=initial_up;layouts=[];plane_reports=[];passages={}
+    vertical = None
+    if doc['camera'].get('vertical_edges'):
+        vertical, camera_report['source_vertical'] = source_vertical(doc['camera']['vertical_edges'], a, initial_up)
+    up=initial_up if vertical is None else vertical
+    scene['ground_normal']=up.tolist()
+    layouts=[];plane_reports=[];passages={}
     # Ground supplies a common vertical; walls may be constrained perpendicular.
     for spec in sorted(doc.get('layout',[]),key=lambda s:s['role']!='ground'):
-        entity,normal,report=layout_surface(spec,a,excluded,up,binding)
+        entity,normal,report=layout_surface(spec,a,excluded,up,binding,vertical=vertical)
         if spec['role']=='ground':
             up=normal;scene['ground_normal']=up.tolist()
         layouts.append(entity);plane_reports.append(report)
