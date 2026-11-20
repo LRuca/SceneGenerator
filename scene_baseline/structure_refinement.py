@@ -57,6 +57,16 @@ def validate(doc, geometry, source_video, shape, entity_ids):
         frames = plane.get('review_frames', [])
         if frames != sorted(set(frames)) or any(type(t) is not int or not 0 <= t < n for t in frames):
             raise ValueError('Layout review frames must be ordered source frames')
+        components = plane.get('components', [])
+        component_ids = [part['id'] for part in components]
+        if (components and plane['role'] != 'wall' or len(set(component_ids)) != len(component_ids)
+                or any(not name or name.startswith('surface') for name in component_ids)):
+            raise ValueError('Layout components need unique names on a wall')
+        for part in components:
+            center, size = np.asarray(part['center'], float), np.asarray(part['size'], float)
+            if (center.shape != (3,) or size.shape != (3,) or not np.isfinite(np.r_[center, size]).all()
+                    or np.any(size <= 0) or not part.get('evidence')):
+                raise ValueError('Layout component needs finite extent and source evidence')
         for opening in plane.get('openings', []):
             names.append(opening['id'])
             validate_passage_views(opening, n, 4)
@@ -560,8 +570,18 @@ def refine(scene_path, hypothesis_path, source_video, out):
             up=normal;scene['ground_normal']=up.tolist()
         layouts.append(entity);plane_reports.append(report)
     for spec, entity in zip(sorted(doc.get('layout', []), key=lambda s:s['role']!='ground'), layouts):
+        surface = np.asarray(entity['parts'][0]['canonical_to_entity'])
         if spec.get('openings'):
             passages.update(cut_wall_openings(entity, spec['openings'], a, up))
+        if spec.get('components'):
+            width, height = np.linalg.norm(surface[:3, :2], axis=0)
+            units = np.array([width, height, min(width, height)])
+            for part in spec['components']:
+                matrix = np.eye(4)
+                matrix[:3, :3] = np.diag(part['size'] * units)
+                matrix[:3, 3] = surface[:3, 3] + part['center'] * units
+                entity['parts'].append(dict(id=part['id'], kind='box', role='wall',
+                                            canonical_to_entity=matrix.tolist()))
     by_layout = {entity['id']: entity for entity in layouts}
     for gap in doc.get('ground_passages', []):
         ground = by_layout[gap['ground']]
