@@ -39,9 +39,12 @@ def main():
         shutil.copyfile(action_path,p/'action_preservation.json');shutil.copyfile(exclusion_path,p/'foreground_exclusion.json')
     import imageio.v2 as iio
     raw=iio.mimread(Path(a0.render)/'identity.mp4')
-    # Endpoint-inclusive: first/last presentation timestamps span four seconds.
-    # Container duration is one frame longer; the distinction is recorded below.
-    output_frames=4*24+1
+    # The endpoint span matches the declared shot duration; the container
+    # includes the final displayed frame.
+    duration=spec.get('duration_s',4)
+    if type(duration) is not int or not 4 <= duration <= 15:
+        raise ValueError('Conditioning duration must be an integer from 4 to 15 seconds')
+    output_frames=duration*24+1
     idx=np.linspace(0,len(raw)-1,output_frames).round().astype(int)
     iio.mimwrite(p/'white_model_reference.mp4',[np.asarray(Image.fromarray(raw[t]).resize((720,720))) for t in idx],fps=24,codec='libx264',macro_block_size=1,quality=8)
     items=[];allmasks={}
@@ -87,7 +90,7 @@ def main():
     board.save(p/'appearance_contact.jpg')
     source_fps=float(1/np.median(np.diff(a['times_s'])))
     evidence=dict(review_policy='agent_review_v1',agent_decision=reference(p/'agent_decision.json'),agent_review_packet=reference(p/'agent_review_packet.json')) if agent_flow else dict(action_preservation=reference(p/'action_preservation.json'),foreground_exclusion=reference(p/'foreground_exclusion.json'))
-    write_json(p/'manifest.json',dict(schema='scene_baseline.seedance_package.v18' if agent_flow else 'scene_baseline.seedance_package.v17',scene=reference(a0.scene),**evidence,**semantic_evidence,source_run=reference(run/'run.json'),reference_video=reference(p/'white_model_reference.mp4'),references=items,prompt=reference(p/'prompt.txt'),model='seedance-2.5',seed=40124,duration_s=4,fps=24,width=720,height=720,no_source_rgb_video=True,no_source_full_frame_image=True,no_first_frame_image=True,timing_adapter=dict(source_frames=len(raw),source_fps=source_fps,source_duration_s=len(raw)/source_fps,output_frames=output_frames,output_fps=24,output_endpoint_span_s=(output_frames-1)/24,output_container_duration_s=output_frames/24,source_indices=idx.tolist(),reason='Endpoint-inclusive reference spans four seconds between first/last presentation timestamps; explicitly retimed, not native source timing'),provider_params=dict(resolution='720p',ratio='adaptive',duration=-1,seed=40124,generate_audio=False,watermark=False)))
+    write_json(p/'manifest.json',dict(schema='scene_baseline.seedance_package.v18' if agent_flow else 'scene_baseline.seedance_package.v17',scene=reference(a0.scene),**evidence,**semantic_evidence,source_run=reference(run/'run.json'),reference_video=reference(p/'white_model_reference.mp4'),references=items,prompt=reference(p/'prompt.txt'),model='seedance-2.5',seed=40124,duration_s=duration,fps=24,width=720,height=720,no_source_rgb_video=True,no_source_full_frame_image=True,no_first_frame_image=True,timing_adapter=dict(source_frames=len(raw),source_fps=source_fps,source_duration_s=len(raw)/source_fps,output_frames=output_frames,output_fps=24,output_endpoint_span_s=(output_frames-1)/24,output_container_duration_s=output_frames/24,source_indices=idx.tolist(),reason='Endpoint-inclusive reference spans the declared shot duration between first and last presentation timestamps'),provider_params=dict(resolution='720p',ratio='adaptive',duration=-1,seed=40124,generate_audio=False,watermark=False)))
     print('PACKAGED',p,flush=True)
 
 

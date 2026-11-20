@@ -18,8 +18,11 @@ def digest(path):
 def submit(recipe_path, out, client):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     recipe=json.loads(Path(recipe_path).read_text())
+    duration=recipe.get('source_duration_s',4)
+    if type(duration) is not int or not 4 <= duration <= 15:
+        raise ValueError('Seedance source duration must be an integer from 4 to 15 seconds')
     payload=dict(model='seedance-2.5',generation_type='text2video',params=dict(
-        prompt=recipe['source_prompt'],resolution='720p',ratio='1:1',duration=4,
+        prompt=recipe['source_prompt'],resolution='720p',ratio='1:1',duration=duration,
         seed=recipe['seed'],generate_audio=False,watermark=False))
     request=out/'source_request.json'
     if request.exists():
@@ -63,8 +66,20 @@ def query(out,client):
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--out',required=True);ap.add_argument('--recipe')
-    ap.add_argument('--credential-file',required=True);ap.add_argument('--action',choices=['submit','query'],required=True)
-    args=ap.parse_args();client=Venus(Path(args.credential_file).read_text().strip())
+    credentials=ap.add_mutually_exclusive_group(required=True)
+    credentials.add_argument('--credential-file')
+    credentials.add_argument('--credential-ssh',nargs=2,metavar=('HOST','ABSOLUTE_PATH'))
+    ap.add_argument('--action',choices=['submit','query'],required=True)
+    args=ap.parse_args()
+    if args.credential_ssh:
+        import shlex
+        import subprocess
+        host,path=args.credential_ssh
+        if not Path(path).is_absolute():ap.error('Credential SSH path must be absolute')
+        key=subprocess.check_output(['ssh','-n','-o','BatchMode=yes',host,'cat -- '+shlex.quote(path)],
+                                    text=True,stderr=subprocess.DEVNULL).strip()
+    else:key=Path(args.credential_file).read_text().strip()
+    client=Venus(key)
     if args.action=='submit':
         if not args.recipe:ap.error('Source submission needs --recipe')
         result=submit(args.recipe,args.out,client)

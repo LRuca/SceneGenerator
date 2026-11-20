@@ -132,7 +132,8 @@ def package(recipe,out,run_dir,result):
     approval=json.loads((out/'acceptance.json').read_text())
     if result.get('scene')!=ref(out/'fit/scene.json') or approval['scene']!=result['scene']:raise ValueError('Reviewed scene changed')
     write(out/'conditioning_spec.json',dict(references=recipe['appearance'],prompt=decision['control_prompt'],
-        review_policy=POLICY,agent_decision=ref(out/'agent_decision.json'),training_accepted=False))
+        duration_s=recipe.get('source_duration_s',4),review_policy=POLICY,
+        agent_decision=ref(out/'agent_decision.json'),training_accepted=False))
     run(GF,'-m','scene_baseline.package_conditioning','--scene',out/'fit/scene.json','--run',run_dir,
         '--render',out/'render','--spec',out/'conditioning_spec.json','--out',out/'conditioning')
     lineage=audit_lineage(out/'conditioning',out/'render',out/'conditioning/conditioning_lineage',allow_pending_root=True)
