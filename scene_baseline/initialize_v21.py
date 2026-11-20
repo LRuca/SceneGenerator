@@ -13,6 +13,7 @@ from .geometry import box_matrix
 from .masks import import_masks
 from .storage import reference,verify,read_json,write_json,new_run
 from .articulated_proxy_v15 import human_transforms,SCHEMA,HUMAN_IDS,HUMAN_KINDS
+from .temporal_occupancy import spatial_visibility
 
 
 def fit_spatial_human(spec, trajectory, a, mask, up, legacy_rotation=None):
@@ -103,6 +104,8 @@ def initialize(plan_path,out):
     for entity_index in order:
         spec=d['entities'][entity_index];q=masks[entity_index]
         eid=spec['id'];centers,size,by=estimate(q);rep=spec['representation'];motion=spec['motion']
+        shown = spatial_visibility(spatial.get(eid, {}), n)
+        fit_mask = q & shown[:, None, None]
         T=np.tile(np.eye(4),(1 if motion=='static' else n,1,1));T[:,:3,:3]=R;T[:,:3,3]=np.median(centers,0) if motion=='static' else centers
         parts=[makepart('occupancy','box',[0,0,0],size)];deformation=None
         note=dict(entity=eid,representation=rep,coordinate_source='same-source mask/depth quantiles',priors=[])
@@ -125,8 +128,8 @@ def initialize(plan_path,out):
             human = spatial[eid]
             if bodyR is None and 'facing' not in human:
                 human = dict(human, facing=dict(evidence='Facing unspecified in spatial and scene plans'))
-            _,trajectory=propagate(human,a,q)
-            T,parts,deformation,lift,direction=fit_spatial_human(human,trajectory,a,q,up,bodyR)
+            _,trajectory=propagate(human,a,fit_mask)
+            T,parts,deformation,lift,direction=fit_spatial_human(human,trajectory,a,fit_mask,up,bodyR)
             motion='deformable'
             note.update(coordinate_source='source-bound agent image hypothesis plus bidirectional visible tracks',
                 spatial_hypotheses=d['spatial_hypotheses'],temporal_occupancy=trajectory,spatial_lift=lift,facing=direction,
@@ -250,16 +253,16 @@ def initialize(plan_path,out):
             if eid in spatial:
                 from .temporal_occupancy import propagate,lift_box
                 if spatial[eid]['kind']!='box':raise ValueError('Spatial hypothesis representation differs')
-                boxes,trajectory=propagate(spatial[eid],a,q)
-                centers,size,lift=lift_box(boxes,a,q,R)
+                boxes,trajectory=propagate(spatial[eid],a,fit_mask)
+                centers,size,lift=lift_box(boxes,a,fit_mask,R,shown)
                 T=np.tile(np.eye(4),(1 if motion=='static' else n,1,1));T[:,:3,:3]=R
-                T[:,:3,3]=np.median(centers,0) if motion=='static' else centers
+                T[:,:3,3]=np.median(centers[shown],0) if motion=='static' else centers
                 parts=[makepart('occupancy','box',[0,0,0],size)]
                 note.update(coordinate_source='source-bound agent complete image boxes and visible anchor tracks',
                     spatial_hypotheses=d['spatial_hypotheses'],temporal_occupancy=trajectory,spatial_lift=lift,
                     priors=['agent complete occupancy offsets','shared physical dimensions','unobserved transverse thickness'])
         else:raise ValueError('Unsupported representation '+rep)
-        entity=dict(id=eid,label=spec['label'],motion=motion,parts=parts,entity_to_world=T.tolist(),observed=q.any((1,2)).tolist(),renderable=[True]*n,fit_constraints={'lock_yaw':True},initialization=note)
+        entity=dict(id=eid,label=spec['label'],motion=motion,parts=parts,entity_to_world=T.tolist(),observed=q.any((1,2)).tolist(),renderable=shown.tolist(),fit_constraints={'lock_yaw':True},initialization=note)
         if 'semantic_style' in spec:entity['semantic_style']=copy.deepcopy(spec['semantic_style'])
         entity['fit_constraints'].update(spec.get('fit_constraints',{}))
         if eid in spatial:

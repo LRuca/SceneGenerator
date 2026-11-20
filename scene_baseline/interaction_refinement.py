@@ -86,6 +86,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     from .scene import load_scene, load_observations, validate_scene
     from .geometry import scene_parts, render_parts
     from .joint_visibility_v20 import soft_hit
+    from .temporal_occupancy import visible_spans
     scene, _, a = load_scene(scene_path)
     n, H, W = a['depth'].shape
     if not 1 <= steps <= 1000:
@@ -118,16 +119,25 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         if 'box_extent' in adjust and (e['motion'] == 'deformable' or len(e['parts']) != 1 or e['parts'][0]['kind'] != 'box'):
             raise ValueError('Extent refinement requires one rigid occupancy box')
         # Sparse time knots, shared static root, no per-case coordinates or rates.
-        keys = sorted(set([0, n-1] + e.get('initialization', {}).get('temporal_occupancy', {}).get('keyframes', [])))
+        shown = np.asarray(e.get('renderable', [True]*n), dtype=bool)
+        keys = e.get('initialization', {}).get('temporal_occupancy', {}).get('keyframes', [])
         if static:
             basis = np.ones((n, 1))
         else:
-            basis = np.stack([np.interp(np.arange(n), keys, np.eye(len(keys))[:, j]) for j in range(len(keys))], -1)
+            blocks = []
+            for span in visible_spans(shown):
+                knots = sorted({span.start, span.stop-1, *(t for t in keys if span.start <= t < span.stop)})
+                block = np.zeros((n, len(knots)))
+                block[span] = np.stack([np.interp(np.arange(span.start, span.stop), knots, weight)
+                                        for weight in np.eye(len(knots))], axis=-1)
+                blocks.append(block)
+            basis = np.concatenate(blocks, axis=1) if blocks else np.zeros((n, 1))
         delta = torch.nn.Parameter(f(np.zeros((basis.shape[1], 3))), requires_grad='root' in adjust)
         extent = torch.nn.Parameter(f(np.zeros(3)), requires_grad='box_extent' in adjust)
         parameters.extend(v for v in (delta, extent) if v.requires_grad)
         states[eid] = dict(root=f(root), local=f(parts), basis=f(basis), delta=delta, extent=extent,
-                           static=static, kinds=[v['kind'] for v in e['parts']])
+                           static=static, kinds=[v['kind'] for v in e['parts']],
+                           shown=torch.as_tensor(shown, device=device))
     if not parameters:
         raise ValueError('No adjustable interaction variables')
 
@@ -180,7 +190,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             continue
         if eid not in ids:
             raise ValueError('Visible interaction entity lacks a bound observation')
-        mask = masks[ids.index(eid)].copy()
+        mask = masks[ids.index(eid)] & np.asarray(entities[eid].get('renderable', [True]*n))[:, None, None]
         if entities[eid].get('initialization', {}).get('representation') == 'two_hinge_human':
             # Fixed initial coarse support excludes omitted arms from supervision.
             for t in range(n):
@@ -212,7 +222,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 o = torch.einsum('nij,nsj->nsi', inv[:, :3, :3], target['origin']) + inv[:, None, :3, 3]
                 d = torch.einsum('nij,nsj->nsi', inv[:, :3, :3], target['directions'])
                 alpha, z = soft_hit(o, d, kind, scale)
-                alphas.append(alpha);depths.append(z);owners.append(eid)
+                alphas.append(alpha*states[eid]['shown'][:, None]);depths.append(z);owners.append(eid)
         return torch.stack(alphas), torch.stack(depths), owners
 
     def objective(allmat):
@@ -228,11 +238,17 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             # image. Otherwise a small/distant person's large relative size
             # change costs almost nothing beside a visibility term.
             span=(target_hi-target_lo).clamp_min(1/max(H,W)).detach()
-            occupancy = occupancy + (((lo-target_lo)/span).square().mean() + ((hi-target_hi)/span).square().mean())
             s = states[eid]
+            shown = s['shown']
+            projection_error = ((lo-target_lo)/span).square() + ((hi-target_hi)/span).square()
+            occupancy = occupancy + (projection_error.mean((1, 2))*shown).sum()/shown.sum().clamp_min(1)
             prior = prior + (s['basis'] @ s['delta']).square().mean() + .1*s['extent'].square().mean()
-            if len(s['delta']) > 2:
+            if shown.all() and len(s['delta']) > 2:
                 smooth = smooth + torch.diff(s['delta'], n=2, dim=0).square().mean()
+            elif n > 2:
+                continuous = shown[:-2] & shown[1:-1] & shown[2:]
+                acceleration = torch.diff(s['basis'] @ s['delta'], n=2, dim=0).square().mean(-1)
+                smooth = smooth + (acceleration*continuous).sum()/continuous.sum().clamp_min(1)
         cached = {}
         for rel, gate in relations:
             kind = rel['kind'];eid = rel['subject']
@@ -272,12 +288,16 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 top = (vertices(allmat[rel['object']])*up).sum(-1).amax((1, 2))
                 # Above/on is an inequality, never exact support or hidden hand contact.
                 gap = torch.relu((top-bottom)/scale)
-                relation_loss = relation_loss + gap[gate].square().mean()
+                active = gate & states[eid]['shown'] & states[rel['object']]['shown']
+                relation_loss = relation_loss + (gap.square()*active).sum()/active.sum().clamp_min(1)
         support = zero
         for subject, i, anchor, obj, j, gate in supports:
-            part = allmat[subject][gate, i]
+            active = gate & states[subject]['shown'] & states[obj]['shown']
+            if not active.any():
+                continue
+            part = allmat[subject][active, i]
             world = part[:, :3, :3] @ anchor + part[:, :3, 3]
-            support = support + support_residual(world, allmat[obj][gate, j]).square().mean()
+            support = support + support_residual(world, allmat[obj][active, j]).square().mean()
         total = 10*occupancy + visibility + 10*depth_order + 10*relation_loss + 10*support + .1*prior + .2*smooth
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
                            above=relation_loss, support=support, prior=prior, smooth=smooth)

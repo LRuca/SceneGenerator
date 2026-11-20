@@ -32,6 +32,19 @@ def validate(document, geometry, shape, entity_ids):
         frames = [k['frame'] for k in keys]
         if not frames or frames != sorted(set(frames)) or any(type(t) is not int or not 0 <= t < n for t in frames):
             raise ValueError('Spatial keyframe indices')
+        intervals = entity.get('unseen_intervals', [])
+        for interval in intervals:
+            start, end = interval['frames']
+            if (type(start) is not int or type(end) is not int or not 0 <= start <= end < n
+                or interval.get('basis') not in ('occluded', 'offscreen', 'unresolved_path')
+                or not interval.get('evidence')):
+                raise ValueError('Unseen intervals need source-frame bounds and evidence of invisibility')
+        if intervals:
+            shown = spatial_visibility(entity, n)
+            if not shown.any() or not shown[frames].all():
+                raise ValueError('Spatial keyframes must be outside declared unseen intervals')
+            if any(not any(span.start <= t < span.stop for t in frames) for span in visible_spans(shown)):
+                raise ValueError('Each visible span needs its own source-frame spatial key')
         if 'facing' in entity:
             facing = entity['facing']
             directions = facing.get('keys', [])
@@ -61,6 +74,19 @@ def validate(document, geometry, shape, entity_ids):
                 if not set(key.get('inferred', [])) <= set(LANDMARKS):
                     raise ValueError('Unknown inferred body landmark')
     return {e['id']: e for e in entities}
+
+
+def spatial_visibility(spec, n):
+    shown = np.ones(n, dtype=bool)
+    for interval in spec.get('unseen_intervals', []):
+        start, end = interval['frames']
+        shown[start:end+1] = False
+    return shown
+
+
+def visible_spans(shown):
+    edges = np.flatnonzero(np.diff(np.r_[False, shown, False]))
+    return [slice(start, stop) for start, stop in edges.reshape(-1, 2)]
 
 
 def interpolate(frames, values, n):
@@ -136,6 +162,37 @@ def track_patch(gray, masks, frame, point):
 
 
 def propagate(spec, a, mask):
+    if spec.get('unseen_intervals'):
+        n = len(mask)
+        shown = spatial_visibility(spec, n)
+        fields = ('boxes_uv', 'anchor_uv') if spec['kind'] == 'box' else ('landmarks_uv', 'landmark_weights')
+        timeline = {}
+        counts = {}
+        for span in visible_spans(shown):
+            keys = [dict(key, frame=key['frame']-span.start) for key in spec['keyframes']
+                    if span.start <= key['frame'] < span.stop]
+            _, segment = propagate(dict(kind=spec['kind'], keyframes=keys), {'rgb': a['rgb'][span]}, mask[span])
+            for field in fields:
+                values = np.asarray(segment[field])
+                if field not in timeline:
+                    timeline[field] = np.repeat(values[:1], n, axis=0)
+                timeline[field][span] = values
+            for name, count in segment['track_observations'].items():
+                counts[name] = counts.get(name, 0) + count
+        # The scene contract requires finite timeline arrays. These copies are
+        # serialization placeholders and carry no observation or rendered state.
+        for values in timeline.values():
+            known = np.flatnonzero(shown)
+            previous = np.searchsorted(known, np.flatnonzero(~shown), side='right')-1
+            values[~shown] = values[known[np.maximum(0, previous)]]
+        if 'landmark_weights' in timeline:
+            timeline['landmark_weights'][~shown] = 0.
+        return timeline[fields[0]], dict(
+            **{name: values.tolist() for name, values in timeline.items()},
+            keyframes=[key['frame'] for key in spec['keyframes']], track_observations=counts,
+            method='independent bidirectional fits within source-visible spans',
+            unseen_intervals=spec['unseen_intervals'],
+            hidden_policy='unseen spans retain identity; numeric placeholders are excluded from fitting evidence and rendering')
     import cv2
     n, h, w = mask.shape
     rgb = np.asarray(a['rgb'])
@@ -221,11 +278,13 @@ def _sparsity(n, shared, local, per_frame, extra_shared=0):
     return pattern.tocsr()
 
 
-def lift_box(boxes, a, mask, rotation):
+def lift_box(boxes, a, mask, rotation, shown=None):
     n, h, w = mask.shape
+    shown = np.ones(n, dtype=bool) if shown is None else shown
+    smooth = shown[:-2] & shown[1:-1] & shown[2:]
     surface = visible_depth(a, mask)
-    width = np.median((boxes[:, 2]-boxes[:, 0])*surface/a['K'][:, 0, 0])
-    height = np.median((boxes[:, 3]-boxes[:, 1])*surface/a['K'][:, 1, 1])
+    width = np.median(((boxes[:, 2]-boxes[:, 0])*surface/a['K'][:, 0, 0])[shown])
+    height = np.median(((boxes[:, 3]-boxes[:, 1])*surface/a['K'][:, 1, 1])[shown])
     thickness = min(width, height)*.45  # explicitly unobserved transverse prior
     depth = surface+thickness/2
     centers0 = unproject((boxes[:, :2]+boxes[:, 2:])/2, depth, a)
@@ -238,14 +297,14 @@ def lift_box(boxes, a, mask, rotation):
         predicted = np.concatenate([uv.min(1), uv.max(1)], -1)
         # Depth is a weak lifting prior; image occupancy is the task constraint.
         error = np.c_[(predicted-boxes)/max(h, w), (centers-centers0)/scale*.1]
-        return np.r_[error.ravel(), np.diff(centers, n=2, axis=0).ravel()/scale*.5]
+        return np.r_[(error*shown[:, None]).ravel(), (np.diff(centers, n=2, axis=0)*smooth[:, None]).ravel()/scale*.5]
     fit = least_squares(residual, np.r_[np.log([width, height]), centers0.ravel()],
         jac_sparsity=_sparsity(n, 2, 3, 7), max_nfev=60, loss='soft_l1', f_scale=.03)
     centers = fit.x[2:].reshape(n, 3)
     size = np.r_[np.exp(fit.x[:2]), thickness]
     return centers, size, dict(lift='joint projected whole-box fit, shared physical dimensions, weak observed depth prior',
         transverse_extent='unobserved 0.45 * min(width,height) prior', evaluations=fit.nfev,
-        reprojection_rms=float(np.sqrt(np.mean(residual(fit.x)[:n*7].reshape(n, 7)[:, :4]**2))))
+        reprojection_rms=float(np.sqrt(np.mean(residual(fit.x)[:n*7].reshape(n, 7)[shown, :4]**2))))
 
 
 def body_landmarks(height, angles):
@@ -286,10 +345,12 @@ def facing_rotation(facing, points, a, depth, up, fallback_frame):
 
 def lift_human(points, spec, a, mask, rotation, landmark_weights=None, depth=None):
     n, h, w = mask.shape
+    shown = spatial_visibility(spec, n)
+    smooth = shown[:-2] & shown[1:-1] & shown[2:]
     depth = visible_depth(a, mask) if depth is None else depth
     roots0 = unproject(points[:, 3], depth, a)
     shin = np.linalg.norm(points[:, 2]-points[:, 3], axis=1)
-    height0 = float(np.median(shin*depth/a['K'][:, 1, 1])/.26)
+    height0 = float(np.median((shin*depth/a['K'][:, 1, 1])[shown])/.26)
     keys = spec['keyframes'];frames = [k['frame'] for k in keys]
     angles0 = interpolate(frames, [k['angles'] for k in keys], n)
     scale = np.median(depth)
@@ -304,7 +365,7 @@ def lift_human(points, spec, a, mask, rotation, landmark_weights=None, depth=Non
         error = np.c_[((uv-points)*weights/max(h, w)).reshape(n, -1),
                       (state[:, :3]-roots0)/scale*.08, (state[:, 3:]-angles0)*.025]
         delta = np.diff(state, n=2, axis=0)/np.array([scale, scale, scale, 1., 1.])
-        return np.r_[error.ravel(), (value[0]-np.log(height0))*.1, delta.ravel()*.2]
+        return np.r_[(error*shown[:, None]).ravel(), (value[0]-np.log(height0))*.1, (delta*smooth[:, None]).ravel()*.2]
     # Broad representation bounds; not a semantic quality test.
     lower = np.r_[np.log(height0*.5), np.tile([-np.inf]*3+[0., -2.9], n)]
     upper = np.r_[np.log(height0*2), np.tile([np.inf]*3+[2.4, 1.], n)]
@@ -315,5 +376,5 @@ def lift_human(points, spec, a, mask, rotation, landmark_weights=None, depth=Non
     uv = project(world, a)
     return state[:, :3], height, state[:, 3:], dict(lift='joint coarse body reprojection with shared segment lengths and weak depth/pose priors',
         evaluations=fit.nfev, projected_landmarks_uv=uv.tolist(),
-        reprojection_rms=float(np.sqrt(np.mean(((uv-points)/max(h, w))**2))),
+        reprojection_rms=float(np.sqrt(np.mean(((uv[shown]-points[shown])/max(h, w))**2))),
         hidden_pose_status='agent coarse hypothesis refined by visible tracks; not recovered anatomy')

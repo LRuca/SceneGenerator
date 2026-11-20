@@ -13,6 +13,25 @@ else:
 
 
 class TemporalOccupancyTests(unittest.TestCase):
+    def test_unseen_gap_keeps_one_identity_without_joining_visible_spans(self):
+        from unittest.mock import patch
+
+        n = 9
+        a = dict(rgb=np.zeros((n, 20, 100, 3)))
+        mask = np.ones((n, 20, 100), dtype=bool)
+        gap = dict(frames=[3, 5], basis='unresolved_path', evidence='No object in frame between passes')
+        spec = dict(kind='box', unseen_intervals=[gap], keyframes=[
+            dict(frame=2, anchor=[.2, .5], box=[.1, .3, .3, .7]),
+            dict(frame=6, anchor=[.8, .5], box=[.7, .3, .9, .7])])
+        with patch.object(temporal, 'track_patch', return_value=[]) as track:
+            boxes, report = temporal.propagate(spec, a, mask)
+        np.testing.assert_allclose(boxes[:3, 0], 9.5)
+        np.testing.assert_allclose(boxes[6:, 0], 69.5)
+        self.assertEqual([call.args[1].shape[0] for call in track.call_args_list], [3, 3])
+        self.assertEqual(report['unseen_intervals'], [gap])
+        self.assertEqual(temporal.spatial_visibility(spec, n).tolist(),
+                         [True, True, True, False, False, False, True, True, True])
+
     def test_reference_frame_facing_holds_in_world_and_can_turn(self):
         n = 5
         a = dict(K=np.repeat(np.eye(3)[None], n, axis=0),
