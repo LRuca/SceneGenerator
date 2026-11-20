@@ -39,12 +39,23 @@ def validate(document, geometry, shape, entity_ids):
                 or interval.get('basis') not in ('occluded', 'offscreen', 'unresolved_path')
                 or not interval.get('evidence')):
                 raise ValueError('Unseen intervals need source-frame bounds and evidence of invisibility')
+            for name, boundary in (('disappearance', start), ('reappearance', end)):
+                event = interval.get(name)
+                if event is not None:
+                    from .visibility_transition import validate_event
+                    validate_event(event, name, boundary, n, entity['id'])
         if intervals:
             shown = spatial_visibility(entity, n)
             if not shown.any() or not shown[frames].all():
                 raise ValueError('Spatial keyframes must be outside declared unseen intervals')
             if any(not any(span.start <= t < span.stop for t in frames) for span in visible_spans(shown)):
                 raise ValueError('Each visible span needs its own source-frame spatial key')
+            for interval in intervals:
+                for name in ('disappearance', 'reappearance'):
+                    if name in interval and any(
+                            shown[sample['frame']] != (sample['visible_box'] is not None)
+                            for sample in interval[name]['samples']):
+                        raise ValueError('Transition samples must agree with the declared unseen spans')
         if 'facing' in entity:
             facing = entity['facing']
             directions = facing.get('keys', [])

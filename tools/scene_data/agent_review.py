@@ -11,6 +11,7 @@ GUIDANCE='''核验目标是单视角粗白模能否为后续生成保留拍摄�
 先看源与白模的同步预览，必要时播放视频，再读诊断；不要从passed或IoU推导结论。
 综合分析主体是否齐全、大小/前后/遮挡是否合理、镜头/构图/轨迹、关键道具状态和时间变化。
 区分同一实体和连续路径。对照入画、遮挡、出画和再次出现的前后帧，检查补出的部分是否留在实际不可见的范围。用相机视角、遮挡物边缘、运动方向和可用时间判断隐蔽路径是否合理。分割漏检时按源片可见证据修正，整段不可见且路径无依据时保留身份并分段拟合可见轨迹。
+有可见性变化时，分别核对消失和重现的原因、局部运动及露出顺序。查看完整投影、可见轮廓和参照边界，留意从画面内部突然出现、错误遮挡及关联道具的时序。未知的中间路线保留为未知。
 保留动作依赖的门洞、通道、支撑和遮挡边界。在源片支持主体穿过开口时，对照主体、开口和周围遮挡的前后帧，核对主体是否在正确一侧、是否经过通行空间，以及穿过后仍可见的部分。
 有朝向局部对照时，结合全景和前后帧检查人物身体、物体可见面和交互方向。无明确正面的物体仅核对可见轴和支撑关系。
 判断坐姿时，结合源片和白模看人物是否贴近座面、上半身下缘是否大致落在座面高度，以及坐者是否相对座面保持稳定或完成坐下后稳定。正面远景里，大腿和小腿可能在投影中重合，此时结合这些线索判断。源片中可见的屈膝、双腿斜交等姿态可以补充判断，并写进控制 prompt。
@@ -56,6 +57,8 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'structure_feedback':out/'structure_feedback/feedback.json',
         'structure_overlay':out/'structure_feedback/overlay.mp4',
         'interaction_diagnostics':out/'fit/report.json',
+        'interaction_before_visibility':out/'fit_before_visibility/report.json',
+        'visibility_transitions':out/'fit/visibility_report.json',
         'spatial_feedback':out/'spatial_feedback/feedback.json',
         'spatial_overlay':out/'spatial_feedback/overlay.mp4',
         'spatial_preview':out/'spatial_feedback/contact.jpg',

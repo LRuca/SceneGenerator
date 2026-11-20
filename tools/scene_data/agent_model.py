@@ -52,12 +52,17 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
                  {e['id'] for e in recipe['scene_plan']['entities']},metadata['frames'],passage_ids)
     # A unique track is needed to construct a candidate, but its duration does
     # not decide semantic quality. Missing identity is handed to the agent.
+    visibility_hypotheses = None
     try:
         if spatial_hypotheses:
             supplied=Path(spatial_hypotheses).read_bytes();saved=out/'spatial_hypotheses.json'
             if saved.exists() and saved.read_bytes()!=supplied:raise ValueError('Spatial hypotheses changed; use a new revision')
             if not saved.exists():saved.write_bytes(supplied)
             proposal=plan(recipe,run_dir,agent_review=True,spatial_hypotheses=saved)
+            spatial = json.loads(supplied)
+            if any('disappearance' in gap or 'reappearance' in gap
+                   for entity in spatial['entities'] for gap in entity.get('unseen_intervals', [])):
+                visibility_hypotheses = spatial
         else:proposal=plan(recipe,run_dir,agent_review=True)
         # The older joint-visibility initializer prunes candidates with hard
         # semantic thresholds. In this flow the same surface solver proposes
@@ -91,7 +96,8 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     selected=[e['id'] for e in scene['entities'] if not e['initialization'].get('spatial_hypotheses') and
               (e['initialization']['representation']=='two_hinge_human'
               or (e['motion']!='static' and e['initialization']['representation']=='box'))]
-    coarse=out/('occupancy_fit' if interaction_hypotheses or structure_hypotheses else 'fit')
+    fit_dir = out/('fit_before_visibility' if visibility_hypotheses else 'fit')
+    coarse = out/'occupancy_fit' if interaction_hypotheses or structure_hypotheses else fit_dir
     if selected:
         fit(source,coarse,steps=FIT_STEPS,resolution=FIT_RESOLUTION,device='cuda',lr=.002,
             entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.})
@@ -105,12 +111,16 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     else:structural=coarse/'scene.json'
     if interaction_hypotheses:
         from scene_baseline.interaction_refinement import refine
-        refine(structural,saved_interactions,out/'recipe.json',run_dir/'rgb.mp4',out/'fit',steps=FIT_STEPS)
+        refine(structural,saved_interactions,out/'recipe.json',run_dir/'rgb.mp4',fit_dir,steps=FIT_STEPS)
         result['interaction_policy']='prompt_assessed_source_positive_group_refinement_v1'
     elif structure_hypotheses:
         import shutil
-        target=out/'fit';target.mkdir(exist_ok=True)
-        shutil.copyfile(structural,target/'scene.json')
+        fit_dir.mkdir(exist_ok=True)
+        shutil.copyfile(structural,fit_dir/'scene.json')
+    if visibility_hypotheses:
+        from scene_baseline.visibility_transition import refine as refine_visibility
+        refine_visibility(fit_dir/'scene.json', visibility_hypotheses, out/'fit')
+        result['visibility_policy'] = 'source_bound_local_geometry_transitions'
     if structure_hypotheses:
         from scene_baseline.structure_refinement import feedback as structure_feedback
         structure_feedback(out/'fit/scene.json',out/'structure/report.json',out/'structure_feedback')

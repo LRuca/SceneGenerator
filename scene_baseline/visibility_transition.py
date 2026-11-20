@@ -1,0 +1,194 @@
+"""Fit local visibility changes to source-backed frame edges and occluders."""
+import copy
+import time
+
+import numpy as np
+
+from .geometry import render_parts, scene_parts
+from .scene import load_scene, validate_scene
+from .storage import new_run, reference, write_json
+
+
+SIDES = {'left': (0, -1), 'right': (0, 1), 'top': (1, -1), 'bottom': (1, 1)}
+
+
+def validate_event(event, name, boundary, n, entity_id):
+    cause = event.get('cause')
+    if (cause not in ('frame_edge', 'occluder') or event.get('side') not in SIDES
+            or not event.get('evidence')):
+        raise ValueError('A visibility transition needs a boundary, side and source evidence')
+    if cause == 'occluder' and (not event.get('occluder') or event['occluder'] == entity_id):
+        raise ValueError('An occlusion transition needs a distinct foreground entity')
+    samples = event.get('samples', [])
+    frames = [sample.get('frame') for sample in samples]
+    if (len(frames) < 2 or any(type(t) is not int or not 0 <= t < n for t in frames)
+            or frames != list(range(frames[0], frames[-1]+1))
+            or (frames[-1] if name == 'disappearance' else frames[0]) != boundary):
+        raise ValueError('Transition frames must adjoin their unseen boundary')
+    for sample in samples:
+        hidden = sample['frame'] == boundary
+        if hidden and sample.get('visible_box') is None:
+            continue
+        box = np.asarray(sample.get('visible_box'), float)
+        if hidden or box.shape != (4,) or not np.isfinite(box).all() or not (
+                (box[:2] >= 0).all() and (box[2:] <= 1).all() and (box[2:] > box[:2]).all()):
+            raise ValueError('Use a source-visible image box, or null at the hidden endpoint')
+
+
+def interval(mask, axis):
+    coordinates = np.where(mask)[1-axis]
+    return (int(coordinates.min()), int(coordinates.max())+1) if coordinates.size else None
+
+
+def match_scores(depth, blocker, shifts, axis, side, target, edge, pad):
+    """Score translated image support against the selected physical boundary."""
+    h, w = blocker.shape
+    size = (w, h)[axis]
+    span = interval(np.isfinite(depth), axis)
+    if span is None:
+        return np.full(len(shifts), np.inf)
+    scores = []
+    width = max(span[1]-span[0], 3)
+    for shift in shifts:
+        x = pad-int(shift) if axis == 0 else pad
+        y = pad-int(shift) if axis == 1 else pad
+        cropped = depth[y:y+h, x:x+w]
+        support = np.isfinite(cropped)
+        visible = support & (cropped < blocker)
+        extent = interval(visible, axis)
+        if target is None:
+            if edge:
+                inside = span[1]+shift-pad if side < 0 else size-(span[0]+shift-pad)
+                # Place only the leading edge just beyond the crop.
+                error = (max(inside, 0)+.2*max(-inside, 0))/width
+            else:
+                # For a declared occlusion, the projected body must remain inside the crop.
+                error = 2*(1-(support & ~visible).sum()/max(np.isfinite(depth).sum(), 1))
+        elif extent is None:
+            # A source-positive key needs an actual visible silhouette.
+            error = 3
+        else:
+            error = sum(abs(a-b) for a,b in zip(extent,target))/width
+        scores.append(error)
+    return np.asarray(scores)
+
+
+def smooth_candidates(costs, shifts, predicted, scale):
+    """Select image offsets jointly, with a small prior on world velocity."""
+    costs = np.asarray(costs)
+    screen = np.asarray(predicted)[:, None]+shifts[None, :]
+    scores = costs[0]
+    parents = []
+    for i in range(1, len(costs)):
+        velocity_error = (screen[i][None, :]-screen[i-1][:, None]
+                          -(predicted[i]-predicted[i-1]))/scale
+        scores_by_parent = scores[:, None]+.24*velocity_error**2
+        parents.append(scores_by_parent.argmin(axis=0))
+        scores = costs[i]+scores_by_parent.min(axis=0)
+    chosen = [int(scores.argmin())]
+    for parent in reversed(parents):
+        chosen.append(int(parent[chosen[-1]]))
+    return shifts[chosen[::-1]]
+
+
+def fit_boundary(scene, entity, event, name, a, intrinsics, h, w):
+    roots = np.asarray(entity['entity_to_world'])
+    samples = event['samples']
+    frames = np.asarray([row['frame'] for row in samples])
+    i = 0 if name == 'reappearance' else -1
+    toward_visible = 1 if i == 0 else -1
+    hidden = frames[i]
+    adjacent = hidden+toward_visible
+    times = a['times_s']
+    axis, side = SIDES[event['side']]
+    size = (w,h)[axis]
+    pad = max(w,h)//3+1
+    shifts = np.arange(-pad+1, pad)
+    extended = intrinsics.copy()
+    extended[:, :2, 2] += pad
+    crop = np.s_[pad:pad+h, pad:pad+w]
+    edge = event['cause'] == 'frame_edge'
+    blockers = [item for item in scene['entities'] if item['id'] == event.get('occluder')]
+    if not edge and not blockers:
+        return dict(status='missing_occluder_geometry')
+
+    baseline = roots.copy()
+    neighbor = adjacent+toward_visible
+    baseline[hidden] = roots[adjacent]
+    if 0 <= neighbor < len(roots) and entity['renderable'][neighbor]:
+        velocity = (roots[neighbor,:3,3]-roots[adjacent,:3,3])/(times[neighbor]-times[adjacent])
+        baseline[hidden,:3,3] += velocity*(times[hidden]-times[adjacent])
+    proxy = dict(entity, entity_to_world=baseline.tolist(), renderable=[True]*len(times))
+    costs, directions, predicted, contexts = [], [], [], []
+    for sample, frame in zip(samples, frames):
+        camera = a['c2w'][frame]
+        own = scene_parts(dict(entities=[proxy]), int(frame))
+        depth, _ = render_parts(own, extended[frame], camera, h+2*pad, w+2*pad)
+        blocker, _ = render_parts(scene_parts(dict(entities=blockers), int(frame)),
+                                  intrinsics[frame], camera, h, w)
+        z = (baseline[frame,:3,3]-camera[:3,3])@camera[:3,2]
+        if not np.isfinite(depth).any() or z <= 0 or (not edge and not np.isfinite(blocker).any()):
+            return dict(status='boundary_geometry_outside_fitting_view')
+        box = sample['visible_box']
+        target = None if box is None else (box[axis]*size, box[axis+2]*size)
+        score = match_scores(depth, blocker, shifts, axis, side, target, edge, pad)
+        if target is None and not edge:
+            # Prefer the declared side if the blocker covers many possible poses.
+            limit = interval(np.isfinite(blocker), axis)[0 if side < 0 else 1]
+            span = interval(np.isfinite(depth), axis)
+            near = span[0 if side < 0 else 1]+shifts-pad
+            score += .10*np.abs(near-limit)/max(span[1]-span[0], 3)
+        costs.append(score+.12*(shifts/(.10*size))**2)
+        directions.append(camera[:3,axis]*z/intrinsics[frame,axis,axis])
+        predicted.append(float(np.mean(interval(np.isfinite(depth), axis)))-pad)
+        contexts.append((camera, blocker, target))
+
+    chosen = smooth_candidates(costs, shifts, predicted, max(size*.035, 2))
+    corrected = baseline[frames].copy()
+    corrected[:, :3, 3] += np.asarray(directions)*chosen[:, None]
+    roots[frames] = corrected
+    entity['entity_to_world'] = roots.tolist()
+    for frame in frames:
+        entity['renderable'][int(frame)] = True
+
+    diagnostics = []
+    for frame, shift, (camera, blocker, target) in zip(frames, chosen, contexts):
+        parts = scene_parts(dict(entities=[entity]), int(frame))
+        depth, _ = render_parts(parts, extended[frame], camera, h+2*pad, w+2*pad)
+        full = interval(np.isfinite(depth), axis)
+        visible = np.isfinite(depth[crop]) & (depth[crop] < blocker)
+        diagnostics.append(dict(frame=int(frame), target_axis_interval=target,
+                                total_axis_interval=None if full is None else [v-pad for v in full],
+                                visible_axis_interval=interval(visible, axis),
+                                visible_pixels=int(visible.sum()), screen_shift_px=int(shift)))
+    return dict(status='fitted', frames=diagnostics)
+
+
+def refine(scene_path, hypotheses, out, width=160):
+    start = time.monotonic()
+    source, _, a = load_scene(scene_path)
+    scene = copy.deepcopy(source)
+    _, h, w = a['depth'].shape
+    height = round(width*h/w)
+    transform = np.array([[width/w,0,(width/w-1)/2],[0,height/h,(height/h-1)/2],[0,0,1.]])
+    intrinsics = transform @ a['K']
+    entities = {entity['id']: entity for entity in scene['entities']}
+    reports = []
+    for spec in hypotheses['entities']:
+        entity = entities[spec['id']]
+        for invisible in spec.get('unseen_intervals', []):
+            for name in ('disappearance', 'reappearance'):
+                if name not in invisible:
+                    continue
+                event = invisible[name]
+                outcome = (dict(status='static_root') if entity['motion'] == 'static' else
+                           fit_boundary(scene, entity, event, name, a, intrinsics, height, width))
+                reports.append(dict(entity=entity['id'], transition=name, cause=event['cause'],
+                                    side=event['side'], occluder=event.get('occluder'), **outcome))
+    validate_scene(scene, len(a['times_s']))
+    output = new_run(out)
+    write_json(output/'scene.json', scene)
+    write_json(output/'visibility_report.json', dict(input_scene=reference(scene_path),
+        frames_hw=[height,width], transitions=reports, seconds=time.monotonic()-start,
+        metrics_role='advisory_only'))
+    return output/'scene.json'
