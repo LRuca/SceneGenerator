@@ -255,12 +255,25 @@ def initialize(plan_path,out):
                 if spatial[eid]['kind']!='box':raise ValueError('Spatial hypothesis representation differs')
                 boxes,trajectory=propagate(spatial[eid],a,fit_mask)
                 centers,size,lift=lift_box(boxes,a,fit_mask,R,shown)
-                T=np.tile(np.eye(4),(1 if motion=='static' else n,1,1));T[:,:3,:3]=R
+                pose_spec = spatial[eid].get('rigid_pose')
+                rotations = R
+                if pose_spec:
+                    from .rigid_pose import fit_pose
+                    if motion != 'rigid':
+                        raise ValueError('Moving rigid pose requires rigid scene motion')
+                    centers, size, rotations, pose_report = fit_pose(pose_spec, a, boxes, centers, size, R, shown)
+                    lift['rigid_pose'] = pose_report
+                T=np.tile(np.eye(4),(1 if motion=='static' else n,1,1));T[:,:3,:3]=rotations
                 T[:,:3,3]=np.median(centers[shown],0) if motion=='static' else centers
                 parts=[makepart('occupancy','box',[0,0,0],size)]
+                if pose_spec and pose_spec.get('parts'):
+                    parts = [makepart(p['id'], 'box', p['center'] * size, p['size'] * size)
+                             for p in pose_spec['parts']]
                 note.update(coordinate_source='source-bound agent complete image boxes and visible anchor tracks',
                     spatial_hypotheses=d['spatial_hypotheses'],temporal_occupancy=trajectory,spatial_lift=lift,
                     priors=['agent complete occupancy offsets','shared physical dimensions','unobserved transverse thickness'])
+                if pose_spec:
+                    note['priors'] = ['shared rigid dimensions', 'rotation and partial shape from sparse source landmarks']
         else:raise ValueError('Unsupported representation '+rep)
         entity=dict(id=eid,label=spec['label'],motion=motion,parts=parts,entity_to_world=T.tolist(),observed=q.any((1,2)).tolist(),renderable=shown.tolist(),fit_constraints={'lock_yaw':True},initialization=note)
         if 'semantic_style' in spec:entity['semantic_style']=copy.deepcopy(spec['semantic_style'])

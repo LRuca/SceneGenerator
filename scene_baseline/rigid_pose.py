@@ -1,0 +1,137 @@
+"""Fit a moving rigid envelope from source landmarks and a shared scale prior."""
+import itertools
+
+import numpy as np
+from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation, Slerp
+
+from .temporal_occupancy import _sparsity, project, visible_spans
+
+
+def validate_pose(spec, shown):
+    keys = spec.get('keys', [])
+    frames = [key['frame'] for key in keys]
+    if (not frames or frames != sorted(set(frames))
+            or any(type(t) is not int or not 0 <= t < len(shown) or not shown[t] for t in frames)):
+        raise ValueError('Rigid pose needs ordered visible source frames')
+    for key in keys:
+        local = np.asarray([p['local'] for p in key['points']], float)
+        uv = np.asarray([p['uv'] for p in key['points']], float)
+        if (len(local) < 4 or local.shape != (len(local), 3) or uv.shape != (len(local), 2)
+                or not np.isfinite(local).all() or not np.isfinite(uv).all()
+                or np.any(np.abs(local) > .5) or np.any((uv < 0) | (uv > 1))
+                or np.linalg.matrix_rank(local - local.mean(0)) < 2
+                or len(np.unique(local, axis=0)) != len(local) or not key.get('evidence')):
+            raise ValueError('Rigid pose key needs four distinct visible, noncollinear correspondences')
+    if 'size_ratio' in spec:
+        ratio = np.asarray(spec['size_ratio'], float)
+        if ratio.shape != (3,) or not np.isfinite(ratio).all() or np.any(ratio <= 0) or not spec.get('size_evidence'):
+            raise ValueError('Rigid size ratio needs three positive values and source evidence')
+    names = set()
+    for part in spec.get('parts', []):
+        center, size = np.asarray(part['center'], float), np.asarray(part['size'], float)
+        if (not part.get('id') or part['id'] in names or center.shape != (3,) or size.shape != (3,)
+                or not np.isfinite(np.r_[center, size]).all() or np.any(size <= 0)
+                or np.any(abs(center) + size / 2 > .500001)):
+            raise ValueError('Rigid box parts need distinct names and must fit the shared envelope')
+        names.add(part['id'])
+
+
+def fit_pose(spec, a, boxes, centers, size, rotation, shown):
+    """Landmarks resolve shape and orientation at sparse keys, then boxes follow translation."""
+    import cv2
+
+    _, h, w = a['depth'].shape
+    image_scale = max(h, w)
+    keys = spec['keys']
+    frames = np.array([key['frame'] for key in keys])
+    camera = np.linalg.inv(a['c2w'])
+    scene_scale = np.median(np.linalg.norm(centers[shown] - a['c2w'][shown, :3, 3], axis=1))
+    local = [np.asarray([p['local'] for p in key['points']]) for key in keys]
+    pixels = [np.asarray([p['uv'] for p in key['points']]) * [w, h] - .5 for key in keys]
+    size0 = np.asarray(size)
+    if 'size_ratio' in spec:
+        ratio = np.asarray(spec['size_ratio'])
+        size0 = ratio * (size0.max() / ratio.max())
+
+    def image(world, t):
+        xyz = world @ camera[t, :3, :3].T + camera[t, :3, 3]
+        uv = xyz @ a['K'][t].T
+        return uv[:, :2] / np.maximum(xyz[:, 2:], 1e-6), xyz[:, 2]
+
+    initial = []
+    for t, points, uv in zip(frames, local, pixels):
+        ok, vector, offset = cv2.solvePnP(np.ascontiguousarray(points * size0, dtype=float),
+                                         np.ascontiguousarray(uv, dtype=float), a['K'][t].astype(float),
+                                         None, flags=cv2.SOLVEPNP_SQPNP)
+        if ok:
+            root = a['c2w'][t, :3, :3] @ offset.ravel() + a['c2w'][t, :3, 3]
+            basis = a['c2w'][t, :3, :3] @ Rotation.from_rotvec(vector.ravel()).as_matrix()
+        else:
+            root, basis = centers[t], rotation
+        initial.append(np.r_[(root-centers[t])/scene_scale, Rotation.from_matrix(basis).as_rotvec()])
+
+    def decode(value):
+        shape = size0 * np.exp(value[:3])
+        state = value[3:].reshape(-1, 6)
+        roots = centers[frames] + state[:, :3] * scene_scale
+        bases = Rotation.from_rotvec(state[:, 3:]).as_matrix()
+        return shape, roots, bases
+
+    def residual(value):
+        shape, roots, bases = decode(value)
+        terms = []
+        for t, points, uv, c, basis in zip(frames, local, pixels, roots, bases):
+            predicted, depth = image((points * shape) @ basis.T + c, t)
+            terms.extend((((predicted - uv) / image_scale).ravel(),
+                          np.minimum(depth / scene_scale - .01, 0.)))
+        prior = value[:3] * .015
+        if 'size_ratio' in spec:
+            prior = np.r_[prior, (value[:3] - value[:3].mean()) * .06]
+        terms.extend((prior, value[3:].reshape(-1, 6)[:, :3].ravel() * .06))
+        return np.concatenate(terms)
+
+    x0 = np.r_[np.zeros(3), np.ravel(initial)]
+    bounds = (np.r_[np.full(3, -2.), np.full(len(x0)-3, -np.inf)],
+              np.r_[np.full(3, 2.), np.full(len(x0)-3, np.inf)])
+    fit = least_squares(residual, x0, bounds=bounds, max_nfev=120, loss='soft_l1', f_scale=.015)
+    shape, roots, bases = decode(fit.x)
+    rotations = np.broadcast_to(rotation, (len(shown), 3, 3)).copy()
+    seed = centers.copy()
+    for span in visible_spans(shown):
+        indices = np.arange(span.start, span.stop)
+        keep = (frames >= span.start) & (frames < span.stop)
+        if not keep.any():
+            continue
+        ts = frames[keep]
+        rotations[span] = bases[keep][0] if len(ts) == 1 else Slerp(
+            ts, Rotation.from_matrix(bases[keep]))(np.clip(indices, ts[0], ts[-1])).as_matrix()
+        delta = roots[keep] - centers[ts]
+        seed[span] += np.stack([np.interp(indices, ts, axis) for axis in delta.T], axis=1)
+
+    corner = np.array(list(itertools.product([-.5, .5], repeat=3))) * shape
+    offsets = np.einsum('nij,pj->npi', rotations, corner)
+    weights = np.full(len(shown), .1)
+    weights[frames] = 1.5
+    smooth = shown[:-2] & shown[1:-1] & shown[2:]
+
+    def translation_residual(flat):
+        center = flat.reshape(-1, 3)
+        uv = project(offsets + center[:, None], a)
+        envelope = np.c_[uv.min(1), uv.max(1)]
+        error = np.c_[(envelope-boxes)/image_scale, (center-seed)/scene_scale*weights[:, None]]
+        delta = np.diff(center, n=2, axis=0) / scene_scale
+        return np.r_[(error*shown[:, None]).ravel(), (delta*smooth[:, None]*.5).ravel()]
+
+    tracking = least_squares(translation_residual, seed.ravel(),
+                             jac_sparsity=_sparsity(len(shown), 0, 3, 7),
+                             max_nfev=45, loss='soft_l1', f_scale=.025)
+    result = tracking.x.reshape(-1, 3)
+    errors = [float(np.sqrt(np.mean((image((p*shape)@r.T + result[t], t)[0]-uv)**2)))
+              for t, p, uv, r in zip(frames, local, pixels, bases)]
+    return result, shape, rotations, dict(
+        policy='shared rigid dimensions, visible landmark reprojection and visible-span SO(3) interpolation',
+        keyframes=frames.tolist(), key_rms_px=errors, evaluations=fit.nfev,
+        translation_evaluations=tracking.nfev,
+        unkeyed_visible_spans=[span.start for span in visible_spans(shown)
+                               if not np.any((frames >= span.start) & (frames < span.stop))])

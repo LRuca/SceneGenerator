@@ -39,6 +39,14 @@ def validate(doc, geometry, source_video, shape, entity_ids):
             polygon = np.asarray(region['polygon'], float)
             if type(region['frame']) is not int or not 0 <= region['frame'] < n or polygon.ndim != 2 or polygon.shape[1] != 2 or len(polygon) < 3 or not np.isfinite(polygon).all():
                 raise ValueError('Invalid layout image polygon')
+        if 'boundary_keys' in plane:
+            if (plane['role'] != 'wall' and not plane.get('vertical')) or not plane.get('fit_boundary', True):
+                raise ValueError('Boundary correspondences require a fitted vertical surface')
+            if validate_corners(plane['boundary_keys'], n, face=True) < 4:
+                raise ValueError('Vertical surface needs at least four boundary observations')
+        frames = plane.get('review_frames', [])
+        if frames != sorted(set(frames)) or any(type(t) is not int or not 0 <= t < n for t in frames):
+            raise ValueError('Layout review frames must be ordered source frames')
         for opening in plane.get('openings', []):
             names.append(opening['id'])
             validate_passage_views(opening, n, 4)
@@ -67,14 +75,7 @@ def validate(doc, geometry, source_video, shape, entity_ids):
                     or uv.shape != (2,) or not np.isfinite(uv).all()
                     or np.any((uv < 0) | (uv > 1))):
                 raise ValueError('Background depth anchor needs a visible source point')
-        for key in spec.get('keyframes', []):
-            if type(key['frame']) is not int or not 0 <= key['frame'] < n or not key.get('evidence'):
-                raise ValueError('Assembly keyframe evidence')
-            for point in key.get('corners', []):
-                uv, xyz = np.asarray(point['uv'], float), np.asarray(point['local'], float)
-                if uv.shape != (2,) or xyz.shape != (3,) or not np.isfinite(np.r_[uv, xyz]).all() or np.any(np.abs(xyz) > .500001):
-                    raise ValueError('Assembly corner coordinates')
-        if sum(len(k.get('corners', [])) for k in spec.get('keyframes', [])) < 4:
+        if validate_corners(spec.get('keyframes', []), n) < 4:
             raise ValueError('Oriented shape needs at least four source corner observations')
         for part in spec['parts']:
             size, center = np.asarray(part['size'], float), np.asarray(part['center'], float)
@@ -88,6 +89,20 @@ def validate(doc, geometry, source_video, shape, entity_ids):
         if attachment and (attachment.get('layout') not in layout_names or not attachment.get('evidence')):
             raise ValueError('Surface attachment needs declared layout and Agent evidence')
     return doc
+
+
+def validate_corners(keys, n, face=False):
+    count = 0
+    for key in keys:
+        if type(key['frame']) is not int or not 0 <= key['frame'] < n or not key.get('evidence'):
+            raise ValueError('Structure keyframe needs source evidence')
+        for point in key.get('corners', []):
+            uv, local = np.asarray(point['uv'], float), np.asarray(point['local'], float)
+            if (uv.shape != (2,) or local.shape != (3,) or not np.isfinite(np.r_[uv, local]).all()
+                    or np.any(np.abs(local) > .500001) or (face and local[2] != 0)):
+                raise ValueError('Invalid source-to-structure correspondence')
+            count += 1
+    return count
 
 
 def validate_passage_views(spec, n, count):
@@ -340,12 +355,14 @@ def layout_surface(spec, a, excluded, up, binding):
         # A large plane's depth normal alone does not preserve a wall/beam's
         # image boundary. Fit its rectangular face to separately declared edges.
         bounds=spec.get('bounds',spec['regions'])
-        keys=[]
+        keys=spec.get('boundary_keys')
         face=[[-.5,.5,0],[.5,.5,0],[.5,-.5,0],[-.5,-.5,0]]
-        for region in bounds:
-            if len(region['polygon'])!=4:
-                raise ValueError('Vertical layout boundary needs four ordered face corners')
-            keys.append(dict(frame=region['frame'],evidence=spec['evidence'],corners=[dict(local=l,uv=v) for l,v in zip(face,region['polygon'])]))
+        if keys is None:
+            keys=[]
+            for region in bounds:
+                if len(region['polygon'])!=4:
+                    raise ValueError('Vertical layout boundary needs four ordered face corners')
+                keys.append(dict(frame=region['frame'],evidence=spec['evidence'],corners=[dict(local=l,uv=v) for l,v in zip(face,region['polygon'])]))
         assembly=dict(entity=spec['id'],orientation='upright',evidence=spec['evidence'],keyframes=keys,
                       parts=[dict(id='surface',kind='plane',center=[0,0,0],size=[1,1,.1])])
         # Corners may lie on a foreground shelf or outside the crop. They
@@ -357,6 +374,13 @@ def layout_surface(spec, a, excluded, up, binding):
         report['boundary_fit']=face_report
     actual_pose=np.asarray(entity['entity_to_world'][0])
     actual_normal=actual_pose[:3,2]
+    if spec.get('review_frames'):
+        transform = actual_pose @ np.asarray(entity['parts'][0]['canonical_to_entity'])
+        face = np.array([[-.5, -.5, 0], [.5, -.5, 0], [.5, .5, 0], [-.5, .5, 0]])
+        world = face @ transform[:3, :3].T + transform[:3, 3]
+        report['projected_face_uv'] = [
+            dict(frame=t, uv=((project(world, a, t) + .5) / [w, h]).tolist())
+            for t in spec['review_frames']]
     report.update(entity=spec['id'], role=role, normal=actual_normal.tolist(), center=actual_pose[:3,3].tolist(),
                   initial_depth_normal=normal.tolist(), initial_depth_center=center.tolist(), regions=samples,
                   extent_policy='ray intersections with fitted plane over declared whole-clip image bounds; rectangular plane envelope')

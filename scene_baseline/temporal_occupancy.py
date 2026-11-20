@@ -67,6 +67,11 @@ def validate(document, geometry, shape, entity_ids):
                 raise ValueError('Facing needs evidence and ordered camera-relative direction keys')
             if not set(facing.get('review_with', [])) <= set(entity_ids) - {entity['id']}:
                 raise ValueError('Facing review context must reference another scene entity')
+        if 'rigid_pose' in entity:
+            from .rigid_pose import validate_pose
+            if entity['kind'] != 'box':
+                raise ValueError('Rigid pose requires box occupancy')
+            validate_pose(entity['rigid_pose'], spatial_visibility(entity, n))
         for key in keys:
             if not key.get('evidence'):
                 raise ValueError('Spatial keyframes need source-frame evidence')

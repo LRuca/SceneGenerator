@@ -61,10 +61,13 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
                 if rel['kind'] in ('above', 'occludes', 'supported_by') and (rel.get('object') not in entity_ids or rel['object'] == rel['subject']):
                     raise ValueError('Relation object invalid')
                 if rel['kind'] == 'supported_by':
-                    anchor = np.asarray(rel.get('subject_anchor'), dtype=float)
-                    if (anchor.shape != (3,) or not np.isfinite(anchor).all() or np.any(np.abs(anchor) > .5)
+                    anchors = np.asarray(rel.get('subject_anchors', [rel.get('subject_anchor')]), dtype=float)
+                    if (anchors.ndim != 2 or anchors.shape[1:] != (3,) or len(anchors) not in (1, 2, 4)
+                        or not np.isfinite(anchors).all() or np.any(np.abs(anchors) > .5)
+                        or len(np.unique(anchors, axis=0)) != len(anchors)
+                        or ('subject_anchors' in rel and ('subject_anchor' in rel or len(anchors) == 1))
                         or not rel.get('subject_part') or not rel.get('object_part')):
-                        raise ValueError('Support requires a part-local anchor and a named supporting box or plane')
+                        raise ValueError('Support requires a local point, edge or face and named parts')
                 if rel['kind'] == 'traverses':
                     if rel.get('object') not in passage_ids or 'root' not in next(
                             m.get('adjust', []) for m in group['members'] if m['entity'] == rel['subject']):
@@ -88,11 +91,13 @@ def support_residual(anchor, surface):
     """Signed distance to the top and overflow beyond its finite footprint."""
     axes = surface[:, :3, :3]
     size = torch.linalg.vector_norm(axes, dim=1)
-    local = torch.linalg.solve(axes, (anchor - surface[:, :3, 3]).unsqueeze(-1)).squeeze(-1)
-    across = torch.relu(local[:, [0, 2]].abs() - .5) * size[:, [0, 2]]
-    vertical = (local[:, 1] - .5) * size[:, 1]
+    offset = anchor.reshape(len(axes), -1, 3) - surface[:, None, :3, 3]
+    local = torch.linalg.solve(axes, offset.transpose(1, 2)).transpose(1, 2)
+    across = torch.relu(local[..., [0, 2]].abs() - .5) * size[:, None, [0, 2]]
+    vertical = (local[..., 1] - .5) * size[:, None, 1]
     transverse_size = size[:, [0, 2]].amin(dim=1).detach()
-    return torch.cat([across, vertical[:, None]], dim=1) / transverse_size[:, None]
+    residual = torch.cat([across, vertical[..., None]], dim=-1) / transverse_size[:, None, None]
+    return residual[:, 0] if anchor.ndim == 2 else residual
 
 
 def seed_traversal(roots, a, passage, keys, shown):
@@ -242,7 +247,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     j = target_parts.index(rel['object_part'])
                     if states[obj]['kinds'][j] not in ('box', 'plane'):
                         raise ValueError('Support surface must be a box or plane top')
-                    supports.append((subject, source_parts.index(rel['subject_part']), f(rel['subject_anchor']), obj, j, gate))
+                    i = source_parts.index(rel['subject_part'])
+                    multi = 'subject_anchors' in rel
+                    if multi and states[subject]['kinds'][i] != 'box':
+                        raise ValueError('Edge or face support requires a rigid box part')
+                    anchors = f(rel['subject_anchors'] if multi else [rel['subject_anchor']])
+                    supports.append((subject, i, anchors, obj, j, gate, multi))
                 else:
                     relations.append((rel, gate))
     # Fixed source-positive pixels: cannot shrink the denominator by moving a box.
@@ -356,13 +366,19 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 active = gate & states[eid]['shown'] & states[rel['object']]['shown']
                 relation_loss = relation_loss + (gap.square()*active).sum()/active.sum().clamp_min(1)
         support = zero
-        for subject, i, anchor, obj, j, gate in supports:
+        for subject, i, anchors, obj, j, gate, multi in supports:
             active = gate & states[subject]['shown'] & states[obj]['shown']
             if not active.any():
                 continue
             part = allmat[subject][active, i]
-            world = part[:, :3, :3] @ anchor + part[:, :3, 3]
-            support = support + support_residual(world, allmat[obj][active, j]).square().mean()
+            world = anchors @ part[:, :3, :3].transpose(1, 2) + part[:, None, :3, 3]
+            surface = allmat[obj][active, j]
+            contact = support_residual(world, surface)
+            support = support + contact.square().mean()
+            if multi:
+                hull = support_residual(vertices(part[:, None])[:, 0], surface)
+                inside = (hull[..., :2] == 0).all(-1)
+                support = support + (hull[..., 2].clamp_max(0).square()*inside).mean()
         traversal = zero
         for eid, _, idx, target, passage in traversal_fit:
             delta = (states[eid]['basis'] @ states[eid]['delta'] * scale)[idx]
