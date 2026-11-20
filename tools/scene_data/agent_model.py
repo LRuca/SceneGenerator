@@ -28,6 +28,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     def finish():
         write(out/'result.json',result);prepare(out,recipe,result,run_dir,revision_parent)
         print('AGENT REVIEW REQUIRED',out,flush=True)
+    passage_ids = set()
     if structure_hypotheses:
         supplied=Path(structure_hypotheses).read_bytes();saved_structure=out/'structure_hypotheses.json'
         if saved_structure.exists() and saved_structure.read_bytes()!=supplied:raise ValueError('Structure hypotheses changed; use a new revision')
@@ -35,8 +36,10 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         from scene_baseline.structure_refinement import validate as validate_structure
         from scene_baseline.contracts import load_bundle
         _,geometry=load_bundle(run_dir/'geometry/manifest.json')
-        validate_structure(json.loads(supplied),ref(run_dir/'geometry/manifest.json'),run_dir/'rgb.mp4',
-                           geometry['depth'].shape,{e['id'] for e in recipe['scene_plan']['entities']})
+        structure = validate_structure(json.loads(supplied),ref(run_dir/'geometry/manifest.json'),run_dir/'rgb.mp4',
+                                       geometry['depth'].shape,{e['id'] for e in recipe['scene_plan']['entities']})
+        passage_ids.update(g['id'] for g in structure.get('ground_passages', []))
+        passage_ids.update(g['id'] for p in structure.get('layout', []) for g in p.get('openings', []))
     if interaction_hypotheses:
         supplied=Path(interaction_hypotheses).read_bytes();saved_interactions=out/'interaction_hypotheses.json'
         if saved_interactions.exists() and saved_interactions.read_bytes()!=supplied:
@@ -46,7 +49,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         from scene_baseline.interaction_refinement import validate
         metadata=json.loads((run_dir/'run.json').read_text())
         validate(json.loads(supplied),out/'recipe.json',run_dir/'rgb.mp4',run_dir/'geometry/manifest.json',
-                 {e['id'] for e in recipe['scene_plan']['entities']},metadata['frames'])
+                 {e['id'] for e in recipe['scene_plan']['entities']},metadata['frames'],passage_ids)
     # A unique track is needed to construct a candidate, but its duration does
     # not decide semantic quality. Missing identity is handed to the agent.
     try:

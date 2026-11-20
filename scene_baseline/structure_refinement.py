@@ -28,6 +28,7 @@ def validate(doc, geometry, source_video, shape, entity_ids):
     if camera['mode'] == 'fixed' and len(camera.get('static_regions', [])) < 1:
         raise ValueError('Fixed camera needs background regions for motion diagnostics')
     names = []
+    layout_names = {p['id'] for p in doc.get('layout', [])}
     for plane in doc.get('layout', []):
         names.append(plane['id'])
         if plane['id'] in entity_ids or plane.get('role') not in ('ground', 'wall', 'ceiling', 'surface'):
@@ -38,9 +39,19 @@ def validate(doc, geometry, source_video, shape, entity_ids):
             polygon = np.asarray(region['polygon'], float)
             if type(region['frame']) is not int or not 0 <= region['frame'] < n or polygon.ndim != 2 or polygon.shape[1] != 2 or len(polygon) < 3 or not np.isfinite(polygon).all():
                 raise ValueError('Invalid layout image polygon')
+        for opening in plane.get('openings', []):
+            names.append(opening['id'])
+            validate_passage_views(opening, n, 4)
+            if plane['role'] != 'wall':
+                raise ValueError('An opening requires a wall plane')
+    for gap in doc.get('ground_passages', []):
+        names.append(gap['id'])
+        validate_passage_views(gap, n, 2)
+        if gap['ground'] not in {p['id'] for p in doc.get('layout', []) if p['role'] == 'ground'}:
+            raise ValueError('A ground passage requires a fitted ground plane')
     shapes = doc.get('shapes', [])
     ids = [s['entity'] for s in shapes]
-    if len(set(names)) != len(names) or len(set(ids)) != len(ids) or not set(ids) <= set(entity_ids):
+    if len(set(names)) != len(names) or set(names) & set(entity_ids) or len(set(ids)) != len(ids) or not set(ids) <= set(entity_ids):
         raise ValueError('Repeated or unknown structural entity')
     for spec in shapes:
         if not spec.get('evidence') or spec.get('orientation') != 'upright' or not spec.get('parts'):
@@ -63,9 +74,19 @@ def validate(doc, geometry, source_video, shape, entity_ids):
             if len(axes)!=2 or any(type(v) is not int or v not in (0,1,2) for v in axes) or axes[0]==axes[1] or not np.isfinite(ratio.get('ratio',0)) or ratio.get('ratio',0)<=0 or not ratio.get('evidence'):
                 raise ValueError('Dimension ratio needs distinct axes, positive ratio and Agent evidence')
         attachment=spec.get('attachment')
-        if attachment and (attachment.get('layout') not in names or not attachment.get('evidence')):
+        if attachment and (attachment.get('layout') not in layout_names or not attachment.get('evidence')):
             raise ValueError('Surface attachment needs declared layout and Agent evidence')
     return doc
+
+
+def validate_passage_views(spec, n, count):
+    if not spec.get('evidence') or not spec.get('views'):
+        raise ValueError('Passage requires source-frame boundary evidence')
+    for view in spec['views']:
+        points = np.asarray(view['uv'], float)
+        if (type(view['frame']) is not int or not 0 <= view['frame'] < n
+                or points.shape != (count, 2) or not np.isfinite(points).all()):
+            raise ValueError('Invalid passage image points')
 
 
 def camera_arrays(a, model):
@@ -102,6 +123,71 @@ def project(points, a, t):
     xyz = points @ cam[:3, :3].T + cam[:3, 3]
     pixel = xyz @ a['K'][t].T
     return pixel[:, :2] / np.maximum(xyz[:, 2:], 1e-8)
+
+
+def passage_points(spec, a, center, normal):
+    """Intersect ordered source edges with a shared fitted plane."""
+    h, w = a['depth'].shape[1:]
+    points = []
+    for view in spec['views']:
+        t = view['frame']
+        origin = a['c2w'][t, :3, 3]
+        rays = lift(np.asarray(view['uv'])*[w, h]-.5, np.ones(len(view['uv'])), a, t)-origin
+        depth = ((center-origin)@normal)/(rays@normal)
+        if not np.isfinite(depth).all() or (depth <= 0).any():
+            raise ValueError('Passage rays must meet the fitted surface in front of the camera')
+        points.append(origin + rays*depth[:, None])
+    return np.median(points, axis=0)
+
+
+def passage_frame(spec, center, right, up, width, a, height=None):
+    inward = np.cross(right, up)
+    view = spec['views'][0]['frame']
+    if (center-a['c2w'][view, :3, 3])@inward < 0:
+        inward *= -1
+    return dict(origin=center.tolist(), right=right.tolist(), up=up.tolist(),
+                inward=inward.tolist(), width=float(width), height=height, evidence=spec['evidence'])
+
+
+def cut_wall_openings(entity, specs, a, up):
+    """Subtract rectangular voids from the fitted wall's solid coverage."""
+    pose = np.asarray(entity['entity_to_world'][0])
+    surface = np.asarray(entity['parts'][0]['canonical_to_entity'])
+    center = (pose@surface)[:3, 3]
+    # Use the actual surface axes, including a boundary fit if supplied.
+    x, y, z = np.linalg.norm(surface[:3, :3], axis=0)/2
+    solids = [(-x,-y,x,y)]
+    passages = {}
+    for spec in specs:
+        local = (passage_points(spec, a, center, pose[:3,2])-center)@pose[:3,:3]
+        left, right = np.sort([local[[0,3],0].mean(), local[[1,2],0].mean()])
+        bottom, top = np.sort([local[:2,1].mean(), local[2:,1].mean()])
+        if not (right > left and top > bottom):
+            raise ValueError('Opening has no area on the fitted wall')
+        updated = []
+        for x0,y0,x1,y1 in solids:
+            l,b,r,t = max(x0,left),max(y0,bottom),min(x1,right),min(y1,top)
+            if r <= l or t <= b:
+                updated.append((x0,y0,x1,y1))
+            else:
+                updated.extend((a0,b0,a1,b1) for a0,b0,a1,b1 in
+                    [(x0,y0,l,y1),(r,y0,x1,y1),(l,y0,r,b),(l,t,r,y1)]
+                    if a1>a0 and b1>b0)
+        if updated == solids or not updated:
+            raise ValueError('Opening must cut the fitted wall and retain surrounding surface')
+        solids = updated
+        right_axis = pose[:3,0]
+        threshold = top if pose[:3,1]@up < 0 else bottom
+        root = center + pose[:3,:3]@[(left+right)/2,threshold,0]
+        passages[spec['id']] = passage_frame(spec, root, right_axis, up, right-left, a, float(top-bottom))
+    parts = []
+    for i,(x0,y0,x1,y1) in enumerate(solids):
+        matrix = np.eye(4)
+        matrix[:3,:3] = np.diag([x1-x0,y1-y0,2*z])
+        matrix[:3,3] = surface[:3,3]+[(x0+x1)/2,(y0+y1)/2,0]
+        parts.append(dict(entity['parts'][0], id=f'surface_{i}', canonical_to_entity=matrix.tolist()))
+    entity['parts'] = parts
+    return passages
 
 
 def sample_depth(uv, a, t):
@@ -373,13 +459,27 @@ def refine(scene_path, hypothesis_path, source_video, out):
         excluded=masks.any(axis=0)
         mask_index={eid: i for i, eid in enumerate(z['ids'].tolist())}
     initial_up=np.asarray(scene['ground_normal'])
-    up=initial_up;layouts=[];plane_reports=[]
+    up=initial_up;layouts=[];plane_reports=[];passages={}
     # Ground supplies a common vertical; walls may be constrained perpendicular.
     for spec in sorted(doc.get('layout',[]),key=lambda s:s['role']!='ground'):
         entity,normal,report=layout_surface(spec,a,excluded,up,binding)
         if spec['role']=='ground':
             up=normal;scene['ground_normal']=up.tolist()
         layouts.append(entity);plane_reports.append(report)
+    for spec, entity in zip(sorted(doc.get('layout', []), key=lambda s:s['role']!='ground'), layouts):
+        if spec.get('openings'):
+            passages.update(cut_wall_openings(entity, spec['openings'], a, up))
+    by_layout = {entity['id']: entity for entity in layouts}
+    for gap in doc.get('ground_passages', []):
+        ground = by_layout[gap['ground']]
+        transform = np.asarray(ground['entity_to_world'][0])@np.asarray(ground['parts'][0]['canonical_to_entity'])
+        center = transform[:3,3]+transform[:3,2]/2
+        normal = transform[:3,2]/np.linalg.norm(transform[:3,2])
+        left,right = passage_points(gap, a, center, normal)
+        width = np.linalg.norm(right-left)
+        if width <= 1e-8:
+            raise ValueError('Ground passage endpoints must be distinct')
+        passages[gap['id']] = passage_frame(gap, (left+right)/2, (right-left)/width, normal, width, a)
     refitted=[]
     if a is not original or not np.allclose(up, initial_up):
         from .initialize_v21 import fit_spatial_human
@@ -414,14 +514,16 @@ def refine(scene_path, hypothesis_path, source_video, out):
         entity,report=fit_assembly(entities[spec['entity']],spec,a,up,binding,depth_plane=depth_plane)
         replacements[entity['id']]=entity;shape_reports.append(report)
     scene['entities']=[replacements.get(e['id'],e) for e in scene['entities']]+layouts
+    if passages:
+        scene['passages'] = passages
     scene['structure_hypotheses']=binding
     scene['stage']='source_bound_structure_candidate_requires_agent_review'
-    scene['limitations']+=['Layout planes from sparse visible regions and predicted depth are approximate; openings require explicit split surfaces.',
+    scene['limitations']+=['Layout planes and declared openings from sparse source evidence and predicted depth are approximate.',
                            'Structural part proportions and image corners are Agent hypotheses, not measured hidden truth.']
     validate_scene(scene,n);write_json(p/'scene.json',scene)
     report=dict(schema='scene_baseline.structure_report.v1',input_scene=reference(scene_path),hypotheses=binding,
                 source_video=reference(source_video),producer=reference(__file__),camera=camera_report,
-                layout=plane_reports,assemblies=shape_reports,facing_refitted=refitted,
+                layout=plane_reports,assemblies=shape_reports,facing_refitted=refitted,passages=passages,
                 seconds=time.monotonic()-start,automatic_acceptance=False,
                 source_arrays_modified=False,synthetic_masks_created=False)
     write_json(p/'report.json',report)

@@ -11,10 +11,10 @@ import torch
 from .storage import read_json, reference, verify, write_json, new_run
 
 SCHEMA = 'scene_baseline.interaction_hypotheses.v1'
-KINDS = {'visible', 'above', 'occludes', 'supported_by', 'semantic'}
+KINDS = {'visible', 'above', 'occludes', 'supported_by', 'traverses', 'semantic'}
 
 
-def validate(document, recipe_path, source_video, geometry, entity_ids, n):
+def validate(document, recipe_path, source_video, geometry, entity_ids, n, passage_ids=()):
     if document.get('schema') != SCHEMA:
         raise ValueError('Unknown interaction hypothesis schema')
     for name, path in [('recipe', recipe_path), ('source_video', source_video), ('geometry', geometry)]:
@@ -65,6 +65,19 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n):
                     if (anchor.shape != (3,) or not np.isfinite(anchor).all() or np.any(np.abs(anchor) > .5)
                         or not rel.get('subject_part') or not rel.get('object_part')):
                         raise ValueError('Support requires a part-local anchor and a named supporting box or plane')
+                if rel['kind'] == 'traverses':
+                    if rel.get('object') not in passage_ids or 'root' not in next(
+                            m.get('adjust', []) for m in group['members'] if m['entity'] == rel['subject']):
+                        raise ValueError('Traversal requires a modeled passage and an adjustable subject')
+                    keys = rel.get('keys', [])
+                    frames = [k['frame'] for k in keys]
+                    distances = np.asarray([k['distance'] for k in keys], float)
+                    if (len(frames) < 3 or frames != sorted(set(frames))
+                            or any(type(t) is not int or not start <= t <= end for t in frames)
+                            or not np.isfinite(distances).all()
+                            or not (distances[0] < 0 < distances[-1]) or not (distances == 0).any()
+                            or (np.diff(distances) < 0).any()):
+                        raise ValueError('Traversal keys must progress from approach through the opening to the far side')
                 evidence = rel.get('evidence_frames', [])
                 if not evidence or any(type(t) is not int or not start <= t <= end for t in evidence):
                     raise ValueError('Relation needs phase-local visual evidence frames')
@@ -82,6 +95,35 @@ def support_residual(anchor, surface):
     return torch.cat([across, vertical[:, None]], dim=1) / transverse_size[:, None]
 
 
+def seed_traversal(roots, a, passage, keys, shown):
+    """Adjust depth on the same image rays, using sparse passage-relative keys."""
+    frames = np.asarray([key['frame'] for key in keys])
+    if not shown[frames[0]:frames[-1]+1].all():
+        raise ValueError('Traversal needs a continuous source-supported span')
+    origin = np.asarray(passage['origin'])
+    inward = np.asarray(passage['inward'])
+    width = passage['width']
+    distance = np.asarray([key['distance'] for key in keys])*width
+    idx = np.arange(frames[0], frames[-1]+1)
+    camera = a['c2w'][idx,:3,3]
+    rays = roots[idx]-camera
+    target = np.interp(idx, frames, distance)
+    denominator = rays@inward
+    ratio = np.divide(target-(camera-origin)@inward, denominator,
+                      out=np.full(len(idx), np.nan), where=np.abs(denominator)>1e-8)
+    if not np.isfinite(ratio).all() or (ratio <= 0).any():
+        raise ValueError('Traversal would place the subject behind the camera')
+    corrected = roots.copy()
+    corrected[idx] = camera+rays*ratio[:,None]
+    # The zero key is an observed crossing. Keep the root in the opening,
+    # with slack near the jambs for the width of the coarse body proxy.
+    right = np.asarray(passage['right'])
+    across = (corrected[idx]-origin)@right
+    influence = np.maximum(0, 1-np.abs(target)/width)
+    corrected[idx] += ((np.clip(across, -.33*width, .33*width)-across)*influence)[:,None]*right
+    return corrected, idx, target
+
+
 def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=160, device='cuda'):
     from .scene import load_scene, load_observations, validate_scene
     from .geometry import scene_parts, render_parts
@@ -92,8 +134,9 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     if not 1 <= steps <= 1000:
         raise ValueError('Invalid interaction compute budget')
     document = read_json(interaction_path)
+    passages = scene.get('passages', {})
     groups = validate(document, recipe_path, source_video, verify(scene['geometry_manifest']),
-                      {e['id'] for e in scene['entities']}, n)
+                      {e['id'] for e in scene['entities']}, n, passages)
     _, _, _, _, masks, ids = load_observations(verify(scene['geometry_manifest']), verify(scene['hypothesis']), verify(scene['masks_manifest']))
     p = new_run(out)
     torch.set_num_threads(8)
@@ -102,6 +145,13 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     scale = float(np.median(a['depth']))
     entities = {e['id']: e for e in scene['entities']}
     freedoms = {m['entity']: m.get('adjust', []) for g in groups for m in g['members']}
+    traversals = {}
+    for group in groups:
+        for phase in group['phases']:
+            for rel in phase['relations']:
+                if rel['kind'] == 'traverses':
+                    traversals.setdefault(rel['subject'], []).append(rel)
+    traversal_fit = []
     corners = f(np.array(np.meshgrid(*[[-.5, .5]]*3)).reshape(3, -1).T)
     camera = f(np.linalg.inv(a['c2w']))
     K = f(a['K'])
@@ -121,6 +171,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         # Sparse time knots, shared static root, no per-case coordinates or rates.
         shown = np.asarray(e.get('renderable', [True]*n), dtype=bool)
         keys = e.get('initialization', {}).get('temporal_occupancy', {}).get('keyframes', [])
+        for rel in traversals.get(eid, []):
+            if static:
+                raise ValueError('A static subject cannot traverse a passage')
+            passage = passages[rel['object']]
+            root[:, :3, 3], idx, target = seed_traversal(root[:, :3, 3], a, passage, rel['keys'], shown)
+            traversal_fit.append((eid, rel['object'], idx, f(target), passage))
         if static:
             basis = np.ones((n, 1))
         else:
@@ -252,7 +308,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         cached = {}
         for rel, gate in relations:
             kind = rel['kind'];eid = rel['subject']
-            if kind == 'semantic':
+            if kind in ('semantic', 'traverses'):
                 continue
             if kind in ('visible', 'occludes'):
                 target = targets[eid]
@@ -298,9 +354,14 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             part = allmat[subject][active, i]
             world = part[:, :3, :3] @ anchor + part[:, :3, 3]
             support = support + support_residual(world, allmat[obj][active, j]).square().mean()
-        total = 10*occupancy + visibility + 10*depth_order + 10*relation_loss + 10*support + .1*prior + .2*smooth
+        traversal = zero
+        for eid, _, idx, target, passage in traversal_fit:
+            delta = (states[eid]['basis'] @ states[eid]['delta'] * scale)[idx]
+            # Keep the displacement near the source-grounded passage seed.
+            traversal = traversal + (delta/passage['width']).square().mean()
+        total = 10*occupancy + visibility + 10*depth_order + 10*relation_loss + 10*support + 10*traversal + .1*prior + .2*smooth
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
-                           above=relation_loss, support=support, prior=prior, smooth=smooth)
+                           above=relation_loss, support=support, traversal=traversal, prior=prior, smooth=smooth)
 
     optimizer = torch.optim.Adam(parameters, lr=.01)
     history = []; best = None; best_loss = float('inf')
@@ -339,11 +400,19 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         changes[eid] = dict(max_root_displacement=float(np.linalg.norm(movement, axis=-1).max()), extent_factors=factor.tolist())
     result['interaction_refinement'] = dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
         scope='Source-positive group visibility with whole-part image priors and optional declared part support; articulated shape/joints unchanged', automatic_acceptance=False)
+    passage_reports = []
+    for eid, name, idx, target, passage in traversal_fit:
+        entity = next(e for e in result['entities'] if e['id'] == eid)
+        relative = (np.asarray(entity['entity_to_world'])[idx,:3,3]-passage['origin'])/passage['width']
+        passage_reports.append(dict(entity=eid, passage=name, frames=idx.tolist(),
+                                    signed_distance=(relative@passage['inward']).tolist(),
+                                    lateral_offset=(relative@passage['right']).tolist(),
+                                    target_distance=(target.cpu().numpy()/passage['width']).tolist()))
     validate_scene(result, n)
     write_json(p/'scene.json', result)
     write_json(p/'report.json', dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
         producer=reference(__file__), output_scene=reference(p/'scene.json'), steps=steps, seconds=time.monotonic()-start,
-        history=history, changes=changes, best_loss=best_loss,
+        history=history, changes=changes, best_loss=best_loss, passages=passage_reports,
         weights=dict(whole_part_relative_projection=10, source_visibility=1, ray_depth_order=10, above=10, support=10, minimum_change=.1, temporal=.2),
         scope='Agent relations remain hypotheses; fixed visible source pixels; part-relative projection prior preserves small/distant objects; no contact/ownership event inferred from omitted arms',
         metrics_role='advisory_only', automatic_acceptance=False))
