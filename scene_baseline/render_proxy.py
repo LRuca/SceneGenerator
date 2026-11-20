@@ -98,7 +98,8 @@ def main():
     fps=1/np.median(np.diff(a['times_s']))
     if not args.keyframes:
         for name,video in [('white',white),('identity',colored),('comparison',panels)]:
-            iio.mimwrite(p/(name+'.mp4'),video,fps=fps,codec='libx264',macro_block_size=1,quality=8)
+            iio.mimwrite(p/(name+'.mp4'),video,fps=fps,codec='libx264',macro_block_size=1,quality=8,
+                         pixelformat='yuv420p' if w%2==0 and h%2==0 else 'yuv444p')
     picks=np.unique(np.linspace(0,len(panels)-1,min(7,len(panels))).round().astype(int))
     Image.fromarray(np.concatenate([panels[t] for t in picks],axis=0)).save(p/'contact.jpg')
     if facing_rows:

@@ -19,13 +19,14 @@ def dashed(draw, box, color):
 def render(scene_path, out):
     scene,_,a=load_scene(scene_path);p=new_run(out);n,H,W=a['depth'].shape
     width=320;scale=width/W;margin=round(width*.32)
+    panel_height = round(H*scale)+2*margin+30
     frames=[];records={}
     for e in scene['entities']:
         note=e.get('initialization',{})
         if not note.get('temporal_occupancy'):continue
         records[e['id']]=dict(hypotheses=note['spatial_hypotheses'],trajectory=note['temporal_occupancy'],lift=note['spatial_lift'])
     for t in range(n):
-        image=Image.new('RGB',(width+2*margin,round(H*scale)+2*margin+30),(29,33,39));d=ImageDraw.Draw(image)
+        image=Image.new('RGB',(width+2*margin,panel_height+panel_height%2),(29,33,39));d=ImageDraw.Draw(image)
         rgb=Image.fromarray(np.clip(a['rgb'][t]*255,0,255).astype('uint8')).resize((width,round(H*scale)))
         image.paste(rgb,(margin,margin+30))
         d.rectangle((margin,margin+30,margin+width,margin+30+round(H*scale)),outline='white')
