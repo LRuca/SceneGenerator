@@ -1,0 +1,68 @@
+"""A proxy crosses frame and occlusion boundaries through its geometry."""
+import json
+import unittest
+
+import numpy as np
+
+from scene_baseline.geometry import box_matrix, render_parts, scene_parts
+from scene_baseline.visibility_transition import bridge_occlusion, fit_boundary, validate_event
+
+
+def entity(name, roots, size, shown):
+    poses = np.repeat(np.eye(4)[None], len(roots), axis=0)
+    poses[:, :3, 3] = roots
+    return dict(id=name, motion='rigid', entity_to_world=poses.tolist(),
+                renderable=shown, parts=[dict(kind='box',
+                    canonical_to_entity=box_matrix([0,0,0], size).tolist())])
+
+
+def event(cause, side, rows, occluder=None):
+    value = dict(cause=cause, side=side, evidence='Source boundary',
+                 samples=[dict(frame=t, visible_box=box) for t, box in rows])
+    if occluder:
+        value['occluder'] = occluder
+    return value
+
+
+class VisibilityTransitionTests(unittest.TestCase):
+    def setUp(self):
+        self.size = 72
+        self.cameras = dict(c2w=np.repeat(np.eye(4)[None], 7, axis=0), times_s=np.arange(7)*.2)
+        self.K = np.repeat(np.array([[65,0,35.5],[0,65,35.5],[0,0,1.]])[None], 7, axis=0)
+
+    def test_right_entry_starts_outside_and_is_clipped_on_first_visible_frame(self):
+        traveler = entity('traveler', [[0,0,5],[1.8,0,5],[1.5,0,5],[1.3,0,5],
+                                     [1,0,5],[.7,0,5],[.3,0,5]], [.8,1.6,.4],
+                          [False,True,True,True,True,True,True])
+        scene = dict(entities=[traveler])
+        entry = event('frame_edge','right',[(0,None),(1,[.962,.3,1,.7]),(2,[.88,.3,1,.7])])
+        validate_event(entry, 'reappearance', 0, 7, 'traveler')
+        result = fit_boundary(scene, traveler, entry, 'reappearance', self.cameras, self.K,
+                              self.size, self.size)
+        self.assertTrue(result['geometric_hidden'])
+        self.assertTrue(traveler['renderable'][0])
+        json.dumps(traveler)
+        self.assertEqual(result['frames'][0]['visible_pixels'], 0)
+        first = result['frames'][1]
+        self.assertGreater(first['visible_pixels'], 0)
+        self.assertEqual(first['visible_axis_interval'][1], self.size)
+        self.assertGreater(first['total_axis_interval'][1], self.size)
+
+    def test_same_occluder_interpolates_only_if_camera_cannot_see_it(self):
+        traveler = entity('traveler', [[x,0,5.] for x in [-2,-.8,-.4,0,.4,.8,2]],
+                          [.35,1.5,.35], [True,True,False,False,False,True,True])
+        column = entity('column', [[0,0,3.]]*7, [1.35,2.8,.4], [True]*7)
+        scene = dict(entities=[traveler,column])
+        gap = dict(frames=[1,5], basis='occluded',
+                   disappearance=dict(occluder='column', side='left'),
+                   reappearance=dict(occluder='column', side='right'))
+        self.assertEqual(bridge_occlusion(scene, traveler, gap, self.cameras, self.K,
+                                         self.size, self.size), 'plausible_behind_same_occluder')
+        for t in range(1,6):
+            parts = scene_parts(scene,t)
+            _, labels = render_parts(parts,self.K[t],self.cameras['c2w'][t],self.size,self.size)
+            self.assertTrue(traveler['renderable'][t])
+            self.assertFalse(np.any(labels == 0))
+        column['renderable'][3] = False
+        self.assertEqual(bridge_occlusion(scene, traveler, gap, self.cameras, self.K,
+                                         self.size, self.size), 'interpolation_visible_or_offscreen')
