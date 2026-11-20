@@ -505,11 +505,11 @@ def refine(scene_path, hypothesis_path, source_video, out):
                 spatial[binding_path] = {e['id']: e for e in read_json(verify(note['spatial_hypotheses']))['entities']}
             eid = entity['id']
             spec = dict(spatial[binding_path][eid], facing=facing)
-            poses, parts, deformation, lift, direction = fit_spatial_human(
+            poses, parts, deformation, lift_report, direction = fit_spatial_human(
                 spec, note['temporal_occupancy'], a,
                 masks[mask_index[eid]] & np.asarray(entity['renderable'])[:, None, None], up)
             entity.update(entity_to_world=poses.tolist(), parts=parts, deformation=deformation)
-            note.update(spatial_lift=lift, facing=direction)
+            note.update(spatial_lift=lift_report, facing=direction)
             refitted.append(eid)
     replacements={};shape_reports=[];entities={e['id']:e for e in scene['entities']}
     for spec in doc.get('shapes',[]):
