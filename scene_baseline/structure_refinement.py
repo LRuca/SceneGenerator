@@ -122,6 +122,16 @@ def validate_corners(keys, n, face=False):
                     or np.any(np.abs(local) > .500001) or (face and local[2] != 0)):
                 raise ValueError('Invalid source-to-structure correspondence')
             count += 1
+        for edge in key.get('edges', []):
+            uv = np.asarray(edge['uv'], float)
+            local = np.asarray(edge['local'], float)
+            if (not face or uv.shape != (2, 2) or local.shape != (2, 3)
+                    or not np.isfinite(uv).all() or not np.isfinite(local).all()
+                    or np.any((uv < 0) | (uv > 1)) or np.any(np.abs(local) > .500001)
+                    or np.any(local[:, 2] != 0) or np.linalg.norm(uv[1]-uv[0]) < 1e-6
+                    or np.linalg.norm(local[1]-local[0]) < 1e-6):
+                raise ValueError('Vertical boundary edge needs a visible line segment and two local endpoints')
+            count += 2
     return count
 
 
@@ -433,11 +443,23 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
     n, h, w = a['depth'].shape
     if entity['motion'] != 'static':
         raise ValueError('Shared structural fitting currently needs a static entity; use root motion for dynamic occupancy')
-    frames, local, pixels, points = [], [], [], []
+    frames, local, pixels, points, line_indices, line_normals, line_tangents = [], [], [], [], [], [], []
     for key in spec['keyframes']:
         t = key['frame']
-        uv = np.asarray([v['uv'] for v in key['corners']])*[w, h]-.5
-        local.extend(v['local'] for v in key['corners'])
+        corners = key.get('corners', [])
+        uv = [v['uv'] for v in corners]
+        local.extend(v['local'] for v in corners)
+        for edge in key.get('edges', []):
+            start = len(pixels) + len(uv)
+            line_indices.extend([start, start+1])
+            u, v = np.asarray(edge['uv']) * [w, h]
+            tangent = v-u
+            tangent /= np.linalg.norm(tangent)
+            line_normals.extend([np.array([-tangent[1], tangent[0]])]*2)
+            line_tangents.append(tangent)
+            uv.extend(edge['uv'])
+            local.extend(edge['local'])
+        uv = np.asarray(uv)*[w, h]-.5
         pixels.extend(uv);frames.extend([t]*len(uv))
         depths=sample_depth(uv,a,t)
         if depth_plane is not None:
@@ -448,6 +470,9 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
                 raise ValueError('Attached surface does not intersect source rays in front of camera')
         points.extend(lift(uv, depths, a, t))
     local, pixels, points, frames = np.asarray(local), np.asarray(pixels), np.asarray(points), np.asarray(frames)
+    line_indices = np.asarray(line_indices, dtype=int)
+    line_normals = np.asarray(line_normals).reshape(-1, 2)
+    line_tangents = np.asarray(line_tangents).reshape(-1, 2)
     right = a['c2w'][0,:3,0].copy();right -= up*(right@up);right /= np.linalg.norm(right)
     base = np.stack([right, up, np.cross(right,up)],axis=1)
     affine = np.linalg.lstsq(np.c_[local,np.ones(len(local))],points,rcond=None)[0]
@@ -479,8 +504,18 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
         predicted=np.empty_like(pixels)
         for t in np.unique(frames):
             gate=frames==t;predicted[gate]=project(world[gate],a,t)
-        terms=[((predicted-pixels)/max(h,w)).ravel(),
+        error = predicted-pixels
+        signed = (error[line_indices]*line_normals).sum(1)
+        error[line_indices] = signed[:, None] * line_normals
+        terms=[(error/max(h,w)).ravel(),
                (value[4:]-np.log(initial_size/scale))*.006]
+        if len(line_indices):
+            # The source segment may be a cropped or partially occluded
+            # subset of the physical edge. Require coverage along its line.
+            fitted = (predicted[line_indices].reshape(-1, 2, 2)*line_tangents[:, None]).sum(2)
+            observed = (pixels[line_indices].reshape(-1, 2, 2)*line_tangents[:, None]).sum(2)
+            shortfall = np.c_[fitted.min(1)-observed[:, 0], observed[:, 1]-fitted.max(1)]
+            terms.append(np.maximum(shortfall, 0).ravel()/max(h,w))
         if surface_points is None:
             terms.append(((world-points)/scale*(.5 if depth_plane is not None else .035)).ravel())
         else:
@@ -534,6 +569,8 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
     # assembly as if each part were the original full occupancy.
     updated['initialization'].pop('temporal_occupancy',None)
     error=residual(solved.x)[:len(pixels)*2].reshape(-1,2)*max(h,w)
+    point_rows = np.ones(len(pixels), dtype=bool)
+    point_rows[line_indices] = False
     report=dict(entity=entity['id'], parts=len(parts),world_size=size.tolist(),yaw_radians=float(solved.x[3]),
                 corner_rms_px=float(np.sqrt(np.mean(error**2))),corner_observations=len(pixels),evaluations=solved.nfev,
                 corner_pixels=pixels.tolist(),corner_frames=frames.tolist(),corner_local=local.tolist(),
@@ -541,6 +578,11 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
                 attachment=spec.get('attachment'),
                 dimension_ratios=ratios,axes_without_corner_span=np.flatnonzero(~observed_axes).tolist(),
                 evidence_status='Agent corner estimates; source depth approximate and hidden thickness unverified',automatic_acceptance=False)
+    if len(line_indices):
+        report.update(edge_observations=len(line_indices)//2,
+                      edge_rms_px=float(np.sqrt(np.mean(np.sum(error[line_indices]**2, axis=1)))),
+                      corner_observations=int(point_rows.sum()),
+                      corner_rms_px=float(np.sqrt(np.mean(error[point_rows]**2))) if point_rows.any() else None)
     return updated,report
 
 
@@ -576,10 +618,12 @@ def refine(scene_path, hypothesis_path, source_video, out):
         if spec.get('components'):
             width, height = np.linalg.norm(surface[:3, :2], axis=0)
             units = np.array([width, height, min(width, height)])
+            pose = np.asarray(entity['entity_to_world'][0])
+            sign = np.sign(pose[:3, 2] @ (a['c2w'][0,:3,3]-pose[:3, 3]))
             for part in spec['components']:
                 matrix = np.eye(4)
                 matrix[:3, :3] = np.diag(part['size'] * units)
-                matrix[:3, 3] = surface[:3, 3] + part['center'] * units
+                matrix[:3, 3] = surface[:3, 3] + part['center'] * units * [1, 1, sign]
                 entity['parts'].append(dict(id=part['id'], kind='box', role='wall',
                                             canonical_to_entity=matrix.tolist()))
     by_layout = {entity['id']: entity for entity in layouts}
