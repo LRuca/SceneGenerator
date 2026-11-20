@@ -179,7 +179,7 @@ def fit_boundary(scene, entity, event, name, a, intrinsics, h, w):
         roots[hidden] = baseline[hidden]
     entity['entity_to_world'] = roots.tolist()
     for frame in frames:
-        entity['renderable'][int(frame)] = frame != hidden or geometric_hidden
+        entity['renderable'][int(frame)] = int(frame) != int(hidden) or geometric_hidden
 
     diagnostics = []
     for frame, shift, (camera, blocker, target) in zip(frames, chosen, contexts):
