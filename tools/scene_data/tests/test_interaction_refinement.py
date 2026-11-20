@@ -44,6 +44,24 @@ class InteractionTests(unittest.TestCase):
         error.square().sum().backward()
         self.assertGreater(float(world.grad[1].norm()), 0.)
 
+    def test_face_support_leaves_unseen_gap_and_earlier_key_untouched(self):
+        from scipy.spatial.transform import Rotation
+        from scene_baseline.interaction_refinement import seed_face_support
+
+        root = np.repeat(np.eye(4)[None], 6, axis=0)
+        root[:, :3, :3] = Rotation.from_euler('z', .4).as_matrix()
+        root[:, 1, 3] = 1.4
+        original = root.copy()
+        anchors = np.array([[x, -.5, z] for x in [-.5, .5] for z in [-.5, .5]])
+        identity = np.repeat(np.eye(4)[None], 6, axis=0)
+        shown = np.array([True, True, False, True, True, True])
+        active = np.arange(6) == 5
+        fitted = seed_face_support(root, identity, identity, anchors, active, shown, [1, 3, 5])
+        np.testing.assert_allclose(fitted[:4], original[:4])
+        self.assertGreater(np.linalg.norm(fitted[4]-original[4]), 0)
+        contact = anchors @ fitted[5, :3, :3].T + fitted[5, :3, 3]
+        np.testing.assert_allclose(contact[:, 1], .5, atol=1e-7)
+
     def fixture(self, root):
         n=5;h=w=48
         source=root/'rgb.mp4';source.write_bytes(b'synthetic source identity')
