@@ -5,13 +5,19 @@ from PIL import Image,ImageDraw
 from .scene import load_scene
 from .geometry import scene_parts,render_parts,mesh_preview
 from .storage import new_run,reference,verify,read_json,write_json
-from .ownership_evidence import ownership_evidence
+from .ownership_evidence import ownership_evidence, source_owners
 
 
-def evaluate(scene_path,width=160,frames=None):
+def evaluate(scene_path,width=160,frames=None,interaction_path=None):
     s,m,a=load_scene(scene_path);n,H,W=a['depth'].shape;h=round(width*H/W)
     A=np.array([[width/W,0,(width/W-1)/2],[0,h/H,(h/H-1)/2],[0,0,1.]])
     with np.load(verify(read_json(verify(s['masks_manifest']))['data'])) as z:masks=z['masks'];ids=z['ids'].tolist()
+    binding=s.get('interaction_refinement',{}).get('hypotheses')
+    path=interaction_path if interaction_path is not None else (verify(binding) if binding else None)
+    document=read_json(path) if path is not None else {}
+    relations=[r for group in document.get('groups',[]) for phase in group['phases'] for r in phase['relations']]
+    visible=source_owners(masks,ids,relations)
+    ids=list(visible)
     rendered_ids=list(dict.fromkeys([*ids, *(e['id'] for e in s['entities'])]))
     index={eid:i for i,eid in enumerate(rendered_ids)}
     rows=[];pairs=[];panels=[]
@@ -22,9 +28,9 @@ def evaluate(scene_path,width=160,frames=None):
         for j,p in enumerate(parts):
             # Layout planes are source-region hypotheses, not fake instance masks.
             owner[labels==j]=index[p['entity_id']]
-        truth=np.stack([np.asarray(Image.fromarray(mask[t]).resize((width,h),Image.Resampling.NEAREST),bool) for mask in masks]);unambiguous=truth.sum(0)==1
         for j,eid in enumerate(ids):
-            target=truth[j]&unambiguous;pred=owner==j
+            target=np.asarray(Image.fromarray(visible[eid][t]).resize((width,h),Image.Resampling.NEAREST),bool)
+            pred=owner==j
             if target.sum():
                 rows.append(dict(frame=int(t),entity=eid,coverage=float((target&pred).sum()/target.sum()),iou=float((target&pred).sum()/max((target|pred).sum(),1)),area_ratio=float(pred.sum()/target.sum()),source_pixels=int(target.sum()),proxy_pixels=int(pred.sum())))
             _,own_labels=render_parts([part for part in parts if part['entity_id']==eid],A@a['K'][t],a['c2w'][t],h,width)
@@ -49,7 +55,9 @@ def evaluate(scene_path,width=160,frames=None):
 def review(before,after,out,width=160):
     p=new_run(out);bs,_,_=load_scene(before);cs,_,_=load_scene(after)
     if bs['geometry_manifest']!=cs['geometry_manifest']:raise ValueError('Cross-source comparison forbidden')
-    b,bp=evaluate(before,width);c,cp=evaluate(after,width)
+    binding=cs.get('interaction_refinement',{}).get('hypotheses')
+    evidence=verify(binding) if binding else None
+    b,bp=evaluate(before,width,interaction_path=evidence);c,cp=evaluate(after,width,interaction_path=evidence)
     Image.fromarray(np.concatenate(bp,0)).save(p/'before.jpg');Image.fromarray(np.concatenate(cp,0)).save(p/'after.jpg')
     issues=[]
     for e in cs['entities']:

@@ -13,6 +13,15 @@ MIN_PIXELS=20
 MAX_FRACTION=.12
 
 
+def ordinal_residual(owner_depth, other_depth, evidence, scale):
+    """Compare actual overlapping surfaces on source-owned rays."""
+    overlap = evidence & torch.isfinite(owner_depth) & torch.isfinite(other_depth)
+    owner = torch.where(overlap, owner_depth, 0.)
+    other = torch.where(overlap, other_depth, 0.)
+    gap = torch.relu((owner-other)/scale+.005)
+    return (gap * (gap + .05) * overlap).sum() / evidence.sum().clamp_min(1)
+
+
 def compile_constraints(scene,bundle,entity_masks,ids,device):
     from .storage import verify,read_json
     from .geometry import rays

@@ -4,7 +4,7 @@ Training surrogate only. Acceptance must use the independent hard renderer.
 """
 import torch
 
-def soft_hit(o,d,kind,world_scale,temperature=.01):
+def soft_hit(o,d,kind,world_scale,temperature=.01,return_hit=False):
     eps=1e-7
     if kind=='sphere':
         t=-(o*d).sum(-1)/d.square().sum(-1).clamp_min(eps)
@@ -13,12 +13,14 @@ def soft_hit(o,d,kind,world_scale,temperature=.01):
         alpha=torch.sigmoid((.5-r)/.025)*torch.sigmoid(t/(world_scale*temperature))
         half=torch.sqrt((.25-r.square()).clamp_min(1e-7)/d.square().sum(-1).clamp_min(eps))
         z=t-half
+        hit=(r<=.5)&(t+half>0)
     elif kind in ('box','plane'):
         safe=torch.where(d.abs()>eps,d,torch.where(d>=0,eps,-eps))
         a=(-.5-o)/safe;b=(.5-o)/safe
         near=torch.minimum(a,b).max(-1).values;far=torch.maximum(a,b).min(-1).values
         alpha=torch.sigmoid((far-near)/(world_scale*temperature))*torch.sigmoid(far/(world_scale*temperature))
         z=near
+        hit=(far>=near)&(far>0)
     elif kind=='cylinder':
         # Finite unit cylinder around Y. Intersect radial and cap intervals;
         # parallel axial rays retain cap hits instead of dividing by zero.
@@ -37,8 +39,9 @@ def soft_hit(o,d,kind,world_scale,temperature=.01):
         far=torch.minimum(radial_far,torch.maximum(cap_a,cap_b))
         alpha=torch.sigmoid((.5-radius)/.025)*torch.sigmoid((far-near)/(world_scale*temperature))*torch.sigmoid(far/(world_scale*temperature))
         z=near
+        hit=(far>=near)&(far>0)&(radius<=.5)
     else:raise ValueError('Soft joint visibility requires sphere/box/plane/cylinder adapter')
-    return alpha,z
+    return (alpha,z,hit) if return_hit else (alpha,z)
 
 def visible_layers(alphas,depths,world_scale):
     # A part is visible only if every nearer part transmits its ray.

@@ -364,7 +364,6 @@ def lift_human(points, spec, a, mask, rotation, landmark_weights=None, depth=Non
     shown = spatial_visibility(spec, n)
     smooth = shown[:-2] & shown[1:-1] & shown[2:]
     depth = visible_depth(a, mask) if depth is None else depth
-    roots0 = unproject(points[:, 3], depth, a)
     shin = np.linalg.norm(points[:, 2]-points[:, 3], axis=1)
     height0 = float(np.median((shin*depth/a['K'][:, 1, 1])[shown])/.26)
     keys = spec['keyframes'];frames = [k['frame'] for k in keys]
@@ -372,14 +371,30 @@ def lift_human(points, spec, a, mask, rotation, landmark_weights=None, depth=Non
     scale = np.median(depth)
     rotations = np.broadcast_to(rotation, (n, 3, 3))
     weights = np.ones((n, 4, 1)) if landmark_weights is None else np.sqrt(np.asarray(landmark_weights)[..., None])
+    # Anchor the root through the observed body point and its model offset.
+    # An inferred ankle remains available to the image-space posture fit.
+    measured = weights[..., 0] > np.sqrt(.1)
+    if landmark_weights is None:
+        for key in keys:
+            for name in key.get('inferred', []):
+                measured[key['frame'], LANDMARKS.index(name)] = False
+    anchor = np.where(measured[:, 3], 3, np.argmax(measured, axis=1))
+    missing = ~measured.any(axis=1)
+    anchor[missing] = 0
+    indices = np.arange(n)
+    lifted = unproject(points[indices, anchor], depth, a)
+    offsets = body_landmarks(height0, angles0)[indices, anchor]
+    roots0 = lifted - np.einsum('nij,nj->ni', rotations, offsets)
     initial = np.r_[np.log(height0), np.c_[roots0, angles0].ravel()]
     def residual(value):
         height = np.exp(value[0]);state = value[1:].reshape(n, 5)
         local = body_landmarks(height, state[:, 3:])
         world = np.einsum('nij,npj->npi', rotations, local)+state[:, None, :3]
         uv = project(world, a)
+        anchor_error = (world[indices, anchor]-lifted)/scale
+        anchor_error[missing] *= .25
         error = np.c_[((uv-points)*weights/max(h, w)).reshape(n, -1),
-                      (state[:, :3]-roots0)/scale*.08, (state[:, 3:]-angles0)*.025]
+                      anchor_error*.08, (state[:, 3:]-angles0)*.025]
         delta = np.diff(state, n=2, axis=0)/np.array([scale, scale, scale, 1., 1.])
         return np.r_[(error*shown[:, None]).ravel(), (value[0]-np.log(height0))*.1, (delta*smooth[:, None]).ravel()*.2]
     # Broad representation bounds; not a semantic quality test.

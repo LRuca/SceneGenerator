@@ -55,8 +55,9 @@ def validate(doc, geometry, source_video, shape, entity_ids):
             if validate_corners(plane['boundary_keys'], n, face=True) < 4:
                 raise ValueError('Vertical surface needs at least four boundary observations')
         if 'boundary_scope' in plane:
-            if plane['boundary_scope'] != 'local' or not plane.get('boundary_keys') or not plane.get('bounds'):
-                raise ValueError('Local plane landmarks need separate whole-surface bounds')
+            if (plane['boundary_scope'] not in ('local', 'whole') or not plane.get('boundary_keys')
+                    or (plane['boundary_scope'] == 'local' and not plane.get('bounds'))):
+                raise ValueError('Boundary scope requires keys and local landmarks need separate surface bounds')
         frames = plane.get('review_frames', [])
         if frames != sorted(set(frames)) or any(type(t) is not int or not 0 <= t < n for t in frames):
             raise ValueError('Layout review frames must be ordered source frames')
@@ -436,7 +437,9 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
         entity['parts']=fitted['parts'];entity['parts'][0]['role']=role
         entity['entity_to_world']=fitted['entity_to_world']
         report['boundary_fit']=face_report
-        if spec.get('boundary_scope') == 'local':
+        # Explicit coverage and local keys describe different observations.
+        # Legacy keys without coverage still describe the full face.
+        if 'boundary_keys' in spec and spec.get('bounds') and spec.get('boundary_scope','local') == 'local':
             pose = np.asarray(entity['entity_to_world'][0])
             extents = plane_bounds(bounds, a, pose[:3, 3], pose[:3, :3])
             if len(extents) < 3:

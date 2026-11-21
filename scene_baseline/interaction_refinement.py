@@ -42,8 +42,11 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
             if eid not in entity_ids or eid in members:
                 raise ValueError('Unknown or repeated interaction entity')
             members.add(eid)
-            if not set(member.get('adjust', [])) <= {'root', 'box_extent'}:
+            if not set(member.get('adjust', [])) <= {'root', 'box_extent', 'shared_scale'}:
                 raise ValueError('Unsupported group degree of freedom')
+            if 'shared_scale' in member.get('adjust', []) and (
+                    'root' not in member['adjust'] or not member.get('scale_evidence')):
+                raise ValueError('Shared scale adjustment needs root freedom and source evidence')
         phases = group.get('phases', [])
         if not phases:
             raise ValueError('Group needs observed phases')
@@ -193,6 +196,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     from .scene import load_scene, load_observations, validate_scene
     from .geometry import scene_parts, render_parts
     from .joint_visibility_v20 import soft_hit
+    from .ownership_evidence import source_owners
+    from .source_visibility_constraints import ordinal_residual
     from .temporal_occupancy import visible_spans
     scene, _, a = load_scene(scene_path)
     n, H, W = a['depth'].shape
@@ -289,7 +294,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             basis = np.concatenate(blocks, axis=1) if blocks else np.zeros((n, 1))
         delta = torch.nn.Parameter(f(np.zeros((basis.shape[1], 3))), requires_grad='root' in adjust)
         extent = torch.nn.Parameter(f(np.zeros(3)), requires_grad='box_extent' in adjust)
-        log_scale = torch.nn.Parameter(f(0), requires_grad='root' in adjust and not static)
+        log_scale = torch.nn.Parameter(f(0), requires_grad='shared_scale' in adjust and not static)
         parameters.extend(v for v in (delta, extent, log_scale) if v.requires_grad)
         states[eid] = dict(root=f(root), local=f(parts), basis=f(basis), delta=delta, extent=extent, log_scale=log_scale,
                            static=static, kinds=[v['kind'] for v in e['parts']], size_factor=size_factor,
@@ -364,76 +369,73 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         wall = vertices(allmat[rel['object']]) @ normal
         return (subject*side[:, None, None]).amin((1, 2)) - (wall*side[:, None, None]).amax((1, 2))
 
-    # Every reviewed adjustable entity supplies visible source pixels. Explicit
-    # visible annotations can also include a fixed subject in the group.
-    for eid, adjust in freedoms.items():
-        if 'root' in adjust and eid in ids and not states[eid]['static']:
-            relations.append((dict(kind='visible', subject=eid), states[eid]['shown']))
-    visible_gates = {}
-    remaining = []
+    source_relations = [rel for rel, _ in relations if rel.get('source_regions')]
+    owner_masks = source_owners(masks, ids, source_relations)
+    adjustable = {eid for eid, adjust in freedoms.items() if adjust}
+    visibility_gates = {}
+    for eid in owner_masks.keys() & entities.keys():
+        if eid in adjustable:
+            visibility_gates[eid] = states[eid]['shown']
     for rel, gate in relations:
-        if rel['kind'] == 'visible':
-            eid = rel['subject']
-            visible_gates[eid] = visible_gates.get(eid, False) | gate
-        else:
-            remaining.append((rel, gate))
-    relations = remaining + [(dict(kind='visible', subject=eid), gate) for eid, gate in visible_gates.items()]
-    # Fixed source-positive pixels: cannot shrink the denominator by moving a box.
-    targets = {}
-    ambiguous = masks.sum(0) > 1
-    for rel, gate in relations:
-        if rel['kind'] not in ('visible', 'occludes'):
+        if rel['kind'] not in ('visible', 'occludes') or rel['subject'] not in owner_masks:
             continue
         eid = rel['subject']
-        target_key = id(rel) if 'source_regions' in rel else eid
-        if target_key in targets:
+        visibility_gates[eid] = visibility_gates.get(eid, False) | gate
+    targets = {}
+    for eid, mask in owner_masks.items():
+        if eid not in states:
             continue
-        if 'source_regions' in rel:
-            from .structure_refinement import polygon_mask
-            mask = np.zeros((n, H, W), dtype=bool)
-            for region in rel['source_regions']:
-                t = region['frame']
-                mask[t] |= polygon_mask(region['polygon'], H, W)
-            other_ids = [i for i, owner in enumerate(ids) if owner != eid]
-            mask &= ~masks[other_ids].any(axis=0)
-        elif eid in ids:
-            mask = masks[ids.index(eid)] & ~ambiguous
-        else:
-            raise ValueError('Visible interaction entity lacks a bound observation')
-        mask &= np.asarray(entities[eid].get('renderable', [True]*n))[:, None, None]
+        # Fixed foreground observations can constrain a moving blocker too.
+        gate = visibility_gates.get(eid, states[eid]['shown'])
+        mask = mask & (gate & states[eid]['shown']).cpu().numpy()[:, None, None]
         if entities[eid].get('observation_contract', {}).get('silhouette_mode') == 'partial' or (
                 entities[eid].get('initialization', {}).get('representation') == 'two_hinge_human'):
-            # Fixed initial coarse support excludes omitted arms from supervision.
-            for t in range(n):
+            for t in np.flatnonzero(mask.any(axis=(1, 2))):
                 own = [part for part in scene_parts(scene, t) if part['entity_id'] == eid]
                 _, labels = render_parts(own, a['K'][t], a['c2w'][t], H, W)
                 mask[t] &= labels >= 0
-        points = []; valid = []
-        for t in range(n):
+        if not mask.any():
+            continue
+        points = np.zeros((n, 96, 2))
+        valid = np.zeros((n, 96), dtype=bool)
+        for t in np.flatnonzero(mask.any(axis=(1, 2))):
             yy, xx = np.nonzero(mask[t])
             count = min(96, len(xx))
-            index = np.linspace(0, len(xx)-1, count).round().astype(int) if count else []
-            xy = np.zeros((96, 2));active = np.zeros(96, bool)
-            if count:
-                xy[:count] = np.c_[xx[index], yy[index]];active[:count] = True
-            points.append(xy);valid.append(active)
-        xy = np.asarray(points)
-        invK = np.linalg.inv(a['K'])
-        local_ray = np.einsum('nij,nsj->nsi', invK, np.concatenate([xy, np.ones((n, 96, 1))], -1))
-        directions = np.einsum('nij,nsj->nsi', a['c2w'][:, :3, :3], local_ray)
-        targets[target_key] = dict(directions=f(directions), origin=f(a['c2w'][:, :3, 3])[:, None],
-                            valid=torch.as_tensor(np.asarray(valid), device=device))
+            sample = np.linspace(0, len(xx)-1, count).round().astype(int)
+            points[t, :count] = np.c_[xx[sample], yy[sample]]
+            valid[t, :count] = True
+        frames = np.flatnonzero(valid.any(axis=1))
+        rays = np.concatenate([points[frames], np.ones((len(frames), 96, 1))], -1)
+        local_ray = np.einsum('nij,nsj->nsi', np.linalg.inv(a['K'][frames]), rays)
+        directions = np.einsum('nij,nsj->nsi', a['c2w'][frames, :3, :3], local_ray)
+        targets[eid] = (torch.as_tensor(frames, device=device), f(directions),
+                        camera_origins[frames, None], torch.as_tensor(valid[frames], device=device))
 
-    def ray_layers(allmat, target):
-        alphas = []; depths = []; owners = []
-        for eid, matrix in allmat.items():
-            for j, kind in enumerate(states[eid]['kinds']):
-                inv = torch.linalg.inv(matrix[:, j])
-                o = torch.einsum('nij,nsj->nsi', inv[:, :3, :3], target['origin']) + inv[:, None, :3, 3]
-                d = torch.einsum('nij,nsj->nsi', inv[:, :3, :3], target['directions'])
-                alpha, z = soft_hit(o, d, kind, scale)
-                alphas.append(alpha*states[eid]['shown'][:, None]);depths.append(z);owners.append(eid)
-        return torch.stack(alphas), torch.stack(depths), owners
+    def sample_entity(matrix, eid, frames, origin, directions, valid):
+        inv = torch.linalg.inv(matrix[frames])
+        alpha, depths = [], []
+        for j, kind in enumerate(states[eid]['kinds']):
+            o = torch.einsum('nij,nsj->nsi', inv[:, j, :3, :3], origin) + inv[:, j, None, :3, 3]
+            d = torch.einsum('nij,nsj->nsi', inv[:, j, :3, :3], directions)
+            coverage, depth, hit = soft_hit(o, d, kind, scale, return_hit=True)
+            shown = states[eid]['shown'][frames, None] & valid
+            alpha.append(coverage*shown)
+            depths.append(torch.where(hit & shown, depth, torch.inf))
+        return torch.stack(alpha).amax(0), torch.stack(depths).amin(0)
+
+    sampled_pairs = {}
+    for owner, target in targets.items():
+        pairs = {}
+        for other in entities:
+            if other == owner or (owner not in adjustable and other not in adjustable):
+                continue
+            if other in adjustable:
+                pairs[other] = None
+            else:
+                _, fixed_depth = sample_entity(initial[other], other, *target)
+                if torch.isfinite(fixed_depth).any():
+                    pairs[other] = fixed_depth.detach()
+        sampled_pairs[owner] = pairs
 
     def objective(allmat):
         zero = next(iter(allmat.values())).sum()*0
@@ -459,43 +461,20 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 continuous = shown[:-2] & shown[1:-1] & shown[2:]
                 acceleration = torch.diff(s['basis'] @ s['delta'], n=2, dim=0).square().mean(-1)
                 smooth = smooth + (acceleration*continuous).sum()/continuous.sum().clamp_min(1)
-        cached = {}
+        for owner, (frames, directions, origin, valid) in targets.items():
+            owner_alpha, owner_depth = sample_entity(allmat[owner], owner, frames, origin, directions, valid)
+            if owner in adjustable:
+                # Coverage is a separate residual and cannot be traded away by
+                # simply dropping a projected competitor from an ordinal term.
+                visibility = visibility + ((1-owner_alpha).square()*valid).sum()/valid.sum()
+            for other, fixed_depth in sampled_pairs[owner].items():
+                other_depth = fixed_depth
+                if other_depth is None:
+                    _, other_depth = sample_entity(allmat[other], other, frames, origin, directions, valid)
+                depth_order = depth_order + ordinal_residual(owner_depth, other_depth, valid, scale)
         for rel, gate in relations:
             kind = rel['kind'];eid = rel['subject']
-            if kind in ('semantic', 'traverses', 'in_front_of'):
-                continue
-            if kind in ('visible', 'occludes'):
-                target_key = id(rel) if 'source_regions' in rel else eid
-                target = targets[target_key]
-                if target_key not in cached:
-                    cached[target_key] = ray_layers(allmat, target)
-                aa, zz, owners = cached[target_key]
-                indices = [j for j, owner in enumerate(owners) if owner == eid]
-                visible = zero + torch.zeros_like(aa[0])
-                for j in indices:
-                    trans = torch.ones_like(aa[j])
-                    for k, owner in enumerate(owners):
-                        if owner == eid or (kind == 'occludes' and owner != rel['object']):
-                            continue
-                        front = torch.sigmoid((zz[j]-zz[k])/(scale*.005))
-                        trans = trans * (1-aa[k]*front)
-                    visible = visible + aa[j]*trans
-                active = target['valid'] & gate[:, None]
-                per_frame = ((1-visible.clamp(0, 1)).square()*active).sum(-1)/active.sum(-1).clamp_min(1)
-                known = active.any(-1)
-                visibility = visibility + (per_frame*known).sum()/known.sum().clamp_min(1)
-                # A fully hidden object saturates soft compositing. A normalized
-                # depth residual on the SAME fixed source rays supplies a usable
-                # gradient, without inventing global center-depth order.
-                own_z = torch.where(aa[indices].detach() > .5, zz[indices], torch.full_like(zz[indices], 1e4)).min(0).values
-                depth_active = active & (own_z < 1e3)
-                own_z = torch.where(depth_active, own_z, 0.)
-                for k, owner in enumerate(owners):
-                    if owner == eid or (kind == 'occludes' and owner != rel['object']):
-                        continue
-                    violation = torch.relu((own_z-zz[k])/scale+.005).square()*aa[k]
-                    depth_order = depth_order + (violation*depth_active).sum()/active.sum().clamp_min(1)
-            elif kind == 'above':
+            if kind == 'above':
                 bottom = (vertices(allmat[eid])*up).sum(-1).amin((1, 2))
                 top = (vertices(allmat[rel['object']])*up).sum(-1).amax((1, 2))
                 # Above/on is an inequality, never exact support or hidden hand contact.
@@ -577,7 +556,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             e['parts'][0]['canonical_to_entity'] = part.tolist()
         changes[eid] = dict(max_root_displacement=float(np.linalg.norm(movement, axis=-1).max()), extent_factors=factor.tolist(), shared_scale=float(log_scale.exp()))
     result['interaction_refinement'] = dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
-        scope='Source-positive group visibility with whole-part image priors and optional declared part support; articulated shape/joints unchanged', automatic_acceptance=False)
+        scope='Source ownership and ordinal depth on overlapping projections with whole-part image priors', automatic_acceptance=False)
     passage_reports = []
     for eid, name, idx, target, passage in traversal_fit:
         entity = next(e for e in result['entities'] if e['id'] == eid)
@@ -604,7 +583,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     write_json(p/'report.json', dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
         producer=reference(__file__), output_scene=reference(p/'scene.json'), steps=steps, seconds=time.monotonic()-start,
         history=history, changes=changes, best_loss=best_loss, passages=passage_reports, foreground=foreground_reports,
-        visibility_subjects=sorted(visible_gates),
+        visibility_subjects=sorted(targets),
         weights=dict(whole_part_relative_projection=10, source_visibility=1, ray_depth_order=10, foreground=40, above=10, support=10, minimum_change=.1, temporal=.2),
         scope='Agent relations remain hypotheses; fixed visible source pixels; part-relative projection prior preserves small/distant objects; no contact/ownership event inferred from omitted arms',
         metrics_role='advisory_only', automatic_acceptance=False))
