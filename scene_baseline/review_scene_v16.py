@@ -17,6 +17,7 @@ def evaluate(scene_path,width=160,frames=None,interaction_path=None):
     document=read_json(path) if path is not None else {}
     relations=[r for group in document.get('groups',[]) for phase in group['phases'] for r in phase['relations']]
     visible=source_owners(masks,ids,relations)
+    region_only=sorted(set(visible)-set(ids))
     ids=list(visible)
     rendered_ids=list(dict.fromkeys([*ids, *(e['id'] for e in s['entities'])]))
     index={eid:i for i,eid in enumerate(rendered_ids)}
@@ -49,7 +50,9 @@ def evaluate(scene_path,width=160,frames=None,interaction_path=None):
             for j,(im,label) in enumerate([(rgb,'source'),(white,'geometry'),(Image.fromarray(inst),'instance ownership')]):b.paste(im,(j*width,22));d.text((j*width+3,3),f'{label} f{t}',fill='white')
             panels.append(np.asarray(b))
     means={eid:{key:float(np.mean([r[key] for r in rows if r['entity']==eid])) for key in ['coverage','iou','area_ratio']} for eid in ids if any(r['entity']==eid for r in rows)}
-    return dict(scene=reference(scene_path),per_entity=means,frames=rows,pixel_ownership_errors=pairs,scope='Same-source predicted masks, not independent truth. Ownership is checked only where the owner has amodal proxy support; full-mask coverage and omitted geometry remain separate evidence.'),panels
+    return dict(scene=reference(scene_path),per_entity=means,frames=rows,pixel_ownership_errors=pairs,
+                region_only_entities=region_only,
+                scope='Same-source evidence. Structural regions measure local ownership; instance masks support whole-image coverage.'),panels
 
 
 def review(before,after,out,width=160):
@@ -62,7 +65,7 @@ def review(before,after,out,width=160):
     issues=[]
     for e in cs['entities']:
         eid=e['id'];v=c['per_entity'].get(eid);old=b['per_entity'].get(eid)
-        if not v:continue
+        if not v or eid in c['region_only_entities']:continue
         human=e.get('deformation',{}).get('joint_names')==['knee','waist'] or e.get('observation_contract',{}).get('silhouette_mode')=='partial'
         if not human and (v['coverage']<.65 or v['iou']<.45):issues.append(dict(entity=eid,issue='insufficient_observed_occupancy',actions=['review segmentation and visibility','revise topology or initialization','refit with same generic optimizer']))
         if old and v['iou']<old['iou']-.03:issues.append(dict(entity=eid,issue='visible_iou_regressed',before=old['iou'],after=v['iou']))
