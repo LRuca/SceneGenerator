@@ -10,6 +10,8 @@ from .temporal_occupancy import _sparsity, project, visible_spans
 
 
 def validate_pose(spec, shown):
+    if 'front_axis' in spec and spec['front_axis'] not in ('+x', '-x', '+y', '-y', '+z', '-z'):
+        raise ValueError('Rigid front axis must be a signed local axis')
     keys = spec.get('keys', [])
     frames = [key['frame'] for key in keys]
     if (not frames or frames != sorted(set(frames))
@@ -107,6 +109,8 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown):
     shape, roots, bases = decode(fit.x)
     rotations = np.broadcast_to(rotation, (len(shown), 3, 3)).copy()
     seed = centers.copy()
+    orientation_source = np.full(len(shown), "initial", dtype=object)
+    orientation_source[~shown] = "unseen"
     for span in visible_spans(shown):
         indices = np.arange(span.start, span.stop)
         keep = (frames >= span.start) & (frames < span.stop)
@@ -115,6 +119,9 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown):
         ts = frames[keep]
         rotations[span] = bases[keep][0] if len(ts) == 1 else Slerp(
             ts, Rotation.from_matrix(bases[keep]))(np.clip(indices, ts[0], ts[-1])).as_matrix()
+        orientation_source[indices] = "held_key"
+        orientation_source[ts[0]:ts[-1]+1] = "interpolated"
+        orientation_source[ts] = "source_key"
         delta = roots[keep] - centers[ts]
         seed[span] += np.stack([np.interp(indices, ts, axis) for axis in delta.T], axis=1)
 
@@ -151,6 +158,7 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown):
     return result, shape, rotations, dict(
         policy='shared rigid dimensions, visible landmark reprojection and visible-span SO(3) interpolation',
         keyframes=frames.tolist(), key_rms_px=errors, evaluations=fit.nfev,
+        orientation_source=orientation_source.tolist(),
         translation_evaluations=tracking.nfev,
         unkeyed_visible_spans=[span.start for span in visible_spans(shown)
                                if not np.any((frames >= span.start) & (frames < span.stop))])
