@@ -14,6 +14,33 @@ from scene_baseline.geometry import box_matrix, scene_parts, render_parts
 
 
 class InteractionTests(unittest.TestCase):
+    def test_structural_source_region_and_instance_masks_share_exclusive_ownership(self):
+        from scene_baseline.ownership_evidence import source_owners
+
+        masks = np.zeros((1, 2, 10, 10), dtype=bool)
+        masks[0, :, 2:6, 2:6] = True
+        relation = dict(subject='partition', source_regions=[
+            dict(frame=1, polygon=[[.4, .4], [.9, .4], [.9, .9], [.4, .9]]),
+        ])
+        visible = source_owners(masks, ['actor'], [relation])
+        self.assertTrue(visible['actor'][0, 5, 5])
+        self.assertFalse(visible['actor'][1, 5, 5])
+        self.assertFalse(visible['partition'][1, 5, 5])
+        self.assertTrue(visible['partition'][1, 8, 8])
+        self.assertFalse(visible['partition'][0].any())
+
+    def test_ordinal_residual_only_uses_overlapping_source_rays(self):
+        import torch
+        from scene_baseline.source_visibility_constraints import ordinal_residual
+
+        owner = torch.tensor([3., 2., 3., 3.], requires_grad=True)
+        other = torch.tensor([2., 3., torch.inf, 2.], requires_grad=True)
+        evidence = torch.tensor([True, True, True, False])
+        ordinal_residual(owner, other, evidence, 1.).backward()
+        self.assertGreater(owner.grad[0], 0.)
+        torch.testing.assert_close(owner.grad[1:], torch.zeros(3))
+        torch.testing.assert_close(other.grad, -owner.grad)
+
     def test_traversal_preserves_identity_and_crosses_at_the_observed_key(self):
         from scene_baseline.interaction_refinement import seed_traversal
 
@@ -136,6 +163,7 @@ class InteractionTests(unittest.TestCase):
             report = json.loads((args[-1]/'report.json').read_text())
             self.assertEqual(report['visibility_subjects'], ['parcel'])
             factor = report['changes']['parcel']['shared_scale']
+            self.assertEqual(factor, 1.0)
             expected = np.array(original['entities'][0]['parts'][0]['canonical_to_entity'])
             expected[:3] *= factor
             np.testing.assert_allclose(corrected['entities'][0]['parts'][0]['canonical_to_entity'], expected)
@@ -146,6 +174,10 @@ class InteractionTests(unittest.TestCase):
             scene, a, masks, doc, args = self.fixture(Path(folder))
             wall = scene['entities'][1]
             wall['initialization'] = dict(representation='layout_surface', role='wall')
+            doc['groups'][0]['members'][0].update(
+                adjust=['root', 'shared_scale'],
+                scale_evidence='The measured width at the observed front surface supports a smaller parcel.',
+            )
             doc['groups'][0]['members'][1]['adjust'] = []
             doc['groups'][0]['phases'][0]['relations'] = [dict(
                 kind='in_front_of', subject='parcel', object='counter', basis='observed',
