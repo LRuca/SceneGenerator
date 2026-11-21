@@ -30,7 +30,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         print('AGENT REVIEW REQUIRED',out,flush=True)
     passage_ids = set()
     wall_ids = set()
-    entity_ids = {e['id'] for e in recipe['scene_plan']['entities']}
+    entity_ids = {e['id'] for e in recipe.get('scene_plan', {}).get('entities', [])}
     if structure_hypotheses:
         supplied=Path(structure_hypotheses).read_bytes();saved_structure=out/'structure_hypotheses.json'
         if saved_structure.exists() and saved_structure.read_bytes()!=supplied:raise ValueError('Structure hypotheses changed; use a new revision')
