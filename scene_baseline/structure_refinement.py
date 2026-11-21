@@ -38,13 +38,18 @@ def validate(doc, geometry, source_video, shape, entity_ids):
                     or np.any((uv < 0) | (uv > 1)) or np.linalg.norm(uv[1]-uv[0]) < 1e-6):
                 raise ValueError('Vertical line needs two distinct visible source points')
     names = []
-    layout_names = {p['id'] for p in doc.get('layout', [])}
+    layout_names = {p['id'] for p in doc.get('layout', []) if p.get('mode', 'solid') == 'solid'}
     for plane in doc.get('layout', []):
         names.append(plane['id'])
         if plane['id'] in entity_ids or plane.get('role') not in ('ground', 'wall', 'ceiling', 'surface'):
             raise ValueError('Layout identity or plane role')
         if not plane.get('evidence') or not plane.get('regions'):
             raise ValueError('Layout needs visible source regions')
+        mode = plane.get('mode', 'solid')
+        if mode not in ('solid', 'perspective'):
+            raise ValueError('Unknown layout mode')
+        if mode == 'perspective' and (plane.get('components') or plane.get('openings')):
+            raise ValueError('Physical components and openings require a solid layout')
         for region in plane['regions']:
             polygon = np.asarray(region['polygon'], float)
             if type(region['frame']) is not int or not 0 <= region['frame'] < n or polygon.ndim != 2 or polygon.shape[1] != 2 or len(polygon) < 3 or not np.isfinite(polygon).all():
@@ -79,7 +84,8 @@ def validate(doc, geometry, source_video, shape, entity_ids):
     for gap in doc.get('ground_passages', []):
         names.append(gap['id'])
         validate_passage_views(gap, n, 2)
-        if gap['ground'] not in {p['id'] for p in doc.get('layout', []) if p['role'] == 'ground'}:
+        if gap['ground'] not in {p['id'] for p in doc.get('layout', [])
+                                 if p['role'] == 'ground' and p['id'] in layout_names}:
             raise ValueError('A ground passage requires a fitted ground plane')
     shapes = doc.get('shapes', [])
     ids = [s['entity'] for s in shapes]
@@ -632,14 +638,25 @@ def refine(scene_path, hypothesis_path, source_video, out):
         vertical, camera_report['source_vertical'] = source_vertical(doc['camera']['vertical_edges'], a, initial_up)
     up=initial_up if vertical is None else vertical
     scene['ground_normal']=up.tolist()
-    layouts=[];plane_reports=[];passages={}
+    layouts=[];plane_reports=[];passages={};perspective=[]
+    ordered = sorted(doc.get('layout', []), key=lambda spec: spec['role'] != 'ground')
+    solids = [spec for spec in ordered if spec.get('mode', 'solid') == 'solid']
     # Ground supplies a common vertical; walls may be constrained perpendicular.
-    for spec in sorted(doc.get('layout',[]),key=lambda s:s['role']!='ground'):
+    for spec in solids:
         entity,normal,report=layout_surface(spec,a,excluded,up,binding,vertical=vertical)
         if spec['role']=='ground':
             up=normal;scene['ground_normal']=up.tolist()
         layouts.append(entity);plane_reports.append(report)
-    for spec, entity in zip(sorted(doc.get('layout', []), key=lambda s:s['role']!='ground'), layouts):
+    for spec in ordered:
+        if spec.get('mode') != 'perspective':
+            continue
+        entity, _, report = layout_surface(spec, a, excluded, up, binding, vertical=vertical)
+        pose = np.asarray(entity['entity_to_world'][0]) @ np.asarray(entity['parts'][0]['canonical_to_entity'])
+        corners = np.array([[-.5,.5,0],[.5,.5,0],[.5,-.5,0],[-.5,-.5,0]])
+        world = corners @ pose[:3, :3].T + pose[:3, 3]
+        perspective.append(dict(id=spec['id'], outline=world.tolist(), evidence=spec['evidence']))
+        plane_reports.append(dict(report, mode='perspective'))
+    for spec, entity in zip(solids, layouts):
         surface = np.asarray(entity['parts'][0]['canonical_to_entity'])
         if spec.get('openings'):
             passages.update(cut_wall_openings(entity, spec['openings'], a, up))
@@ -714,6 +731,8 @@ def refine(scene_path, hypothesis_path, source_video, out):
         replacements[eid] = fitted
         shape_reports.append(report)
     scene['entities']=[replacements.pop(e['id'],e) for e in scene['entities']]+layouts+list(replacements.values())
+    if perspective:
+        scene['perspective_references'] = perspective
     if passages:
         scene['passages'] = passages
     scene['structure_hypotheses']=binding

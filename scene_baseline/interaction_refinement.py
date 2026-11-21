@@ -14,6 +14,30 @@ SCHEMA = 'scene_baseline.interaction_hypotheses.v1'
 KINDS = {'visible', 'above', 'occludes', 'supported_by', 'traverses', 'in_front_of', 'semantic'}
 
 
+def visible_owner_residual(owner_alpha, owner_depth, layers, evidence, scale):
+    """Combine lost coverage and the most opaque nearer entity on each source ray."""
+    owner_hit = torch.isfinite(owner_depth)
+    nearest = torch.full_like(owner_depth, torch.inf)
+    blocker = torch.zeros_like(owner_alpha)
+    owner = torch.where(owner_hit, owner_depth, 0.)
+    for alpha, depth in layers:
+        hit = torch.isfinite(depth)
+        other = torch.where(hit, depth, 0.)
+        # Broad enough to supply gradients on both sides of a contact.
+        front = torch.sigmoid((owner-other)/(scale*.02))
+        blocker = torch.maximum(blocker, alpha*front*(hit & owner_hit))
+        nearest = torch.minimum(nearest, depth)
+    # Near the silhouette use the soft approximation for the gradient. For a
+    # definite miss or a covered ray, keep the same ownership as the renderer.
+    soft_visible = owner_alpha*(1-blocker)
+    hard_visible = (owner_hit & (owner_depth <= nearest)).to(owner_alpha.dtype)
+    error = 1-soft_visible
+    exact = (1-hard_visible)
+    surrogate = error.square()
+    raster_loss = ((exact + (surrogate-surrogate.detach()))*evidence).sum()/evidence.sum().clamp_min(1)
+    return raster_loss, nearest
+
+
 def validate(document, recipe_path, source_video, geometry, entity_ids, n, passage_ids=(), wall_ids=()):
     if document.get('schema') != SCHEMA:
         raise ValueError('Unknown interaction hypothesis schema')
@@ -360,34 +384,30 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         if not active.any():
             continue
         pose = np.asarray(entities[wall]['entity_to_world'][0])
-        normal, center = f(pose[:3, 2]), f(pose[:3, 3])
-        side = torch.where((camera_origins-center) @ normal >= 0, 1., -1.)
-        wall_constraints.append((rel, active, normal, side))
+        basis, center = f(pose[:3, :3]), f(pose[:3, 3])
+        side = torch.where((camera_origins-center) @ basis[:, 2] >= 0, 1., -1.)
+        wall_constraints.append((rel, active, basis, side))
 
-    def wall_clearance(allmat, rel, normal, side):
-        subject = vertices(allmat[rel['subject']]) @ normal
-        wall = vertices(allmat[rel['object']]) @ normal
-        return (subject*side[:, None, None]).amin((1, 2)) - (wall*side[:, None, None]).amax((1, 2))
+    def wall_clearance(allmat, rel, basis, side):
+        subject = vertices(allmat[rel['subject']]) @ basis
+        wall = vertices(allmat[rel['object']]) @ basis
+        subject_lo, subject_hi = subject.amin(2), subject.amax(2)
+        wall_lo, wall_hi = wall.amin(2), wall.amax(2)
+        lateral = torch.maximum(subject_lo[:, :, None, :2]-wall_hi[:, None, :, :2],
+                                wall_lo[:, None, :, :2]-subject_hi[:, :, None, :2]).amax(-1)
+        depth = ((subject[..., 2]*side[:, None, None]).amin(2)[:, :, None] -
+                 (wall[..., 2]*side[:, None, None]).amax(2)[:, None, :])
+        return torch.maximum(lateral, depth).amin((1, 2))
 
     source_relations = [rel for rel, _ in relations if rel.get('source_regions')]
     owner_masks = source_owners(masks, ids, source_relations)
     adjustable = {eid for eid, adjust in freedoms.items() if adjust}
-    visibility_gates = {}
-    for eid in owner_masks.keys() & entities.keys():
-        if eid in adjustable:
-            visibility_gates[eid] = states[eid]['shown']
-    for rel, gate in relations:
-        if rel['kind'] not in ('visible', 'occludes') or rel['subject'] not in owner_masks:
-            continue
-        eid = rel['subject']
-        visibility_gates[eid] = visibility_gates.get(eid, False) | gate
     targets = {}
     for eid, mask in owner_masks.items():
         if eid not in states:
             continue
         # Fixed foreground observations can constrain a moving blocker too.
-        gate = visibility_gates.get(eid, states[eid]['shown'])
-        mask = mask & (gate & states[eid]['shown']).cpu().numpy()[:, None, None]
+        mask = mask & states[eid]['shown'].cpu().numpy()[:, None, None]
         if entities[eid].get('observation_contract', {}).get('silhouette_mode') == 'partial' or (
                 entities[eid].get('initialization', {}).get('representation') == 'two_hinge_human'):
             for t in np.flatnonzero(mask.any(axis=(1, 2))):
@@ -432,15 +452,15 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             if other in adjustable:
                 pairs[other] = None
             else:
-                _, fixed_depth = sample_entity(initial[other], other, *target)
+                fixed_alpha, fixed_depth = sample_entity(initial[other], other, *target)
                 if torch.isfinite(fixed_depth).any():
-                    pairs[other] = fixed_depth.detach()
+                    pairs[other] = (fixed_alpha.detach(), fixed_depth.detach())
         sampled_pairs[owner] = pairs
 
     def objective(allmat):
         zero = next(iter(allmat.values())).sum()*0
         occupancy = zero; prior = zero; smooth = zero; relation_loss = zero; visibility = zero; depth_order = zero
-        for eid in freedoms:
+        for eid in adjustable:
             uv = project(vertices(allmat[eid]))
             # Preserve every projected part envelope; human silhouette lacks arms.
             lo, hi = uv.min(-2).values, uv.max(-2).values
@@ -462,16 +482,18 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 acceleration = torch.diff(s['basis'] @ s['delta'], n=2, dim=0).square().mean(-1)
                 smooth = smooth + (acceleration*continuous).sum()/continuous.sum().clamp_min(1)
         for owner, (frames, directions, origin, valid) in targets.items():
+            pairs = sampled_pairs[owner]
+            if owner not in adjustable and not pairs:
+                continue
             owner_alpha, owner_depth = sample_entity(allmat[owner], owner, frames, origin, directions, valid)
+            layers = [cached if cached is not None else sample_entity(allmat[other], other, frames, origin, directions, valid)
+                      for other, cached in pairs.items()]
+            ray_loss, nearest = visible_owner_residual(owner_alpha, owner_depth, layers, valid, scale)
+            visibility = visibility + ray_loss
             if owner in adjustable:
-                # Coverage is a separate residual and cannot be traded away by
-                # simply dropping a projected competitor from an ordinal term.
+                # Keep an attraction to the source ray even behind a blocker.
                 visibility = visibility + ((1-owner_alpha).square()*valid).sum()/valid.sum()
-            for other, fixed_depth in sampled_pairs[owner].items():
-                other_depth = fixed_depth
-                if other_depth is None:
-                    _, other_depth = sample_entity(allmat[other], other, frames, origin, directions, valid)
-                depth_order = depth_order + ordinal_residual(owner_depth, other_depth, valid, scale)
+            depth_order = depth_order + ordinal_residual(owner_depth, nearest, valid, scale)
         for rel, gate in relations:
             kind = rel['kind'];eid = rel['subject']
             if kind == 'above':
@@ -501,10 +523,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             # Keep the displacement near the source-grounded passage seed.
             traversal = traversal + (delta/passage['width']).square().mean()
         foreground_loss = zero
-        for rel, active, normal, side in wall_constraints:
-            gap = wall_clearance(allmat, rel, normal, side)[active]/scale
-            foreground_loss = foreground_loss + torch.relu(.01-gap).square().mean()
-        total = 10*occupancy + visibility + 10*depth_order + 10*relation_loss + 10*support + 10*traversal + 40*foreground_loss + .1*prior + .2*smooth
+        for rel, active, basis, side in wall_constraints:
+            gap = wall_clearance(allmat, rel, basis, side)[active]/scale
+            error = torch.relu(.01-gap).square()
+            foreground_loss = foreground_loss + error.mean() + error.amax()
+        total = 10*occupancy + 2*visibility + 10*depth_order + 10*relation_loss + 10*support + 10*traversal + 40*foreground_loss + .1*prior + .2*smooth
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
                            above=relation_loss, support=support, traversal=traversal, foreground=foreground_loss, prior=prior, smooth=smooth)
 
@@ -556,7 +579,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             e['parts'][0]['canonical_to_entity'] = part.tolist()
         changes[eid] = dict(max_root_displacement=float(np.linalg.norm(movement, axis=-1).max()), extent_factors=factor.tolist(), shared_scale=float(log_scale.exp()))
     result['interaction_refinement'] = dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
-        scope='Source ownership and ordinal depth on overlapping projections with whole-part image priors', automatic_acceptance=False)
+        scope='Source ray visibility with whole-part image priors and nearest-surface depth order', automatic_acceptance=False)
     passage_reports = []
     for eid, name, idx, target, passage in traversal_fit:
         entity = next(e for e in result['entities'] if e['id'] == eid)
@@ -574,9 +597,10 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         foreground_reports = [
             dict(subject=rel['subject'], object=rel['object'], frames=torch.where(active)[0].tolist(),
                  evidence_frames=rel['evidence_frames'],
-                 minimum_clearance_before=float(wall_clearance(initial, rel, normal, side)[active].min()),
-                 minimum_clearance_after=float(wall_clearance(fitted, rel, normal, side)[active].min()))
-            for rel, active, normal, side in wall_constraints
+                 minimum_clearance_before=float(wall_clearance(initial, rel, basis, side)[active].min()),
+                 minimum_clearance_after=float(wall_clearance(fitted, rel, basis, side)[active].min()),
+                 penetration_frames=torch.where(active & (wall_clearance(fitted, rel, basis, side)<0))[0].tolist())
+            for rel, active, basis, side in wall_constraints
         ]
     validate_scene(result, n)
     write_json(p/'scene.json', result)
@@ -584,7 +608,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         producer=reference(__file__), output_scene=reference(p/'scene.json'), steps=steps, seconds=time.monotonic()-start,
         history=history, changes=changes, best_loss=best_loss, passages=passage_reports, foreground=foreground_reports,
         visibility_subjects=sorted(targets),
-        weights=dict(whole_part_relative_projection=10, source_visibility=1, ray_depth_order=10, foreground=40, above=10, support=10, minimum_change=.1, temporal=.2),
+        weights=dict(whole_part_relative_projection=10, source_visibility=2, ray_depth_order=10, foreground=40, above=10, support=10, minimum_change=.1, temporal=.2),
         scope='Agent relations remain hypotheses; fixed visible source pixels; part-relative projection prior preserves small/distant objects; no contact/ownership event inferred from omitted arms',
         metrics_role='advisory_only', automatic_acceptance=False))
     return p/'scene.json'

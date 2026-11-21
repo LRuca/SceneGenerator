@@ -42,8 +42,9 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
                                        geometry['depth'].shape,entity_ids)
         passage_ids.update(g['id'] for g in structure.get('ground_passages', []))
         passage_ids.update(g['id'] for p in structure.get('layout', []) for g in p.get('openings', []))
-        wall_ids.update(p['id'] for p in structure.get('layout', []) if p['role'] == 'wall')
-        entity_ids.update(p['id'] for p in structure.get('layout', []))
+        solids = [p for p in structure.get('layout', []) if p.get('mode', 'solid') == 'solid']
+        wall_ids.update(p['id'] for p in solids if p['role'] == 'wall')
+        entity_ids.update(p['id'] for p in solids)
         entity_ids.update(p['entity'] for p in structure.get('shapes', []))
     if interaction_hypotheses:
         supplied=Path(interaction_hypotheses).read_bytes();saved_interactions=out/'interaction_hypotheses.json'

@@ -46,6 +46,24 @@ def facing_review_crop(rgb, identity, labels, parts, observed, group, t):
     return row
 
 
+def perspective_pixels(references, K, c2w, labels):
+    """Project world outlines, leaving every solid pixel to its depth owner."""
+    h, w = labels.shape
+    mask = Image.new('1', (w, h))
+    draw = ImageDraw.Draw(mask)
+    camera = np.linalg.inv(c2w)
+    for ref in references:
+        outline = np.asarray(ref['outline'])
+        xyz = outline @ camera[:3, :3].T + camera[:3, 3]
+        for start, end in zip(xyz, np.roll(xyz, -1, axis=0)):
+            if min(start[2], end[2]) <= 1e-6:
+                continue
+            projected = np.stack([start, end]) @ K.T
+            points = projected[:, :2] / projected[:, 2:]
+            draw.line([tuple(point) for point in points], fill=1)
+    return np.asarray(mask) & (labels < 0)
+
+
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--scene',required=True);ap.add_argument('--out',required=True);ap.add_argument('--width',type=int,default=256);ap.add_argument('--keyframes',action='store_true');args=ap.parse_args()
     s,m,a=load_scene(args.scene);p=new_run(args.out);n,H,W=a['depth'].shape;w=args.width;h=round(w*H/W)
@@ -83,6 +101,9 @@ def main():
         pure=lit_render(parts,K[t],camera,h,w,s['ground_normal'],light_right=a['c2w'][0,:3,0])
         identity=lit_render(parts,K[t],camera,h,w,s['ground_normal'],colors,light_right=a['c2w'][0,:3,0],materials=materials)
         depth,labels=render_parts(parts,K[t],camera,h,w)
+        if s.get('perspective_references'):
+            guides = perspective_pixels(s['perspective_references'], K[t], camera, labels)
+            pure[guides] = identity[guides] = [116, 122, 132]
         pix={e['id']:int(sum(np.count_nonzero(labels==j) for j,part in enumerate(parts) if part['entity_id']==e['id'])) for e in s['entities']}
         diagnostics.append(dict(frame=int(t),visible_pixels=pix))
         rgb=np.asarray(Image.fromarray((a['rgb'][t]*255).astype('uint8')).resize((w,h)))
@@ -122,7 +143,7 @@ def main():
         focus = sorted(list(dict.fromkeys(flagged))[:8])
         if focus:
             Image.fromarray(np.concatenate([panels[t] for t in focus], axis=0)).save(p/'visibility_contact.jpg')
-    write_json(p/'render_review.json',dict(scene=reference(args.scene),frames=diagnostics,colors=colors,materials=materials,style_policy=POLICY if styles else 'legacy_motion_palette',automatic_acceptance=False,conditioning_video_contains_annotations=False,source_fps=float(fps),source_duration_s=float(a['times_s'][-1]-a['times_s'][0]+1/fps),source_times_s=a['times_s'].tolist()))
+    write_json(p/'render_review.json',dict(scene=reference(args.scene),frames=diagnostics,colors=colors,materials=materials,style_policy=POLICY if styles else 'legacy_motion_palette',automatic_acceptance=False,conditioning_video_contains_annotations=False,perspective_reference_ids=[r['id'] for r in s.get('perspective_references',[])],source_fps=float(fps),source_duration_s=float(a['times_s'][-1]-a['times_s'][0]+1/fps),source_times_s=a['times_s'].tolist()))
     print('RENDERED',p,flush=True)
 
 
