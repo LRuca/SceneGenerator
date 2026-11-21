@@ -4,6 +4,8 @@ from scene_baseline.geometry import render_parts,rays,ray_interval
 def render(parts,K,c2w,h,w,up,colors=None,light_right=None,materials=None):
     depth,labels=render_parts(parts,K,c2w,h,w);origin,dirs=rays(K,c2w,h,w)
     hit=np.flatnonzero(np.isfinite(depth.ravel()));world=origin+dirs[hit]*depth.ravel()[hit,None]
+    if not len(hit):
+        return np.broadcast_to(np.array([43,48,57], dtype=np.uint8), (h,w,3)).copy()
     normals=np.zeros_like(world);owner=labels.ravel()[hit]
     for j,p in enumerate(parts):
         ids=np.flatnonzero(owner==j)

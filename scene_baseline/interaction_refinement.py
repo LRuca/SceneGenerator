@@ -457,9 +457,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     pairs[other] = (fixed_alpha.detach(), fixed_depth.detach())
         sampled_pairs[owner] = pairs
 
+    initial_ownership_loss = {}
+
     def objective(allmat):
         zero = next(iter(allmat.values())).sum()*0
         occupancy = zero; prior = zero; smooth = zero; relation_loss = zero; visibility = zero; depth_order = zero
+        ownership_regression = zero
         for eid in adjustable:
             uv = project(vertices(allmat[eid]))
             # Preserve every projected part envelope; human silhouette lacks arms.
@@ -490,6 +493,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                       for other, cached in pairs.items()]
             ray_loss, nearest = visible_owner_residual(owner_alpha, owner_depth, layers, valid, scale)
             visibility = visibility + ray_loss
+            baseline = initial_ownership_loss.setdefault(owner, ray_loss.detach())
+            ownership_regression = ownership_regression + torch.relu(ray_loss-baseline)
             if owner in adjustable:
                 # Keep an attraction to the source ray even behind a blocker.
                 visibility = visibility + ((1-owner_alpha).square()*valid).sum()/valid.sum()
@@ -527,9 +532,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             gap = wall_clearance(allmat, rel, basis, side)[active]/scale
             error = torch.relu(.01-gap).square()
             foreground_loss = foreground_loss + error.mean() + error.amax()
-        total = 10*occupancy + 2*visibility + 10*depth_order + 10*relation_loss + 10*support + 10*traversal + 40*foreground_loss + .1*prior + .2*smooth
+        total = (10*occupancy + 2*visibility + 4*ownership_regression + 10*depth_order + 10*relation_loss
+                 + 10*support + 10*traversal + 40*foreground_loss + .1*prior + .2*smooth)
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
-                           above=relation_loss, support=support, traversal=traversal, foreground=foreground_loss, prior=prior, smooth=smooth)
+                           ownership_regression=ownership_regression, above=relation_loss, support=support,
+                           traversal=traversal, foreground=foreground_loss, prior=prior, smooth=smooth)
 
     optimizer = torch.optim.Adam(parameters, lr=.01)
     history = []; best = None; best_loss = float('inf')
@@ -608,7 +615,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         producer=reference(__file__), output_scene=reference(p/'scene.json'), steps=steps, seconds=time.monotonic()-start,
         history=history, changes=changes, best_loss=best_loss, passages=passage_reports, foreground=foreground_reports,
         visibility_subjects=sorted(targets),
-        weights=dict(whole_part_relative_projection=10, source_visibility=2, ray_depth_order=10, foreground=40, above=10, support=10, minimum_change=.1, temporal=.2),
+        weights=dict(whole_part_relative_projection=10, source_visibility=2, ownership_regression=4,
+                     ray_depth_order=10, foreground=40, above=10, support=10, minimum_change=.1, temporal=.2),
         scope='Agent relations remain hypotheses; fixed visible source pixels; part-relative projection prior preserves small/distant objects; no contact/ownership event inferred from omitted arms',
         metrics_role='advisory_only', automatic_acceptance=False))
     return p/'scene.json'

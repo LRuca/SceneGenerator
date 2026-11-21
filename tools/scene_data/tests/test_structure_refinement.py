@@ -21,6 +21,19 @@ def cameras(moving=False):
 
 
 class StructureTests(unittest.TestCase):
+    def test_perspective_guides_move_with_camera_without_covering_solids(self):
+        from scene_baseline.render_proxy import perspective_pixels
+
+        a = cameras(moving=True)
+        references = [dict(outline=[[-1,-.5,3.], [1,-.5,3.], [1,.5,3.], [-1,.5,3.]])]
+        labels = np.full((96,128), -1)
+        labels[:, 50:78] = 0
+        first, last = [perspective_pixels(references, a['K'][t], a['c2w'][t], labels) for t in (0,4)]
+        self.assertTrue(first.any())
+        self.assertFalse(first[:, 50:78].any())
+        self.assertFalse(last[:, 50:78].any())
+        self.assertFalse(np.array_equal(first, last))
+
     def test_wall_opening_remains_empty_under_two_camera_views(self):
         a = cameras(moving=True)
         up = np.array([0., -1., 0.])

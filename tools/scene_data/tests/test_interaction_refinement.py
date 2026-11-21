@@ -14,6 +14,21 @@ from scene_baseline.geometry import box_matrix, scene_parts, render_parts
 
 
 class InteractionTests(unittest.TestCase):
+    def test_source_ray_counts_a_missing_proxy_and_a_nearer_blocker(self):
+        import torch
+        from scene_baseline.interaction_refinement import visible_owner_residual
+
+        alpha = torch.tensor([.8, .8, .2, .8], requires_grad=True)
+        depth = torch.tensor([3., 2., torch.inf, 3.])
+        other = (torch.tensor([.8, .8, .8, .8]), torch.tensor([2., 3., 2., 2.]))
+        evidence = torch.tensor([True, True, True, False])
+        loss, nearest = visible_owner_residual(alpha, depth, [other], evidence, 1.)
+        self.assertAlmostEqual(float(loss), 2/3)
+        torch.testing.assert_close(nearest, other[1])
+        loss.backward()
+        self.assertLess(alpha.grad[2], 0.)
+        self.assertEqual(alpha.grad[3], 0.)
+
     def test_structural_source_region_and_instance_masks_share_exclusive_ownership(self):
         from scene_baseline.ownership_evidence import source_owners
 
