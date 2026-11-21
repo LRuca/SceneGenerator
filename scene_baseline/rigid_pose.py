@@ -52,6 +52,7 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown):
     scene_scale = np.median(np.linalg.norm(centers[shown] - a['c2w'][shown, :3, 3], axis=1))
     local = [np.asarray([p['local'] for p in key['points']]) for key in keys]
     pixels = [np.asarray([p['uv'] for p in key['points']]) * [w, h] - .5 for key in keys]
+    corners = np.array(list(itertools.product([-.5, .5], repeat=3)))
     size0 = np.asarray(size)
     if 'size_ratio' in spec:
         ratio = np.asarray(spec['size_ratio'])
@@ -90,6 +91,15 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown):
             predicted, depth = image((points * shape) @ basis.T + c, t)
             terms.extend((((predicted - uv) / image_scale).ravel(),
                           np.minimum(depth / scene_scale - .01, 0.)))
+        # The local landmarks can span a small fraction of the object.
+        # Keep the shared dimensions and pose consistent with the full
+        # image envelope while they are still adjustable.
+        offsets = corners * shape
+        for t, c, basis in zip(frames, roots, bases):
+            uv, depth = image(offsets @ basis.T + c, t)
+            envelope = np.r_[uv.min(0), uv.max(0)]
+            terms.extend(((envelope-boxes[t]) / image_scale * .55,
+                          np.minimum(depth / scene_scale - .01, 0.)))
         prior = value[:3] * .015
         if 'size_ratio' in spec:
             prior = np.r_[prior, (value[:3] - value[:3].mean()) * .12]
@@ -125,8 +135,7 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown):
         delta = roots[keep] - centers[ts]
         seed[span] += np.stack([np.interp(indices, ts, axis) for axis in delta.T], axis=1)
 
-    corner = np.array(list(itertools.product([-.5, .5], repeat=3))) * shape
-    offsets = np.einsum('nij,pj->npi', rotations, corner)
+    offsets = np.einsum('nij,pj->npi', rotations, corners * shape)
     weights = np.full(len(shown), .1)
     weights[frames] = 1.5
     smooth = shown[:-2] & shown[1:-1] & shown[2:]
@@ -156,7 +165,7 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown):
     errors = [float(np.sqrt(np.mean((image((p*shape)@r.T + result[t], t)[0]-uv)**2)))
               for t, p, uv, r in zip(frames, local, pixels, bases)]
     return result, shape, rotations, dict(
-        policy='shared rigid dimensions, visible landmark reprojection and visible-span SO(3) interpolation',
+        policy='shared rigid dimensions, full envelope and visible landmark reprojection, visible-span SO(3) interpolation',
         keyframes=frames.tolist(), key_rms_px=errors, evaluations=fit.nfev,
         orientation_source=orientation_source.tolist(), front_axis=spec.get('front_axis'),
         source_points_uv={str(key['frame']): [point['uv'] for point in key['points']] for key in keys},
