@@ -179,67 +179,6 @@ def seed_traversal(roots, a, passage, keys, shown):
     return corrected, idx, target, ratio
 
 
-def align_foreground(scene, camera_poses, relations):
-    """Resolve shared size/depth ambiguity with observed camera-side relations."""
-    from itertools import product
-
-    corners = np.asarray(list(product((-.5, .5), repeat=3)))
-    entities = {entity['id']: entity for entity in scene['entities']}
-    cameras = camera_poses[:, :3, 3]
-    factors, diagnostics = {}, []
-    for (first, last), relation in relations:
-        subject, wall = (entities[relation[key]] for key in ('subject', 'object'))
-        if subject['motion'] != 'rigid' or any(part['kind'] != 'box' for part in subject['parts']):
-            raise ValueError('Foreground relation needs a moving rigid box or box assembly')
-        active = np.flatnonzero(np.asarray(subject['renderable']) & np.asarray(wall['renderable']))
-        active = active[(active >= first) & (active <= last)]
-        if not len(active):
-            continue
-        roots = np.asarray(subject['entity_to_world'])
-        pose = np.asarray(wall['entity_to_world'][0])
-        normal = pose[:3, 2]
-        camera_side = (cameras[active]-pose[:3, 3]) @ normal
-        # A cut wall and its attached details share this normal. Use the
-        # outermost face on the camera side, including projecting window trim.
-        sign = np.where(camera_side >= 0, 1., -1.)
-        wall_vertices = np.concatenate([
-            corners @ np.asarray(part['canonical_to_entity'])[:3, :3].T
-            + np.asarray(part['canonical_to_entity'])[:3, 3] for part in wall['parts']])
-        outer = (sign[:, None]*wall_vertices[:, 2]).max(1)
-        gap = abs(camera_side)-outer
-        if np.any(gap <= 0):
-            raise ValueError('Foreground wall intersects its camera-side reference')
-        local = np.concatenate([
-            corners @ np.asarray(part['canonical_to_entity'])[:3, :3].T
-            + np.asarray(part['canonical_to_entity'])[:3, 3] for part in subject['parts']])
-        world = local @ roots[active, :3, :3].transpose(0, 2, 1) + roots[active, None, :3, 3]
-        toward_wall = (-sign[:, None]*((world-cameras[active, None]) @ normal)).max(1)
-        # A fixed shape factor and the same radial displacement of its root
-        # leave every projected vertex on its original ray. Use the largest
-        # feasible factor across the observed phase and a small clearance.
-        upper = np.divide(.998*gap, toward_wall, out=np.ones_like(gap), where=toward_wall > 0)
-        factor = min(1., float(upper.min()))
-        factors[subject['id']] = min(factors.get(subject['id'], 1.), factor)
-        diagnostics.append((relation, active, gap, toward_wall))
-
-    for eid, factor in factors.items():
-        if factor == 1.:
-            continue
-        entity = entities[eid]
-        roots = np.asarray(entity['entity_to_world'])
-        roots[:, :3, 3] = cameras + factor*(roots[:, :3, 3]-cameras)
-        entity['entity_to_world'] = roots.tolist()
-        for part in entity['parts']:
-            matrix = np.asarray(part['canonical_to_entity'])
-            matrix[:3] *= factor
-            part['canonical_to_entity'] = matrix.tolist()
-    return [dict(subject=relation['subject'], object=relation['object'], frames=active.tolist(),
-                 evidence_frames=relation['evidence_frames'], shared_scale=factors[relation['subject']],
-                 minimum_clearance_before=float((gap-toward_wall).min()),
-                 minimum_clearance_after=float((gap-factors[relation['subject']]*toward_wall).min()))
-            for relation, active, gap, toward_wall in diagnostics]
-
-
 def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=160, device='cuda'):
     from .scene import load_scene, load_observations, validate_scene
     from .geometry import scene_parts, render_parts
@@ -282,6 +221,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     K = f(a['K'])
     up = f(scene['ground_normal'])
     states = {}; parameters = []
+    camera_origins = f(a['c2w'][:, :3, 3])
     for eid, e in entities.items():
         root = np.array(e['entity_to_world'])
         static = len(root) == 1
@@ -339,21 +279,28 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             basis = np.concatenate(blocks, axis=1) if blocks else np.zeros((n, 1))
         delta = torch.nn.Parameter(f(np.zeros((basis.shape[1], 3))), requires_grad='root' in adjust)
         extent = torch.nn.Parameter(f(np.zeros(3)), requires_grad='box_extent' in adjust)
-        parameters.extend(v for v in (delta, extent) if v.requires_grad)
-        states[eid] = dict(root=f(root), local=f(parts), basis=f(basis), delta=delta, extent=extent,
+        log_scale = torch.nn.Parameter(f(0), requires_grad='root' in adjust and not static)
+        parameters.extend(v for v in (delta, extent, log_scale) if v.requires_grad)
+        states[eid] = dict(root=f(root), local=f(parts), basis=f(basis), delta=delta, extent=extent, log_scale=log_scale,
                            static=static, kinds=[v['kind'] for v in e['parts']], size_factor=size_factor,
                            shown=torch.as_tensor(shown, device=device))
     if not parameters:
         raise ValueError('No adjustable interaction variables')
 
+    def fitted_root(state, delta, log_scale):
+        root = state['root'].clone()
+        origin = state['root'][:, :3, 3]
+        root[:, :3, 3] = camera_origins + (origin-camera_origins)*log_scale.exp() + state['basis'] @ delta * scale
+        return root
+
     def matrices():
         result = {}
         for eid, state in states.items():
-            root = state['root'].clone()
-            root[:, :3, 3] = root[:, :3, 3] + state['basis'] @ state['delta'] * scale
             local = state['local']
-            scaled = local[:, :, :3, :3] * torch.exp(state['extent'])[None, None, None, :]
-            local = torch.cat([torch.cat([scaled, local[:, :, :3, 3:]], -1), local[:, :, 3:, :]], -2)
+            root = fitted_root(state, state['delta'], state['log_scale'])
+            axes = local[:, :, :3, :3] * state['extent'].exp()
+            local = torch.cat([torch.cat([axes, local[:, :, :3, 3:]], -1)*state['log_scale'].exp(),
+                               local[:, :, 3:]], -2)
             result[eid] = root[:, None] @ local
         return result
 
@@ -390,6 +337,37 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     supports.append((subject, i, anchors, obj, j, gate, multi))
                 else:
                     relations.append((rel, gate))
+    wall_constraints = []
+    for (first, last), rel in foreground:
+        subject, wall = rel['subject'], rel['object']
+        gate = torch.arange(n, device=device)
+        active = (gate >= first) & (gate <= last) & states[subject]['shown'] & states[wall]['shown']
+        if not active.any():
+            continue
+        pose = np.asarray(entities[wall]['entity_to_world'][0])
+        normal, center = f(pose[:3, 2]), f(pose[:3, 3])
+        side = torch.where((camera_origins-center) @ normal >= 0, 1., -1.)
+        wall_constraints.append((rel, active, normal, side))
+
+    def wall_clearance(allmat, rel, normal, side):
+        subject = vertices(allmat[rel['subject']]) @ normal
+        wall = vertices(allmat[rel['object']]) @ normal
+        return (subject*side[:, None, None]).amin((1, 2)) - (wall*side[:, None, None]).amax((1, 2))
+
+    # Every reviewed adjustable entity supplies visible source pixels. Explicit
+    # visible annotations can also include a fixed subject in the group.
+    for eid, adjust in freedoms.items():
+        if 'root' in adjust and eid in ids and not states[eid]['static']:
+            relations.append((dict(kind='visible', subject=eid), states[eid]['shown']))
+    visible_gates = {}
+    remaining = []
+    for rel, gate in relations:
+        if rel['kind'] == 'visible':
+            eid = rel['subject']
+            visible_gates[eid] = visible_gates.get(eid, False) | gate
+        else:
+            remaining.append((rel, gate))
+    relations = remaining + [(dict(kind='visible', subject=eid), gate) for eid, gate in visible_gates.items()]
     # Fixed source-positive pixels: cannot shrink the denominator by moving a box.
     targets = {}
     for rel, gate in relations:
@@ -401,7 +379,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         if eid not in ids:
             raise ValueError('Visible interaction entity lacks a bound observation')
         mask = masks[ids.index(eid)] & np.asarray(entities[eid].get('renderable', [True]*n))[:, None, None]
-        if entities[eid].get('initialization', {}).get('representation') == 'two_hinge_human':
+        if entities[eid].get('observation_contract', {}).get('silhouette_mode') == 'partial' or (
+                entities[eid].get('initialization', {}).get('representation') == 'two_hinge_human'):
             # Fixed initial coarse support excludes omitted arms from supervision.
             for t in range(n):
                 own = [part for part in scene_parts(scene, t) if part['entity_id'] == eid]
@@ -452,7 +431,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             shown = s['shown']
             projection_error = ((lo-target_lo)/span).square() + ((hi-target_hi)/span).square()
             occupancy = occupancy + (projection_error.mean((1, 2))*shown).sum()/shown.sum().clamp_min(1)
-            prior = prior + (s['basis'] @ s['delta']).square().mean() + .1*s['extent'].square().mean()
+            prior = prior + (s['basis'] @ s['delta']).square().mean() + .1*s['extent'].square().mean() + s['log_scale'].square()
             if shown.all() and len(s['delta']) > 2:
                 smooth = smooth + torch.diff(s['delta'], n=2, dim=0).square().mean()
             elif n > 2:
@@ -487,12 +466,13 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 # depth residual on the SAME fixed source rays supplies a usable
                 # gradient, without inventing global center-depth order.
                 own_z = torch.where(aa[indices].detach() > .5, zz[indices], torch.full_like(zz[indices], 1e4)).min(0).values
-                own_z = torch.where(own_z < 1e3, own_z, zz[indices].min(0).values)
+                depth_active = active & (own_z < 1e3)
+                own_z = torch.where(depth_active, own_z, 0.)
                 for k, owner in enumerate(owners):
                     if owner == eid or (kind == 'occludes' and owner != rel['object']):
                         continue
                     violation = torch.relu((own_z-zz[k])/scale+.005).square()*aa[k]
-                    depth_order = depth_order + (violation*active).sum()/active.sum().clamp_min(1)
+                    depth_order = depth_order + (violation*depth_active).sum()/active.sum().clamp_min(1)
             elif kind == 'above':
                 bottom = (vertices(allmat[eid])*up).sum(-1).amin((1, 2))
                 top = (vertices(allmat[rel['object']])*up).sum(-1).amax((1, 2))
@@ -519,9 +499,13 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             delta = (states[eid]['basis'] @ states[eid]['delta'] * scale)[idx]
             # Keep the displacement near the source-grounded passage seed.
             traversal = traversal + (delta/passage['width']).square().mean()
-        total = 10*occupancy + visibility + 10*depth_order + 10*relation_loss + 10*support + 10*traversal + .1*prior + .2*smooth
+        foreground_loss = zero
+        for rel, active, normal, side in wall_constraints:
+            gap = wall_clearance(allmat, rel, normal, side)[active]/scale
+            foreground_loss = foreground_loss + torch.relu(.01-gap).square().mean()
+        total = 10*occupancy + visibility + 10*depth_order + 10*relation_loss + 10*support + 10*traversal + 40*foreground_loss + .1*prior + .2*smooth
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
-                           above=relation_loss, support=support, traversal=traversal, prior=prior, smooth=smooth)
+                           above=relation_loss, support=support, traversal=traversal, foreground=foreground_loss, prior=prior, smooth=smooth)
 
     optimizer = torch.optim.Adam(parameters, lr=.01)
     history = []; best = None; best_loss = float('inf')
@@ -532,7 +516,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             raise ValueError('Nonfinite interaction objective')
         value = float(loss.detach())
         if value < best_loss:
-            best_loss = value;best = {eid: (s['delta'].detach().clone(), s['extent'].detach().clone()) for eid, s in states.items()}
+            best_loss = value;best = {eid: (s['delta'].detach().clone(), s['extent'].detach().clone(), s['log_scale'].detach().clone()) for eid, s in states.items()}
         if step % 20 == 0 or step == steps:
             history.append(dict(step=step, loss=value, **{k:float(v.detach()) for k,v in pieces.items()}))
         if step == steps:
@@ -541,17 +525,17 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         with torch.no_grad():
             for s in states.values():
                 # Shared representation limits, not per-case quality thresholds.
-                s['delta'].clamp_(-.25, .25);s['extent'].clamp_(-.35, .35)
+                s['delta'].clamp_(-.25, .25);s['extent'].clamp_(-.35, .35);s['log_scale'].clamp_(-.7, .35)
     result = copy.deepcopy(scene)
     changes = {}
     for e in result['entities']:
         eid = e['id'];s = states[eid]
         if eid not in freedoms:
             continue
-        delta, extent = best[eid]
-        root = s['root'].detach().cpu().numpy().copy()
-        movement = (s['basis'] @ delta * scale).detach().cpu().numpy()
-        root[:, :3, 3] += movement
+        delta, extent, log_scale = best[eid]
+        root = fitted_root(s, delta, log_scale).detach().cpu().numpy()
+        movement = root[:, :3, 3] - s['root'][:, :3, 3].detach().cpu().numpy()
+        s['size_factor'] *= float(log_scale.exp())
         e['entity_to_world'] = (root[:1] if s['static'] else root).tolist()
         if s['size_factor'] != 1.:
             for part in e['parts']:
@@ -569,7 +553,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         if 'box_extent' in freedoms[eid]:
             part = np.asarray(e['parts'][0]['canonical_to_entity']);part[:3, :3] *= factor[None]
             e['parts'][0]['canonical_to_entity'] = part.tolist()
-        changes[eid] = dict(max_root_displacement=float(np.linalg.norm(movement, axis=-1).max()), extent_factors=factor.tolist())
+        changes[eid] = dict(max_root_displacement=float(np.linalg.norm(movement, axis=-1).max()), extent_factors=factor.tolist(), shared_scale=float(log_scale.exp()))
     result['interaction_refinement'] = dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
         scope='Source-positive group visibility with whole-part image priors and optional declared part support; articulated shape/joints unchanged', automatic_acceptance=False)
     passage_reports = []
@@ -580,13 +564,26 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                                     signed_distance=(relative@passage['inward']).tolist(),
                                     lateral_offset=(relative@passage['right']).tolist(),
                                     target_distance=(target/passage['width']).tolist()))
-    foreground_reports = align_foreground(result, a['c2w'], foreground)
+    with torch.no_grad():
+        for eid, (delta, extent, log_scale) in best.items():
+            states[eid]['delta'].copy_(delta)
+            states[eid]['extent'].copy_(extent)
+            states[eid]['log_scale'].copy_(log_scale)
+        fitted = matrices()
+        foreground_reports = [
+            dict(subject=rel['subject'], object=rel['object'], frames=torch.where(active)[0].tolist(),
+                 evidence_frames=rel['evidence_frames'],
+                 minimum_clearance_before=float(wall_clearance(initial, rel, normal, side)[active].min()),
+                 minimum_clearance_after=float(wall_clearance(fitted, rel, normal, side)[active].min()))
+            for rel, active, normal, side in wall_constraints
+        ]
     validate_scene(result, n)
     write_json(p/'scene.json', result)
     write_json(p/'report.json', dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
         producer=reference(__file__), output_scene=reference(p/'scene.json'), steps=steps, seconds=time.monotonic()-start,
         history=history, changes=changes, best_loss=best_loss, passages=passage_reports, foreground=foreground_reports,
-        weights=dict(whole_part_relative_projection=10, source_visibility=1, ray_depth_order=10, above=10, support=10, minimum_change=.1, temporal=.2),
+        visibility_subjects=sorted(visible_gates),
+        weights=dict(whole_part_relative_projection=10, source_visibility=1, ray_depth_order=10, foreground=40, above=10, support=10, minimum_change=.1, temporal=.2),
         scope='Agent relations remain hypotheses; fixed visible source pixels; part-relative projection prior preserves small/distant objects; no contact/ownership event inferred from omitted arms',
         metrics_role='advisory_only', automatic_acceptance=False))
     return p/'scene.json'

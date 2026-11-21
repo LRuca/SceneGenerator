@@ -12,6 +12,8 @@ def evaluate(scene_path,width=160,frames=None):
     s,m,a=load_scene(scene_path);n,H,W=a['depth'].shape;h=round(width*H/W)
     A=np.array([[width/W,0,(width/W-1)/2],[0,h/H,(h/H-1)/2],[0,0,1.]])
     with np.load(verify(read_json(verify(s['masks_manifest']))['data'])) as z:masks=z['masks'];ids=z['ids'].tolist()
+    rendered_ids=list(dict.fromkeys([*ids, *(e['id'] for e in s['entities'])]))
+    index={eid:i for i,eid in enumerate(rendered_ids)}
     rows=[];pairs=[];panels=[]
     selected=list(range(n)) if frames is None else frames
     for t in selected:
@@ -19,7 +21,7 @@ def evaluate(scene_path,width=160,frames=None):
         owner=np.full((h,width),-1,int)
         for j,p in enumerate(parts):
             # Layout planes are source-region hypotheses, not fake instance masks.
-            owner[labels==j]=ids.index(p['entity_id']) if p['entity_id'] in ids else -2
+            owner[labels==j]=index[p['entity_id']]
         truth=np.stack([np.asarray(Image.fromarray(mask[t]).resize((width,h),Image.Resampling.NEAREST),bool) for mask in masks]);unambiguous=truth.sum(0)==1
         for j,eid in enumerate(ids):
             target=truth[j]&unambiguous;pred=owner==j
@@ -27,7 +29,7 @@ def evaluate(scene_path,width=160,frames=None):
                 rows.append(dict(frame=int(t),entity=eid,coverage=float((target&pred).sum()/target.sum()),iou=float((target&pred).sum()/max((target|pred).sum(),1)),area_ratio=float(pred.sum()/target.sum()),source_pixels=int(target.sum()),proxy_pixels=int(pred.sum())))
             _,own_labels=render_parts([part for part in parts if part['entity_id']==eid],A@a['K'][t],a['c2w'][t],h,width)
             own_amodal=own_labels>=0
-            for k,other in enumerate(ids):
+            for k,other in enumerate(rendered_ids):
                 if k==j:continue
                 evidence=ownership_evidence(target,own_amodal,owner==k)
                 if target.sum():pairs.append(dict(frame=int(t),visible_owner=eid,wrong_front_entity=other,**evidence))
@@ -57,11 +59,18 @@ def review(before,after,out,width=160):
         if not human and (v['coverage']<.65 or v['iou']<.45):issues.append(dict(entity=eid,issue='insufficient_observed_occupancy',actions=['review segmentation and visibility','revise topology or initialization','refit with same generic optimizer']))
         if old and v['iou']<old['iou']-.03:issues.append(dict(entity=eid,issue='visible_iou_regressed',before=old['iou'],after=v['iou']))
     # Visible foreground stolen by another entity is a spatial error, not a limb-size error.
-    for eid in c['per_entity']:
-        for other in c['per_entity']:
-            vals=[r['fraction'] for r in c['pixel_ownership_errors'] if r['visible_owner']==eid and r['wrong_front_entity']==other and r.get('known',True)]
-            oldvals=[r['fraction'] for r in b['pixel_ownership_errors'] if r['visible_owner']==eid and r['wrong_front_entity']==other and r.get('known',True)]
-            if vals and max(vals)>.12:issues.append(dict(entity=eid,other=other,issue='observed_foreground_occluded',max_fraction=max(vals),preexisting_max_fraction=max(oldvals) if oldvals else None))
+    def peak_by_pair(rows):
+        peaks={}
+        for row in rows:
+            if row.get('known',True):
+                key=(row['visible_owner'],row['wrong_front_entity'])
+                peaks[key]=max(peaks.get(key,0.),row['fraction'])
+        return peaks
+    before_peaks=peak_by_pair(b['pixel_ownership_errors'])
+    for (eid,other),peak in peak_by_pair(c['pixel_ownership_errors']).items():
+        if peak>.12:
+            issues.append(dict(entity=eid,other=other,issue='observed_foreground_occluded',
+                               max_fraction=peak,preexisting_max_fraction=before_peaks.get((eid,other))))
     from .support_relation_quality import evaluate as support_evaluate
     support=support_evaluate(cs);issues.extend(support['issues'])
     report=dict(schema='scene_baseline.review.v16',before=b,after=c,support_relations=support,issues=issues,status='agent_revision_required' if issues else 'visual_review_required',automatic_acceptance=False)
