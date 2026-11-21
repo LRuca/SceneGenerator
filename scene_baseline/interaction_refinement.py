@@ -92,6 +92,16 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
                 evidence = rel.get('evidence_frames', [])
                 if not evidence or any(type(t) is not int or not start <= t <= end for t in evidence):
                     raise ValueError('Relation needs phase-local visual evidence frames')
+                if 'source_regions' in rel:
+                    regions = rel['source_regions']
+                    if rel['kind'] != 'occludes' or rel['basis'] != 'observed' or not regions:
+                        raise ValueError('Source regions require observed occlusion')
+                    for region in regions:
+                        polygon = np.asarray(region['polygon'], float)
+                        if (type(region['frame']) is not int or region['frame'] not in evidence
+                                or polygon.ndim != 2 or polygon.shape[1:] != (2,) or len(polygon) < 3
+                                or not np.isfinite(polygon).all() or np.any((polygon < 0) | (polygon > 1))):
+                            raise ValueError('Occluder region needs a valid polygon on a source evidence frame')
     return groups
 
 
@@ -370,15 +380,27 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     relations = remaining + [(dict(kind='visible', subject=eid), gate) for eid, gate in visible_gates.items()]
     # Fixed source-positive pixels: cannot shrink the denominator by moving a box.
     targets = {}
+    ambiguous = masks.sum(0) > 1
     for rel, gate in relations:
         if rel['kind'] not in ('visible', 'occludes'):
             continue
         eid = rel['subject']
-        if eid in targets:
+        target_key = id(rel) if 'source_regions' in rel else eid
+        if target_key in targets:
             continue
-        if eid not in ids:
+        if 'source_regions' in rel:
+            from .structure_refinement import polygon_mask
+            mask = np.zeros((n, H, W), dtype=bool)
+            for region in rel['source_regions']:
+                t = region['frame']
+                mask[t] |= polygon_mask(region['polygon'], H, W)
+            other_ids = [i for i, owner in enumerate(ids) if owner != eid]
+            mask &= ~masks[other_ids].any(axis=0)
+        elif eid in ids:
+            mask = masks[ids.index(eid)] & ~ambiguous
+        else:
             raise ValueError('Visible interaction entity lacks a bound observation')
-        mask = masks[ids.index(eid)] & np.asarray(entities[eid].get('renderable', [True]*n))[:, None, None]
+        mask &= np.asarray(entities[eid].get('renderable', [True]*n))[:, None, None]
         if entities[eid].get('observation_contract', {}).get('silhouette_mode') == 'partial' or (
                 entities[eid].get('initialization', {}).get('representation') == 'two_hinge_human'):
             # Fixed initial coarse support excludes omitted arms from supervision.
@@ -386,10 +408,9 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 own = [part for part in scene_parts(scene, t) if part['entity_id'] == eid]
                 _, labels = render_parts(own, a['K'][t], a['c2w'][t], H, W)
                 mask[t] &= labels >= 0
-        other = masks.sum(0) > 1
         points = []; valid = []
         for t in range(n):
-            yy, xx = np.nonzero(mask[t] & ~other[t])
+            yy, xx = np.nonzero(mask[t])
             count = min(96, len(xx))
             index = np.linspace(0, len(xx)-1, count).round().astype(int) if count else []
             xy = np.zeros((96, 2));active = np.zeros(96, bool)
@@ -400,7 +421,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         invK = np.linalg.inv(a['K'])
         local_ray = np.einsum('nij,nsj->nsi', invK, np.concatenate([xy, np.ones((n, 96, 1))], -1))
         directions = np.einsum('nij,nsj->nsi', a['c2w'][:, :3, :3], local_ray)
-        targets[eid] = dict(directions=f(directions), origin=f(a['c2w'][:, :3, 3])[:, None],
+        targets[target_key] = dict(directions=f(directions), origin=f(a['c2w'][:, :3, 3])[:, None],
                             valid=torch.as_tensor(np.asarray(valid), device=device))
 
     def ray_layers(allmat, target):
@@ -444,10 +465,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             if kind in ('semantic', 'traverses', 'in_front_of'):
                 continue
             if kind in ('visible', 'occludes'):
-                target = targets[eid]
-                if eid not in cached:
-                    cached[eid] = ray_layers(allmat, target)
-                aa, zz, owners = cached[eid]
+                target_key = id(rel) if 'source_regions' in rel else eid
+                target = targets[target_key]
+                if target_key not in cached:
+                    cached[target_key] = ray_layers(allmat, target)
+                aa, zz, owners = cached[target_key]
                 indices = [j for j, owner in enumerate(owners) if owner == eid]
                 visible = zero + torch.zeros_like(aa[0])
                 for j in indices:

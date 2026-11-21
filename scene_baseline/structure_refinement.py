@@ -54,6 +54,9 @@ def validate(doc, geometry, source_video, shape, entity_ids):
                 raise ValueError('Boundary correspondences require a fitted vertical surface')
             if validate_corners(plane['boundary_keys'], n, face=True) < 4:
                 raise ValueError('Vertical surface needs at least four boundary observations')
+        if 'boundary_scope' in plane:
+            if plane['boundary_scope'] != 'local' or not plane.get('boundary_keys') or not plane.get('bounds'):
+                raise ValueError('Local plane landmarks need separate whole-surface bounds')
         frames = plane.get('review_frames', [])
         if frames != sorted(set(frames)) or any(type(t) is not int or not 0 <= t < n for t in frames):
             raise ValueError('Layout review frames must be ordered source frames')
@@ -350,6 +353,25 @@ def source_vertical(edges, a, up):
                           conditioning=float(singular[1]/singular[0]), edges=edges)
 
 
+def plane_bounds(regions, a, center, basis):
+    """Intersect the image coverage polygons with the current fitted plane."""
+    _, h, w = a['depth'].shape
+    normal = basis[:, 2]
+    limit = np.median(a['depth'])*30
+    extents = []
+    for region in regions:
+        t = region['frame']
+        uv = np.asarray(region['polygon'])*[w, h]-.5
+        camera = a['c2w'][t, :3, 3]
+        rays = lift(uv, np.ones(len(uv)), a, t)-camera
+        denominator = rays@normal
+        depth = np.divide((center-camera)@normal, denominator,
+                          out=np.full(len(rays), np.nan), where=np.abs(denominator)>1e-8)
+        valid = np.isfinite(depth) & (depth>0) & (depth<limit)
+        extents.extend((rays[valid]*depth[valid,None]+camera-center)@basis)
+    return np.asarray(extents)
+
+
 def layout_surface(spec, a, excluded, up, binding, vertical=None):
     n, h, w = a['depth'].shape
     points, samples = [], []
@@ -374,27 +396,17 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
     second = np.cross(normal, right)
     # Local XY span the surface; local Z is a thin slab. Positive determinant.
     basis = np.stack([right, second, normal], axis=1)
-    extents = []
-    for region in spec.get('bounds', spec['regions']):
-        t = region['frame']
-        uv = np.asarray(region['polygon'])*[w, h]-.5
-        rays = lift(uv, np.ones(len(uv)), a, t)-a['c2w'][t, :3, 3]
-        numerator = (center-a['c2w'][t, :3, 3])@normal
-        denominator = rays@normal
-        depth = np.divide(numerator, denominator, out=np.full(len(rays), np.nan), where=np.abs(denominator)>1e-8)
-        valid = np.isfinite(depth) & (depth>0) & (depth<float(np.median(a['depth']))*30)
-        extents.extend((rays[valid]*depth[valid,None]+a['c2w'][t,:3,3])@basis)
+    extents = plane_bounds(spec.get('bounds', spec['regions']), a, center, basis)
     if len(extents) < 3:
-        extents = np.concatenate(points)@basis
-    extents = np.asarray(extents)
+        extents = (np.concatenate(points)-center)@basis
     lo, hi = extents[:, :2].min(0), extents[:, :2].max(0)
     span = np.maximum(hi-lo, np.median(a['depth'])*.001)
     thickness = np.median(a['depth'])*.001
-    local_center = np.r_[(lo+hi)/2, center@normal]
+    local_center = np.r_[(lo+hi)/2, 0.]
     # Ground visible face sits on fitted plane, solid thickness goes below it.
     if role == 'ground':
         local_center[2] -= thickness/2
-    pose = np.eye(4);pose[:3,:3] = basis;pose[:3,3] = basis@local_center
+    pose = np.eye(4);pose[:3,:3] = basis;pose[:3,3] = center+basis@local_center
     part = np.eye(4);part[:3,:3] = np.diag(np.r_[span, thickness])
     entity = dict(id=spec['id'], label=spec.get('label', role), motion='static',
                   parts=[dict(id='surface', kind='plane', role=role, canonical_to_entity=part.tolist())], entity_to_world=[pose.tolist()],
@@ -424,6 +436,19 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
         entity['parts']=fitted['parts'];entity['parts'][0]['role']=role
         entity['entity_to_world']=fitted['entity_to_world']
         report['boundary_fit']=face_report
+        if spec.get('boundary_scope') == 'local':
+            pose = np.asarray(entity['entity_to_world'][0])
+            extents = plane_bounds(bounds, a, pose[:3, 3], pose[:3, :3])
+            if len(extents) < 3:
+                extents = (np.concatenate(points)-pose[:3, 3])@pose[:3, :3]
+                report['coverage_fallback'] = 'source_depth_regions'
+            lo, hi = extents[:, :2].min(0), extents[:, :2].max(0)
+            part = np.eye(4)
+            part[:3, :3] = np.diag(np.r_[np.maximum(hi-lo, thickness), thickness])
+            pose[:3, 3] += pose[:3, :2]@((lo+hi)/2)
+            entity['parts'][0]['canonical_to_entity'] = part.tolist()
+            entity['entity_to_world'] = [pose.tolist()]
+            report['boundary_scope'] = 'local'
     actual_pose=np.asarray(entity['entity_to_world'][0])
     actual_normal=actual_pose[:3,2]
     if spec.get('review_frames'):
