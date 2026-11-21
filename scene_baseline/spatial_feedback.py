@@ -18,10 +18,8 @@ def dashed(draw, box, color):
         for y in np.arange(y0,y1,9):draw.line((x,y,x,min(y+5,y1)),fill=color,width=2)
 
 
-def project_box_axis(entity, frame, dimensions, camera):
+def project_box_axis(entity, frame, dimensions, camera, front):
     """Project the proxy's signed front axis or its unsigned longest axis."""
-    spec = entity['initialization']['spatial_hypotheses'].get('rigid_pose', {})
-    front = spec.get('front_axis')
     axis = 'xyz'.index(front[1]) if front else int(np.argmax(dimensions))
     sign = -1 if front and front[0] == '-' else 1
     local = np.zeros(3)
@@ -45,24 +43,24 @@ def envelope_dimensions(entity, corners):
 
 
 def draw_pose_axis(draw, entity, record, frame, camera, scale, shift, image_hw):
-    spec = record['hypotheses']['rigid_pose']
-    key = next((key for key in spec['keys'] if key['frame'] == frame), None)
-    if key:
-        source_points = (np.asarray([point['uv'] for point in key['points']])
-                         * np.flip(image_hw) - .5) * scale + shift
+    pose = record['lift']['rigid_pose']
+    front_axis = pose.get('front_axis')
+    points = pose.get('source_points_uv', {}).get(str(frame))
+    if points:
+        source_points = (np.asarray(points) * np.flip(image_hw) - .5) * scale + shift
         for x, y in source_points:
             draw.ellipse((x-2, y-2, x+2, y+2), fill=(30,230,235))
-    axis = project_box_axis(entity, frame, record['dimensions'], camera)
+    axis = project_box_axis(entity, frame, record['dimensions'], camera, front_axis)
     if axis is None:
         return
-    pose = record['lift']['rigid_pose']
+    key = frame in pose['keyframes']
     sources = pose.get('orientation_source')
     status = sources[frame] if sources else ('source_key' if key else 'unknown')
     axis = axis * scale + shift
     color = (255, 215, 76) if key else (220, 191, 106)
     draw.line([tuple(point) for point in axis], fill=color, width=3)
     for j, (x, y) in enumerate(axis):
-        front = j == 1 and spec.get('front_axis')
+        front = j == 1 and front_axis
         draw.ellipse((x-3, y-3, x+3, y+3), fill='white' if front else color)
     draw.text(tuple(axis.mean(0) + [4,-12]), f"{entity['id']} {status}", fill=color)
 

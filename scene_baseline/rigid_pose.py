@@ -158,7 +158,8 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown):
     return result, shape, rotations, dict(
         policy='shared rigid dimensions, visible landmark reprojection and visible-span SO(3) interpolation',
         keyframes=frames.tolist(), key_rms_px=errors, evaluations=fit.nfev,
-        orientation_source=orientation_source.tolist(),
+        orientation_source=orientation_source.tolist(), front_axis=spec.get('front_axis'),
+        source_points_uv={str(key['frame']): [point['uv'] for point in key['points']] for key in keys},
         translation_evaluations=tracking.nfev,
         unkeyed_visible_spans=[span.start for span in visible_spans(shown)
                                if not np.any((frames >= span.start) & (frames < span.stop))])
