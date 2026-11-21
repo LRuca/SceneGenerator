@@ -14,6 +14,39 @@ from scene_baseline.geometry import box_matrix, scene_parts, render_parts
 
 
 class InteractionTests(unittest.TestCase):
+    def test_foreground_preserves_projection_and_shared_rigid_shape(self):
+        from scene_baseline.interaction_refinement import align_foreground
+
+        def part(name, center, size):
+            return dict(id=name, kind='box', canonical_to_entity=box_matrix(center, size).tolist())
+
+        cameras = np.repeat(np.eye(4)[None], 3, axis=0)
+        cameras[1, 0, 3] = .2
+        roots = cameras.copy()
+        roots[:, :3, 3] += [[0, 0, 3], [.1, 0, 4], [.2, 0, 2]]
+        subject = dict(id='prop', motion='rigid', renderable=[True, True, False],
+                       entity_to_world=roots.tolist(),
+                       parts=[part('near', [0, 0, -.2], [1, .1, .1]),
+                              part('far', [0, 0, .2], [1, .1, .1])])
+        wall = dict(id='wall', motion='static', renderable=[True]*3,
+                    entity_to_world=[box_matrix([0, 0, 3], [1, 1, 1]).tolist()],
+                    parts=[part('slab', [0, 0, 0], [2, 2, .02]),
+                           part('trim', [0, 0, -.2], [.1, 2, .1])])
+        scenes = dict(entities=[subject, wall])
+        original = copy.deepcopy(scenes)
+        relation = dict(subject='prop', object='wall', evidence_frames=[1])
+        report, = align_foreground(scenes, cameras, [([0, 2], relation)])
+        self.assertEqual(report['frames'], [0, 1])
+        self.assertLess(report['minimum_clearance_before'], 0.)
+        self.assertGreater(report['minimum_clearance_after'], 0.)
+        self.assertEqual(wall, original['entities'][1])
+        updated = np.asarray(subject['entity_to_world'])
+        np.testing.assert_allclose(updated[:, :3, :3], roots[:, :3, :3])
+        for before, after in zip(original['entities'][0]['parts'], subject['parts']):
+            old = (roots @ np.asarray(before['canonical_to_entity']))[:, :3, 3] - cameras[:, :3, 3]
+            new = (updated @ np.asarray(after['canonical_to_entity']))[:, :3, 3] - cameras[:, :3, 3]
+            np.testing.assert_allclose(new, old*report['shared_scale'])
+
     def test_traversal_preserves_identity_and_crosses_at_the_observed_key(self):
         from scene_baseline.interaction_refinement import seed_traversal
 
