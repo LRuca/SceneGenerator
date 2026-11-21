@@ -14,39 +14,6 @@ from scene_baseline.geometry import box_matrix, scene_parts, render_parts
 
 
 class InteractionTests(unittest.TestCase):
-    def test_foreground_preserves_projection_and_shared_rigid_shape(self):
-        from scene_baseline.interaction_refinement import align_foreground
-
-        def part(name, center, size):
-            return dict(id=name, kind='box', canonical_to_entity=box_matrix(center, size).tolist())
-
-        cameras = np.repeat(np.eye(4)[None], 3, axis=0)
-        cameras[1, 0, 3] = .2
-        roots = cameras.copy()
-        roots[:, :3, 3] += [[0, 0, 3], [.1, 0, 4], [.2, 0, 2]]
-        subject = dict(id='prop', motion='rigid', renderable=[True, True, False],
-                       entity_to_world=roots.tolist(),
-                       parts=[part('near', [0, 0, -.2], [1, .1, .1]),
-                              part('far', [0, 0, .2], [1, .1, .1])])
-        wall = dict(id='wall', motion='static', renderable=[True]*3,
-                    entity_to_world=[box_matrix([0, 0, 3], [1, 1, 1]).tolist()],
-                    parts=[part('slab', [0, 0, 0], [2, 2, .02]),
-                           part('trim', [0, 0, -.2], [.1, 2, .1])])
-        scenes = dict(entities=[subject, wall])
-        original = copy.deepcopy(scenes)
-        relation = dict(subject='prop', object='wall', evidence_frames=[1])
-        report, = align_foreground(scenes, cameras, [([0, 2], relation)])
-        self.assertEqual(report['frames'], [0, 1])
-        self.assertLess(report['minimum_clearance_before'], 0.)
-        self.assertGreater(report['minimum_clearance_after'], 0.)
-        self.assertEqual(wall, original['entities'][1])
-        updated = np.asarray(subject['entity_to_world'])
-        np.testing.assert_allclose(updated[:, :3, :3], roots[:, :3, :3])
-        for before, after in zip(original['entities'][0]['parts'], subject['parts']):
-            old = (roots @ np.asarray(before['canonical_to_entity']))[:, :3, 3] - cameras[:, :3, 3]
-            new = (updated @ np.asarray(after['canonical_to_entity']))[:, :3, 3] - cameras[:, :3, 3]
-            np.testing.assert_allclose(new, old*report['shared_scale'])
-
     def test_traversal_preserves_identity_and_crosses_at_the_observed_key(self):
         from scene_baseline.interaction_refinement import seed_traversal
 
@@ -151,6 +118,9 @@ class InteractionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             scene,a,masks,doc,args=self.fixture(Path(folder))
             original=copy.deepcopy(scene)
+            # The selected track supplies its own visibility without a redundant declaration.
+            doc['groups'][0]['phases'][0]['relations'] = []
+            args[1].write_text(json.dumps(doc))
             with patch('scene_baseline.scene.load_scene',return_value=(scene,None,a)), \
                  patch('scene_baseline.scene.load_observations',return_value=(None,None,None,None,masks,['parcel','counter','background'])):
                 result=refine(*args,steps=60,device='cpu')
@@ -163,8 +133,36 @@ class InteractionTests(unittest.TestCase):
                 visible=np.isin(labels,[i for i,p in enumerate(parts) if p['entity_id']=='parcel'])
                 return (visible&masks[0,2]).sum()/masks[0,2].sum()
             self.assertGreater(coverage(corrected),coverage(original)+.5)
-            for before,after in zip(original['entities'],corrected['entities']):self.assertEqual(before['parts'],after['parts'])
-            self.assertFalse(json.loads((args[-1]/'report.json').read_text())['automatic_acceptance'])
+            report = json.loads((args[-1]/'report.json').read_text())
+            self.assertEqual(report['visibility_subjects'], ['parcel'])
+            factor = report['changes']['parcel']['shared_scale']
+            expected = np.array(original['entities'][0]['parts'][0]['canonical_to_entity'])
+            expected[:3] *= factor
+            np.testing.assert_allclose(corrected['entities'][0]['parts'][0]['canonical_to_entity'], expected)
+            self.assertFalse(report['automatic_acceptance'])
+
+    def test_foreground_wall_constraint_uses_the_joint_solution(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scene, a, masks, doc, args = self.fixture(Path(folder))
+            wall = scene['entities'][1]
+            wall['initialization'] = dict(representation='layout_surface', role='wall')
+            doc['groups'][0]['members'][1]['adjust'] = []
+            doc['groups'][0]['phases'][0]['relations'] = [dict(
+                kind='in_front_of', subject='parcel', object='counter', basis='observed',
+                evidence='Parcel is visible in front of the plane', evidence_frames=[2])]
+            args[1].write_text(json.dumps(doc))
+            with patch('scene_baseline.scene.load_scene', return_value=(scene, None, a)), \
+                 patch('scene_baseline.scene.load_observations', return_value=(None,None,None,None,masks[:1],['parcel'])):
+                output = refine(*args, steps=60, device='cpu')
+            result = json.loads(output.read_text())
+            report = json.loads((args[-1]/'report.json').read_text())
+            relation, = report['foreground']
+            self.assertLess(relation['minimum_clearance_before'], 0)
+            self.assertGreater(relation['minimum_clearance_after'], 0)
+            self.assertLess(float(report['changes']['parcel']['shared_scale']), 1)
+            np.testing.assert_allclose(result['entities'][0]['entity_to_world'][2][2][3]
+                                       + result['entities'][0]['parts'][0]['canonical_to_entity'][2][2]/2,
+                                       3.75-relation['minimum_clearance_after'], atol=1e-5)
 
     def test_joint_extent_variables_have_valid_gradients(self):
         with tempfile.TemporaryDirectory() as folder:
