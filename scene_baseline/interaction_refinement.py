@@ -11,10 +11,10 @@ import torch
 from .storage import read_json, reference, verify, write_json, new_run
 
 SCHEMA = 'scene_baseline.interaction_hypotheses.v1'
-KINDS = {'visible', 'above', 'occludes', 'supported_by', 'traverses', 'semantic'}
+KINDS = {'visible', 'above', 'occludes', 'supported_by', 'traverses', 'in_front_of', 'semantic'}
 
 
-def validate(document, recipe_path, source_video, geometry, entity_ids, n, passage_ids=()):
+def validate(document, recipe_path, source_video, geometry, entity_ids, n, passage_ids=(), wall_ids=()):
     if document.get('schema') != SCHEMA:
         raise ValueError('Unknown interaction hypothesis schema')
     for name, path in [('recipe', recipe_path), ('source_video', source_video), ('geometry', geometry)]:
@@ -60,6 +60,10 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
                     raise ValueError('Relation subject outside group')
                 if rel['kind'] in ('above', 'occludes', 'supported_by') and (rel.get('object') not in entity_ids or rel['object'] == rel['subject']):
                     raise ValueError('Relation object invalid')
+                if rel['kind'] == 'in_front_of':
+                    adjust = next(m.get('adjust', []) for m in group['members'] if m['entity'] == rel['subject'])
+                    if rel.get('object') not in wall_ids or 'root' not in adjust or rel['basis'] != 'observed':
+                        raise ValueError('Foreground relation needs observed evidence, an adjustable subject and a modeled wall')
                 if rel['kind'] == 'supported_by':
                     anchors = np.asarray(rel.get('subject_anchors', [rel.get('subject_anchor')]), dtype=float)
                     if (anchors.ndim != 2 or anchors.shape[1:] != (3,) or len(anchors) not in (1, 2, 4)
@@ -175,6 +179,67 @@ def seed_traversal(roots, a, passage, keys, shown):
     return corrected, idx, target, ratio
 
 
+def align_foreground(scene, camera_poses, relations):
+    """Resolve shared size/depth ambiguity with observed camera-side relations."""
+    from itertools import product
+
+    corners = np.asarray(list(product((-.5, .5), repeat=3)))
+    entities = {entity['id']: entity for entity in scene['entities']}
+    cameras = camera_poses[:, :3, 3]
+    factors, diagnostics = {}, []
+    for (first, last), relation in relations:
+        subject, wall = (entities[relation[key]] for key in ('subject', 'object'))
+        if subject['motion'] != 'rigid' or any(part['kind'] != 'box' for part in subject['parts']):
+            raise ValueError('Foreground relation needs a moving rigid box or box assembly')
+        active = np.flatnonzero(np.asarray(subject['renderable']) & np.asarray(wall['renderable']))
+        active = active[(active >= first) & (active <= last)]
+        if not len(active):
+            continue
+        roots = np.asarray(subject['entity_to_world'])
+        pose = np.asarray(wall['entity_to_world'][0])
+        normal = pose[:3, 2]
+        camera_side = (cameras[active]-pose[:3, 3]) @ normal
+        # A cut wall and its attached details share this normal. Use the
+        # outermost face on the camera side, including projecting window trim.
+        sign = np.where(camera_side >= 0, 1., -1.)
+        wall_vertices = np.concatenate([
+            corners @ np.asarray(part['canonical_to_entity'])[:3, :3].T
+            + np.asarray(part['canonical_to_entity'])[:3, 3] for part in wall['parts']])
+        outer = (sign[:, None]*wall_vertices[:, 2]).max(1)
+        gap = abs(camera_side)-outer
+        if np.any(gap <= 0):
+            raise ValueError('Foreground wall intersects its camera-side reference')
+        local = np.concatenate([
+            corners @ np.asarray(part['canonical_to_entity'])[:3, :3].T
+            + np.asarray(part['canonical_to_entity'])[:3, 3] for part in subject['parts']])
+        world = local @ roots[active, :3, :3].transpose(0, 2, 1) + roots[active, None, :3, 3]
+        toward_wall = (-sign[:, None]*((world-cameras[active, None]) @ normal)).max(1)
+        # A fixed shape factor and the same radial displacement of its root
+        # leave every projected vertex on its original ray. Use the largest
+        # feasible factor across the observed phase and a small clearance.
+        upper = np.divide(.998*gap, toward_wall, out=np.ones_like(gap), where=toward_wall > 0)
+        factor = min(1., float(upper.min()))
+        factors[subject['id']] = min(factors.get(subject['id'], 1.), factor)
+        diagnostics.append((relation, active, gap, toward_wall))
+
+    for eid, factor in factors.items():
+        if factor == 1.:
+            continue
+        entity = entities[eid]
+        roots = np.asarray(entity['entity_to_world'])
+        roots[:, :3, 3] = cameras + factor*(roots[:, :3, 3]-cameras)
+        entity['entity_to_world'] = roots.tolist()
+        for part in entity['parts']:
+            matrix = np.asarray(part['canonical_to_entity'])
+            matrix[:3] *= factor
+            part['canonical_to_entity'] = matrix.tolist()
+    return [dict(subject=relation['subject'], object=relation['object'], frames=active.tolist(),
+                 evidence_frames=relation['evidence_frames'], shared_scale=factors[relation['subject']],
+                 minimum_clearance_before=float((gap-toward_wall).min()),
+                 minimum_clearance_after=float((gap-factors[relation['subject']]*toward_wall).min()))
+            for relation, active, gap, toward_wall in diagnostics]
+
+
 def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=160, device='cuda'):
     from .scene import load_scene, load_observations, validate_scene
     from .geometry import scene_parts, render_parts
@@ -186,8 +251,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         raise ValueError('Invalid interaction compute budget')
     document = read_json(interaction_path)
     passages = scene.get('passages', {})
+    walls = {e['id'] for e in scene['entities'] if e['motion'] == 'static'
+             and e['initialization'].get('representation') == 'layout_surface'
+             and e['initialization'].get('role') == 'wall'}
     groups = validate(document, recipe_path, source_video, verify(scene['geometry_manifest']),
-                      {e['id'] for e in scene['entities']}, n, passages)
+                      {e['id'] for e in scene['entities']}, n, passages, walls)
     _, _, _, _, masks, ids = load_observations(verify(scene['geometry_manifest']), verify(scene['hypothesis']), verify(scene['masks_manifest']))
     p = new_run(out)
     torch.set_num_threads(8)
@@ -198,6 +266,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     freedoms = {m['entity']: m.get('adjust', []) for g in groups for m in g['members']}
     traversals = {}
     face_supports = {}
+    foreground = []
     for group in groups:
         for phase in group['phases']:
             for rel in phase['relations']:
@@ -205,6 +274,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     traversals.setdefault(rel['subject'], []).append(rel)
                 if rel['kind'] == 'supported_by' and len(rel.get('subject_anchors', [])) == 4:
                     face_supports.setdefault(rel['subject'], []).append((phase['frames'], rel))
+                if rel['kind'] == 'in_front_of':
+                    foreground.append((phase['frames'], rel))
     traversal_fit = []
     corners = f(np.array(np.meshgrid(*[[-.5, .5]]*3)).reshape(3, -1).T)
     camera = f(np.linalg.inv(a['c2w']))
@@ -391,7 +462,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         cached = {}
         for rel, gate in relations:
             kind = rel['kind'];eid = rel['subject']
-            if kind in ('semantic', 'traverses'):
+            if kind in ('semantic', 'traverses', 'in_front_of'):
                 continue
             if kind in ('visible', 'occludes'):
                 target = targets[eid]
@@ -509,11 +580,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                                     signed_distance=(relative@passage['inward']).tolist(),
                                     lateral_offset=(relative@passage['right']).tolist(),
                                     target_distance=(target/passage['width']).tolist()))
+    foreground_reports = align_foreground(result, a['c2w'], foreground)
     validate_scene(result, n)
     write_json(p/'scene.json', result)
     write_json(p/'report.json', dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
         producer=reference(__file__), output_scene=reference(p/'scene.json'), steps=steps, seconds=time.monotonic()-start,
-        history=history, changes=changes, best_loss=best_loss, passages=passage_reports,
+        history=history, changes=changes, best_loss=best_loss, passages=passage_reports, foreground=foreground_reports,
         weights=dict(whole_part_relative_projection=10, source_visibility=1, ray_depth_order=10, above=10, support=10, minimum_change=.1, temporal=.2),
         scope='Agent relations remain hypotheses; fixed visible source pixels; part-relative projection prior preserves small/distant objects; no contact/ownership event inferred from omitted arms',
         metrics_role='advisory_only', automatic_acceptance=False))
