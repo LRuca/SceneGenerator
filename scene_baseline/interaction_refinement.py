@@ -125,7 +125,10 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
                 for endpoint in ('subject', 'object'):
                     part = rel.get(endpoint+'_part')
                     span = rel.get(endpoint+'_span')
-                    if rel['kind'] != 'supported_by' and (part is not None or span is not None):
+                    landmark = rel.get(endpoint+'_landmark')
+                    if landmark is not None and (not isinstance(landmark,str) or not landmark or span is not None):
+                        raise ValueError('Use a named landmark or a normalized span for an occlusion endpoint')
+                    if rel['kind'] != 'supported_by' and (part is not None or span is not None or landmark is not None):
                         if rel['kind'] != 'occludes' or rel['basis'] != 'observed' or not rel.get('source_regions'):
                             raise ValueError('Local occlusion needs observed source regions')
                         if not isinstance(part, str) or not part:
@@ -462,6 +465,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         root_uv = project_world_points(state['root'][:,:3,3], camera, K, f([W,H]))
         arc = torch.cat((x.new_zeros(1),path.diff(dim=0).norm(dim=-1).cumsum(0)))
         frames = np.flatnonzero(state['shown'].cpu().numpy())
+        if not len(frames) or np.any(np.diff(frames) != 1):
+            raise ValueError('A ground corridor needs one continuous visible span')
         tracks = zip(state['track_frames'].tolist(),
                      (state['track_positions']/(len(state['sampling'])-1)).tolist(),
                      state['track_points'].tolist())
@@ -469,6 +474,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                                                      arc.cpu().numpy(), length, tracks, frames)
         pace = torch.nn.Parameter(f(np.zeros(len(frames))))
         path_shape = torch.nn.Parameter(f(np.zeros(modes.shape[1])))
+        gate_width = margins.detach()
         lift = torch.nn.Parameter(f(0.))
         body_length = torch.nn.Parameter(f(0.))
         parameters = [value for value in parameters
@@ -478,14 +484,22 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             modes=modes, height=seed_height, initial_s=f(initial_s), frames=frames, pace=pace,
             shape=path_shape, lift=lift, length=body_length, radius=radius, signs=signs,
             disks=torch.stack((along,across),-1), gate_samples=torch.searchsorted(x,along),
-            )
+            gate_width=gate_width)
     if not parameters:
         raise ValueError('No adjustable interaction variables')
 
     def corridor_controls(state):
         route = state['corridor']
         width = state['section'][1]
-        offsets = (route['modes'] @ route['shape']) * width
+        width_now = width * state['section_change'].expand(2)[1].exp()
+        margin = route['radius'] + width_now/2
+        # Keep the path on the declared side with room for its current width.
+        # Updating the section cannot make the crossing switch sides.
+        free = route['shape']
+        signed_gate_offset = ((margin-route['gate_width']*1.18)
+                              + torch.nn.functional.softplus(free[1:-1])*route['gate_width']*.26)
+        offsets = route['modes'] @ torch.cat((free[:1]*width,
+            signed_gate_offset*route['signs'],free[-1:]*width))
         path2d = torch.stack((route['x'],route['y']+offsets),-1)
         arc = torch.cat((offsets.new_zeros(1), path2d.diff(dim=0).norm(dim=-1).cumsum(0)))
         progress = route_corridor.sample_progress(route['pace'],route['initial_s'],width)
@@ -842,7 +856,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     raise ValueError('Passage obstacle must be stationary')
                 index = part_index(obstacle, event['object_part'])
                 part = initial[obstacle][0,index]
-                origin = part[:3,3]
+                origin = part[:3,3].detach()
                 assembly = states[obstacle]['root'][0, :3, :3]
                 direction = assembly[:, 'xyz'.index(event['axis'][-1])]
                 direction = direction-(direction@up)*up
@@ -860,7 +874,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 state = states[subject]
                 if states[obstacle]['kinds'][index] not in ('box','cylinder','sphere'):
                     raise ValueError('Passage obstacle part must have a volumetric primitive')
-                radius = .5*(part[:3,:3].T @ lateral).norm()
+                radius = .5*(part[:3,:3].T @ lateral).norm().detach()
                 if state.get('spline'):
                     radius = radius + .5*state['section'][1]
                 locations = []
@@ -912,7 +926,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 guide_origin = origin
                 if 'object_part' in guide:
                     index = part_index(event['object'], guide['object_part'])
-                    guide_origin = initial[event['object']][0,index,:3,3]
+                    guide_origin = initial[event['object']][0,index,:3,3].detach()
                 expected = near_sign if guide['side'] == 'near' else -near_sign
                 signed_distance = (point-guide_origin) @ lateral * expected
                 # A side guide describes the swept body, not just its
@@ -945,7 +959,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 reports[eid] = dict(minimum_clearance=(distances-margin).tolist(),
                                     signed_side_clearance=(sided-margin).tolist(),
                                     parts=[gate['object_part'] for gate in corridor_specs[eid][1]['corridor']])
-        return torch.stack(losses).mean() if losses else initial[next(iter(initial))].sum()*0
+        return torch.stack(losses).mean() if losses else up.new_zeros(())
 
     initial_ownership_loss = {}
     def objective(allmat):
@@ -954,6 +968,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         ownership_regression = zero; section_fit = zero; track_fit = zero
         track_source_checks = []
         ray_source_checks = []
+        witnessed_errors = []
         temporal = zero
         for eid in sorted(adjustable):
             uv = project(vertices(allmat[eid]))
@@ -1036,7 +1051,10 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 broken = ~owner_hit | (other_hit & (depth > other[1]))
                 if rel.get('require_overlap'):
                     broken = broken | ~other_hit
-                ray_source_checks.append((broken & valid).sum(-1)/valid.sum(-1).clamp_min(1))
+                ray_error = (broken & valid).sum(-1)/valid.sum(-1).clamp_min(1)
+                ray_source_checks.append(ray_error)
+                if rel.get('require_overlap'):
+                    witnessed_errors.append(ray_error.detach().amax())
             if rel.get('require_overlap'):
                 bilateral = bilateral + (((1-alpha).square()+(1-other[0]).square())*valid).sum()/valid.sum()
             local_scale = min((float(states[eid]['section'].mean()) for eid in
@@ -1098,13 +1116,13 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
                            ownership_regression=ownership_regression, section_fit=section_fit, track_fit=track_fit, final_acceleration=temporal, solid_clearance=clearance, corridor=corridor, route=route, bilateral_overlap=bilateral, above=relation_loss, support=support,
                            local_visibility=local_visibility, local_depth_order=local_order,
-                           traversal=traversal, foreground=foreground_loss, prior=prior, smooth=smooth), track_source_checks + ray_source_checks
+                           traversal=traversal, foreground=foreground_loss, prior=prior, smooth=smooth), track_source_checks + ray_source_checks, witnessed_errors
 
     # Initialize bounded root offsets from source-labelled local depth order.
     # All projection priors and adjustment limits stay bound to the input scene.
     with torch.no_grad():
         use_corridor = False
-        _, _, source_baseline = objective(initial)
+        _, _, source_baseline, _ = objective(initial)
         source_baseline = [item.detach() for item in source_baseline]
         use_corridor = True
         bounds = {}
@@ -1181,14 +1199,14 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     history = []
     best = None
     best_loss = float('inf')
-    best_key = (True, float('inf'), float('inf'))
+    best_key = (True, True, float('inf'), float('inf'), float('inf'))
     best_source = []
     best_path = {}
     fit_steps = steps - (min(20, steps//5) if route_events and not corridor_specs else 0)
     track_checks = sum(len(states[eid]['track_frames']) > 0 for eid in corridor_specs)
     for step in range(fit_steps+1):
         optimizer.zero_grad()
-        allmat = matrices();loss, pieces, checks = objective(allmat)
+        allmat = matrices();loss, pieces, checks, witnesses = objective(allmat)
         if not torch.isfinite(loss):
             raise ValueError('Nonfinite interaction objective')
         value = float(loss.detach())
@@ -1201,7 +1219,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             float((item-1.).clamp_min(0).mean())/max(H,W) for item in over[:track_checks])
         ray_violation = sum(float(item.sum()) for item in over[track_checks:])
         violation = track_violation + ray_violation
-        key = (violation > 0, violation, value)
+        # Use evidence that directly establishes the route before comparing
+        # approximations to the initial track of other body regions.
+        decisive_error = max((float(item) for item in witnesses), default=0.)
+        collision = float(pieces['corridor'].detach())
+        key = (violation > 0, decisive_error > 0, decisive_error,
+               violation + collision, value)
         if key < best_key:
             best_key = key
             best_loss = value
