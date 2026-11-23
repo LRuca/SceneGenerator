@@ -336,19 +336,26 @@ def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
                 entity = entities.get(entity_id)
                 if not entity or entity['motion'] == 'static' or 'state_source' in entity:
                     continue
-                intervals = specs.get(entity_id, {}).get('unseen_intervals', [])
+                spec = specs.get(entity_id, {})
+                intervals = spec.get('unseen_intervals', [])
                 candidates, unresolved = edge_candidates(mask, intervals)
                 review.extend(dict(entity=entity_id, **item) for item in unresolved)
                 manual_frames = {row['frame'] for gap in intervals
                                  for name in ('disappearance', 'reappearance')
                                  for row in gap.get(name, {}).get('samples', [])}
+                source_keys = {key['frame'] for key in spec.get('keyframes', [])}
                 for name, event in candidates:
                     sample_frames = [row['frame'] for row in event['samples']]
+                    missing = next(row['frame'] for row in event['samples'] if row['visible_box'] is None)
+                    if missing in source_keys:
+                        review.append(dict(entity=entity_id, transition=name, frames=sample_frames,
+                                           reason='mask_absence_conflicts_with_source_key', source_frame=missing))
+                        continue
                     if manual_frames.intersection(sample_frames):
                         continue
                     trial = copy.deepcopy(entity)
                     outcome = fit_boundary(scene, trial, event, name, a, intrinsics, height, width,
-                                           reserved_frames=manual_frames)
+                                           reserved_frames=manual_frames | source_keys)
                     if outcome['status'] == 'fitted' and all(row['visible_pixels'] > 0
                             for row in outcome['frames'] if row['target_axis_interval'] is not None):
                         entity.update(trial)
