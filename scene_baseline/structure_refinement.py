@@ -49,6 +49,8 @@ def validate(doc, geometry, source_video, shape, entity_ids):
         if mode not in ('solid', 'perspective'):
             raise ValueError('Unknown layout mode')
         surface_model = plane.get('surface_model', 'plane')
+        if plane.get('semantic_role', 'background') not in ('background', 'support'):
+            raise ValueError('Layout style must be background or support')
         if surface_model not in ('plane', 'terrain'):
             raise ValueError('Unknown layout surface model')
         if surface_model == 'terrain' and (
@@ -412,7 +414,7 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
                         vertices=vertices.tolist(), faces=faces.tolist())],
             entity_to_world=[pose.tolist()], observed=[True]*n, renderable=[True]*n,
             fit_constraints=dict(lock_root=True, lock_yaw=True, lock_shape=True),
-            semantic_style=dict(role='background', material=spec.get('material', 'neutral')),
+            semantic_style=dict(role=spec.get('semantic_role', 'background'), material=spec.get('material', 'neutral')),
             initialization=dict(representation='layout_terrain', structure_hypotheses=binding,
                                 evidence=spec['evidence'], role=role))
         return entity, up, dict(entity=spec['id'], role=role, surface_model='terrain',

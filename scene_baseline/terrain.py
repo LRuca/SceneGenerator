@@ -18,8 +18,21 @@ def fit_mesh(points, up, right):
     if step <= 1e-8:
         raise ValueError('Terrain samples need a finite footprint')
     cells = np.floor(horizontal/step).astype(int)
-    _, ids = np.unique(cells, axis=0, return_inverse=True)
-    vertices = np.array([np.median(local[ids == i], axis=0) for i in np.unique(ids)])
+    occupied, ids = np.unique(cells, axis=0, return_inverse=True)
+    vertices = []
+    occupancy = {tuple(cell) for cell in occupied}
+    for i, cell in enumerate(occupied):
+        samples = local[ids == i]
+        vertices.append(np.median(samples, axis=0))
+        # Keep observed outer edges near the crop and road shoulder rather than
+        # moving all border vertices half a cell into the region.
+        for direction in ([1,0], [-1,0], [0,1], [0,-1]):
+            if len(samples) < 5 or tuple(cell + direction) in occupancy:
+                continue
+            coordinate = samples[:, :2] @ direction
+            edge = samples[coordinate >= np.quantile(coordinate, .88)]
+            vertices.append(np.median(edge, axis=0))
+    vertices = np.unique(np.array(vertices), axis=0)
     # Estimate local slope from the pooled cloud, downweighting height outliers.
     tree = cKDTree(horizontal)
     for i, point in enumerate(vertices):
@@ -41,7 +54,7 @@ def fit_mesh(points, up, right):
     faces = Delaunay(vertices[:, :2]).simplices
     triangles = vertices[faces, :2]
     edges = np.linalg.norm(triangles - np.roll(triangles, 1, axis=1), axis=-1)
-    faces = faces[edges.max(axis=1) <= step*2.45]
+    faces = faces[(edges.max(axis=1) <= step*2.45) & (np.linalg.det(triangles[:,1:] - triangles[:,:1]) > step**2*1e-6)]
     if not len(faces):
         raise ValueError('Terrain samples do not establish a connected surface patch')
     used, remapped = np.unique(faces, return_inverse=True)
