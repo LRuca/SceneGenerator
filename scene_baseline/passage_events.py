@@ -11,6 +11,17 @@ def validate(events, start, end, members, entity_ids):
             raise ValueError('Passage needs a moving subject, modeled obstacle, axis, side and source evidence')
         if 'root' not in members[subject]:
             raise ValueError('Passage subject requires adjustable root')
+        corridor = event.get('corridor', [])
+        if corridor:
+            parts = [gate.get('object_part') for gate in corridor]
+            if (event['side'] not in ('near', 'far')
+                    or len(parts) != len(set(parts))
+                    or any(not gate.get('object_part') or gate.get('side') not in ('near', 'far')
+                           or not gate.get('evidence') for gate in corridor)
+                    or not any(gate['object_part'] == event['object_part'] and gate['side'] == event['side']
+                               for gate in corridor)
+                    or any(not crossing.get('landmark') for crossing in event.get('crossings', []))):
+                raise ValueError('A corridor needs ordered observed sides and named sweep landmarks')
         crossings = event.get('crossings', [])
         if not crossings:
             raise ValueError('Passage requires ordered crossing windows')
@@ -19,7 +30,7 @@ def validate(events, start, end, members, entity_ids):
             station = crossing.get('station')
             anchor = crossing.get('anchor', [0,0,0])
             if (len(anchor) != 3 or any(type(x) not in (int,float) or not -.5 <= x <= .5 for x in anchor)
-                    or ('anchor' in crossing and station is not None)):
+                    or sum(field in crossing for field in ('anchor', 'station', 'landmark')) > 1):
                 raise ValueError('Passage anchor must be inside the canonical part')
             if (type(first) is not int or type(last) is not int or not start <= first < last <= end
                     or (station is not None and (type(station) not in (float,int) or not 0 <= station <= 1))

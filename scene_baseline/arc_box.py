@@ -71,6 +71,16 @@ def validate_hypothesis(spec, shown):
         raise ValueError('Arc box requires a positive length, height and width ratio')
     if spec.get('length_mode', 'variable') not in ('fixed', 'variable'):
         raise ValueError('Unknown axis length mode')
+    landmarks = spec.get('landmarks', {})
+    if landmarks and not spline:
+        raise ValueError('Axis landmarks require a continuous sweep')
+    for name, landmark in landmarks.items():
+        span = landmark.get('span', [])
+        station = landmark.get('station')
+        if (not name or not landmark.get('evidence') or type(station) not in (float, int)
+                or len(span) != 2 or not 0 <= span[0] <= station <= span[1] <= 1
+                or span[0] == span[1]):
+            raise ValueError('Axis landmarks require a named, represented region and source evidence')
     tracks = spec.get('track_keys', [])
     if tracks:
         if not spline:
@@ -80,7 +90,11 @@ def validate_hypothesis(spec, shown):
             raise ValueError('Track keys must be unique and ordered')
         for key in tracks:
             frame = key['frame']
-            stations = np.asarray(key['stations'], float)
+            names = key.get('landmarks')
+            if names is not None and ('stations' in key or any(name not in landmarks for name in names)):
+                raise ValueError('A source track must reference existing axis landmarks')
+            stations = np.asarray(key['stations'] if names is None else
+                                  [landmarks[name]['station'] for name in names], float)
             image = np.asarray(key['points'], float)
             if (type(frame) is not int or not 0 <= frame < len(shown) or not shown[frame]
                     or not key.get('evidence') or stations.ndim != 1 or not len(stations)

@@ -75,7 +75,9 @@ def fit_entity(entity, spec, bundle, ground):
             # retain the source-grounded metric seed rather than creating a
             # kilometre-scale polyline or a point behind the camera.
             denominator = directions @ up
-            candidate_depth = ((up * ground_height - origin) @ up) / denominator
+            candidate_depth = np.divide(ground_height-origin@up, denominator,
+                                        out=np.full_like(denominator, -1.),
+                                        where=np.abs(denominator) >= 1e-7)
             candidate = origin + candidate_depth[:, None] * directions
             candidate -= ((candidate @ up - ground_height)[:, None] * up)
             root_length = np.linalg.norm(np.diff(root_points, axis=0), axis=1).sum()
@@ -147,8 +149,15 @@ def fit_entity(entity, spec, bundle, ground):
             raise ValueError('Fixed length requires at least one full source trace')
         lengths = np.linalg.norm(np.diff(complete, axis=1), axis=2).sum(1)
         entity['deformation']['reference_length'] = float(np.median(lengths))
+    if spec.get('landmarks'):
+        entity['deformation']['landmarks'] = spec['landmarks']
     if spec.get('track_keys'):
-        entity['deformation']['track_keys'] = spec['track_keys']
+        tracks = []
+        for key in spec['track_keys']:
+            if 'landmarks' in key:
+                key = dict(key, stations=[spec['landmarks'][name]['station'] for name in key['landmarks']])
+            tracks.append(key)
+        entity['deformation']['track_keys'] = tracks
     if planar:
         entity['deformation']['ground_normal'] = up.tolist()
     entity.pop('continuous_motion', None)
