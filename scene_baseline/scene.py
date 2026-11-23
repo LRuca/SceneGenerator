@@ -51,9 +51,14 @@ def validate_scene(scene,n):
 
         for p in e["parts"]:
             m=np.asarray(p["canonical_to_entity"],float)
-            if p["kind"] not in ("box","cylinder","sphere","cone","plane"):raise ValueError("Primitive kind")
+            if p["kind"] not in ("box","cylinder","sphere","cone","plane","terrain"):raise ValueError("Primitive kind")
             if m.shape!=(4,4) or not np.isfinite(m).all() or np.linalg.det(m[:3,:3])<=0:raise ValueError("Part transform")
             if not np.allclose(m[3],[0,0,0,1]):raise ValueError("Part homogeneous row")
+            if p['kind'] == 'terrain':
+                from .terrain import validate_mesh
+                if e['motion'] != 'static' or not np.allclose(m, np.eye(4)):
+                    raise ValueError('Terrain needs a static orthonormal frame')
+                validate_mesh(p)
     if len(ids)!=len(set(ids)):raise ValueError("Duplicate scene entity")
     return scene
 

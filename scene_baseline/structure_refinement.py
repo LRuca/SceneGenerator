@@ -48,6 +48,13 @@ def validate(doc, geometry, source_video, shape, entity_ids):
         mode = plane.get('mode', 'solid')
         if mode not in ('solid', 'perspective'):
             raise ValueError('Unknown layout mode')
+        surface_model = plane.get('surface_model', 'plane')
+        if surface_model not in ('plane', 'terrain'):
+            raise ValueError('Unknown layout surface model')
+        if surface_model == 'terrain' and (
+                plane['role'] not in ('ground', 'surface') or mode != 'solid'
+                or any(plane.get(key) for key in ('components', 'openings', 'boundary_keys'))):
+            raise ValueError('Terrain requires a solid ground or background surface with visible regions')
         if mode == 'perspective' and (plane.get('components') or plane.get('openings')):
             raise ValueError('Physical components and openings require a solid layout')
         for region in plane['regions']:
@@ -85,7 +92,7 @@ def validate(doc, geometry, source_video, shape, entity_ids):
         names.append(gap['id'])
         validate_passage_views(gap, n, 2)
         if gap['ground'] not in {p['id'] for p in doc.get('layout', [])
-                                 if p['role'] == 'ground' and p['id'] in layout_names}:
+                                 if p['role'] == 'ground' and p['id'] in layout_names and p.get('surface_model', 'plane') == 'plane'}:
             raise ValueError('A ground passage requires a fitted ground plane')
     shapes = doc.get('shapes', [])
     ids = [s['entity'] for s in shapes]
@@ -395,6 +402,22 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
     if not points:
         raise ValueError('No unoccluded layout evidence: '+spec['id'])
     role = spec['role']
+    if spec.get('surface_model') == 'terrain':
+        from .terrain import fit_mesh
+        cloud = np.concatenate(points)
+        cloud = cloud[np.isfinite(cloud).all(axis=1)]
+        pose, vertices, faces = fit_mesh(cloud, up, a['c2w'][0, :3, 0])
+        entity = dict(id=spec['id'], label=spec.get('label', role), motion='static',
+            parts=[dict(id='surface', kind='terrain', role=role, canonical_to_entity=np.eye(4).tolist(),
+                        vertices=vertices.tolist(), faces=faces.tolist())],
+            entity_to_world=[pose.tolist()], observed=[True]*n, renderable=[True]*n,
+            fit_constraints=dict(lock_root=True, lock_yaw=True, lock_shape=True),
+            semantic_style=dict(role='background', material=spec.get('material', 'neutral')),
+            initialization=dict(representation='layout_terrain', structure_hypotheses=binding,
+                                evidence=spec['evidence'], role=role))
+        return entity, up, dict(entity=spec['id'], role=role, surface_model='terrain',
+                               regions=samples, vertices=len(vertices), triangles=len(faces),
+                               height_span=float(np.ptp(vertices[:, 2])))
     center, normal, report = fit_plane(np.concatenate(points), normal_hint=up if role == 'ground' else None,
                                       vertical_to=up if role == 'wall' else None,
                                       fixed_normal=vertical if role == 'ground' else None)
@@ -644,7 +667,7 @@ def refine(scene_path, hypothesis_path, source_video, out):
     # Ground supplies a common vertical; walls may be constrained perpendicular.
     for spec in solids:
         entity,normal,report=layout_surface(spec,a,excluded,up,binding,vertical=vertical)
-        if spec['role']=='ground':
+        if spec['role']=='ground' and spec.get('surface_model', 'plane') == 'plane':
             up=normal;scene['ground_normal']=up.tolist()
         layouts.append(entity);plane_reports.append(report)
     for spec in ordered:
@@ -707,6 +730,8 @@ def refine(scene_path, hypothesis_path, source_video, out):
         depth_plane=None
         if spec.get('attachment'):
             support=next(e for e in layouts if e['id']==spec['attachment']['layout'])
+            if support['parts'][0]['kind'] == 'terrain':
+                raise ValueError('Planar structural attachments require a planar layout')
             pose=np.asarray(support['entity_to_world'][0]);normal=pose[:3,2].copy()
             if normal@(a['c2w'][0,:3,3]-pose[:3,3])<0:normal=-normal
             thickness=np.linalg.norm(np.asarray(support['parts'][0]['canonical_to_entity'])[:3,2])

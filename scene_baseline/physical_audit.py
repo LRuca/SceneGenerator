@@ -33,7 +33,7 @@ def audit(scene):
    for b in parts[:i]:
     if a["entity_id"]==b["entity_id"]:continue
     if by[a["entity_id"]]["motion"] not in ("rigid","deformable") and by[b["entity_id"]]["motion"] not in ("rigid","deformable"):continue
-    if a["kind"]=="plane" or b["kind"]=="plane":continue
+    if a["kind"]=="plane" or b["kind"]=="plane" or a.get("surface_mesh") or b.get("surface_mesh"):continue
     overlap=box_overlap(bound(a),bound(b))
     if overlap>0:events.append({"frame":t,"a":a["entity_id"],"b":b["entity_id"],"overlap_world_bound":overlap})
  return {"events":events,"status":"conflicts_detected" if events else "no_coarse_bound_conflict_detected",

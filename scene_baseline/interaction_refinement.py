@@ -67,7 +67,7 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
             if eid not in entity_ids or eid in members:
                 raise ValueError('Unknown or repeated interaction entity')
             members.add(eid)
-            if not set(member.get('adjust', [])) <= {'root', 'box_extent', 'shared_scale', 'axis_shape', 'section_size'}:
+            if not set(member.get('adjust', [])) <= {'root', 'box_extent', 'shared_scale', 'axis_shape', 'section_size', 'tilt'}:
                 raise ValueError('Unsupported group degree of freedom')
             if 'shared_scale' in member.get('adjust', []) and (
                     'root' not in member['adjust'] or not member.get('scale_evidence')):
@@ -253,7 +253,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     from .ownership_evidence import source_owners
     from .source_visibility_constraints import ordinal_residual
     from .temporal_occupancy import visible_spans
-    from . import spline_box, spline_joint
+    from . import spline_box, spline_joint, terrain
     scene, _, a = load_scene(scene_path)
     if scene.get('interaction_refinement'):
         raise ValueError('Refit from the original pre-interaction scene to retain the adjustment budget')
@@ -332,7 +332,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 continue
             subject_part = next((part for part in e['parts'] if part['id'] == rel['subject_part']), None)
             object_part = next((part for part in support['parts'] if part['id'] == rel['object_part']), None)
-            if subject_part is None or object_part is None or subject_part['kind'] != 'box':
+            if (subject_part is None or object_part is None or subject_part['kind'] != 'box'
+                    or object_part['kind'] == 'terrain'):
                 continue
             surface = np.asarray(support['entity_to_world'][0]) @ np.asarray(object_part['canonical_to_entity'])
             anchors = np.asarray(rel['subject_anchors'])
@@ -369,9 +370,14 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         delta = torch.nn.Parameter(f(np.zeros((basis.shape[1], 3))), requires_grad='root' in adjust)
         extent = torch.nn.Parameter(f(np.zeros(3)), requires_grad='box_extent' in adjust)
         log_scale = torch.nn.Parameter(f(0), requires_grad='shared_scale' in adjust and not static)
-        parameters.extend(v for v in (delta, extent, log_scale) if v.requires_grad)
+        if 'tilt' in adjust and (e['motion'] != 'rigid' or 'root' not in adjust):
+            raise ValueError('Tilt needs an adjustable rigid root')
+        tilt = torch.nn.Parameter(f(np.zeros((basis.shape[1], 2))), requires_grad='tilt' in adjust)
+        parameters.extend(v for v in (delta, extent, log_scale, tilt) if v.requires_grad)
         state = states[eid] = dict(root=f(root), local=f(parts), basis=f(basis), delta=delta, extent=extent, log_scale=log_scale,
-                           static=static, kinds=[v['kind'] for v in e['parts']], size_factor=size_factor,
+                           static=static, kinds=[v['kind'] for v in e['parts']], size_factor=size_factor, tilt=tilt,
+                           terrain={i: terrain.contact_triangles(f(v['vertices']), torch.as_tensor(v['faces'], device=device))
+                                    for i, v in enumerate(e['parts']) if v['kind'] == 'terrain'},
                            shown=torch.as_tensor(shown, device=device))
         if is_spline:
             controls = f(deformation['controls']) * size_factor
@@ -537,7 +543,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         controls = route_corridor.sweep_controls(path,arc,progress,length,state['controls'].shape[1])
         return controls, path2d, path, progress, length
 
-    def fitted_root(state, delta, log_scale):
+    def fitted_root(state, delta, log_scale, tilt):
         root = state['root'].clone()
         origin = state['root'][:, :3, 3]
         displacement = (origin-camera_origins)*(log_scale.exp()-1) + state['basis'] @ delta * scale
@@ -548,6 +554,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             shared_height = (height*visible).sum()/visible.sum().clamp_min(1)
             displacement = displacement + (shared_height-height)[:, None]*normal
         root[:, :3, 3] = origin + displacement
+        if state['tilt'].requires_grad:
+            x, z = (state['basis'] @ tilt).unbind(-1)
+            zero = torch.zeros_like(x)
+            skew = torch.stack([zero, -z, zero, z, zero, -x, zero, x, zero], -1).reshape(n, 3, 3)
+            root[:, :3, :3] = state['root'][:, :3, :3] @ torch.matrix_exp(skew)
         return root
 
     def spline_offset(state, axial_depth):
@@ -569,7 +580,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         result = {}
         for eid, state in states.items():
             local = state['local']
-            root = fitted_root(state, state['delta'], state['log_scale'])
+            root = fitted_root(state, state['delta'], state['log_scale'], state['tilt'])
             if state.get('spline'):
                 controls, section = spline_shape(state, state['axial_depth'], state['section_change'], state['log_scale'])
                 if 'corridor' in state and use_corridor:
@@ -615,8 +626,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     if rel['subject_part'] not in source_parts or rel['object_part'] not in target_parts:
                         raise ValueError('Support relation refers to an absent part')
                     j = target_parts.index(rel['object_part'])
-                    if states[obj]['kinds'][j] not in ('box', 'plane'):
-                        raise ValueError('Support surface must be a box or plane top')
+                    if states[obj]['kinds'][j] not in ('box', 'plane', 'terrain'):
+                        raise ValueError('Support requires a finite surface')
                     i = source_parts.index(rel['subject_part'])
                     multi = 'subject_anchors' in rel
                     if multi and states[subject]['kinds'][i] not in ('box', 'spline'):
@@ -781,7 +792,16 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             kind = state['kinds'][index]
             o = torch.einsum('nij,nsj->nsi', inv[:, j, :3, :3], origin) + inv[:, j, None, :3, 3]
             d = torch.einsum('nij,nsj->nsi', inv[:, j, :3, :3], directions)
-            coverage, depth, hit = soft_hit(o, d, kind, scale, return_hit=True)
+            if kind == 'terrain':
+                mesh = entities[eid]['parts'][index]
+                # Static terrain is queried once for each fixed set of source rays.
+                mesh_vertices = f(mesh['vertices']).expand(len(frames), -1, -1)
+                mesh_faces = torch.as_tensor(mesh['faces'], device=device)
+                _, depth = spline_joint.ray_hits(mesh_vertices, mesh_faces, o, d, scale*.005)
+                hit = torch.isfinite(depth)
+                coverage = hit.to(depth.dtype)
+            else:
+                coverage, depth, hit = soft_hit(o, d, kind, scale, return_hit=True)
             shown = states[eid]['shown'][frames, None] & valid
             alpha.append(coverage*shown)
             depths.append(torch.where(hit & shown, depth, torch.inf))
@@ -1084,6 +1104,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 temporal = temporal + world_motion(allmat[eid], shown, max(length,1e-6))
             occupancy = occupancy + (projection_error.mean((1, 2))*shown).sum()/shown.sum().clamp_min(1)
             prior = prior + (s['basis'] @ s['delta']).square().mean() + .1*s['extent'].square().mean() + s['log_scale'].square()
+            if s['tilt'].requires_grad:
+                tilt = s['basis'] @ s['tilt']
+                prior = prior + .15*tilt.square().mean()
+                continuous = shown[:-2] & shown[1:-1] & shown[2:]
+                smooth = smooth + (tilt.diff(n=2, dim=0).square().sum(-1)*continuous).sum()/continuous.sum().clamp_min(1)
             if shown.all() and len(s['delta']) > 2:
                 smooth = smooth + torch.diff(s['delta'], n=2, dim=0).square().mean()
             elif n > 2:
@@ -1161,6 +1186,19 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 world = anchors @ part[:, :3, :3].transpose(1, 2) + part[:, None, :3, 3]
                 hull_vertices = vertices(part[:, None])[:, 0]
             surface = allmat[obj][active, j]
+            if j in states[obj]['terrain']:
+                points = torch.cat([world, hull_vertices], dim=1)
+                local = (points-surface[:, None, :3, 3]) @ surface[:, :3, :3]
+                gap, overflow = terrain.surface_contact(local, states[obj]['terrain'][j])
+                contact_count = world.shape[1]
+                # Normalize by the supported part rather than the entire scene.
+                unit = part[:, :3, 1].norm(dim=-1).median().detach().clamp_min(scale*.01) if part.shape[-1] == 4 else scale*.05
+                support = support + 3*((gap[:, :contact_count]/unit).square()
+                                        + (overflow[:, :contact_count]/unit).square()).mean()
+                inside = overflow[:, contact_count:] <= 1e-6*scale
+                penetration = gap[:, contact_count:].clamp_max(0)/unit
+                support = support + (penetration.square()*inside).mean()
+                continue
             contact = support_residual(world, surface)
             support = support + contact.square().mean()
             if multi:
@@ -1266,7 +1304,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 for value, original in zip(parameters,initial_parameters):
                     value.copy_(original)
     optimizer = torch.optim.Adam(parameters, lr=.01)
-    parameter_names = ('delta','extent','log_scale')
+    parameter_names = ('delta','extent','log_scale','tilt')
     spline_names = ('axial_depth','section_change')
     history = []
     best = None
@@ -1316,6 +1354,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             for s in states.values():
                 # Shared representation limits, not per-case quality thresholds.
                 s['delta'].clamp_(-.25, .25);s['extent'].clamp_(-.35, .35);s['log_scale'].clamp_(-.7, .35)
+                s['tilt'].clamp_(-.45, .45)
                 if s.get('spline'):
                     s['axial_depth'].clamp_(-2., 2.)
                     s['section_change'].clamp_(-.5, .7)
@@ -1329,8 +1368,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         eid = e['id'];s = states[eid]
         if eid not in freedoms:
             continue
-        delta, extent, log_scale = (best[eid][name] for name in parameter_names)
-        root = fitted_root(s, delta, log_scale).detach().cpu().numpy()
+        delta, extent, log_scale, tilt = (best[eid][name] for name in parameter_names)
+        root = fitted_root(s, delta, log_scale, tilt).detach().cpu().numpy()
         movement = root[:, :3, 3] - s['root'][:, :3, 3].detach().cpu().numpy()
         s['size_factor'] *= float(log_scale.exp())
         e['entity_to_world'] = (root[:1] if s['static'] else root).tolist()

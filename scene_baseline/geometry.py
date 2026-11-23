@@ -63,6 +63,12 @@ def scene_parts(scene,t):
             continue
         transform=np.asarray(e["entity_to_world"][0 if e["motion"]=="static" else t])
         for p in e["parts"]:
+            if p['kind'] == 'terrain':
+                world = np.asarray(p['vertices']) @ transform[:3, :3].T + transform[:3, 3]
+                parts.append(dict(kind='cage', entity_id=e['id'], vertices=world, faces=p['faces'],
+                                  canonical_to_world=transform.tolist(), surface_mesh=True,
+                                  smooth_shading=True))
+                continue
             parts.append({"kind":p["kind"],"entity_id":e["id"],
                 "canonical_to_world":(transform@np.asarray(p["canonical_to_entity"])).tolist(),
                 "state_source":e.get("state_source",["legacy_unspecified"]*(t+1))[t]})
