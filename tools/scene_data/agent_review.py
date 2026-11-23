@@ -87,7 +87,8 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'structure_feedback':out/'structure_feedback/feedback.json',
         'structure_overlay':out/'structure_feedback/overlay.mp4',
         'interaction_diagnostics':out/'fit/report.json',
-        'interaction_before_visibility':out/'fit_before_visibility/report.json',
+        'interaction_before_visibility':(out/'interaction_fit/report.json'
+            if (out/'interaction_fit/report.json').is_file() else out/'fit_before_visibility/report.json'),
         'visibility_transitions':visibility,
         'visibility_preview':out/'render/visibility_contact.jpg',
         'joint_bend_preview':out/'joint_bend_feedback/contact.jpg',

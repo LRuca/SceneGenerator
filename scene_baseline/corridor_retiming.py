@@ -6,7 +6,6 @@ import cv2
 import numpy as np
 import torch
 
-from .geometry import render_parts, scene_parts
 from .route_corridor import sweep_controls
 from .scene import load_observations, load_scene, validate_scene
 from .spline_box import mesh_faces, section_dimensions
@@ -17,17 +16,17 @@ from .storage import new_run, read_json, reference, verify, write_json
 def ordered_progress(cost, grid, initial, times, length):
     """Minimize image error and changes to speed with one monotone sequence."""
     candidates = grid[None, :] - grid[:, None]
-    speed = np.diff(initial) / np.diff(times)
+    speed = float(np.median(np.diff(initial) / np.diff(times)))
     score = cost[0].copy()
     parents = []
     for frame, step in enumerate(np.diff(initial), 1):
         interval = times[frame] - times[frame - 1]
-        scale = max(length * .12, float(np.median(speed)) * interval)
+        scale = max(length * .12, speed * interval)
         transition = .04 * ((candidates - step) / scale) ** 2
         transition[candidates < 0] = np.inf
         choices = score[:, None] + transition
         parents.append(choices.argmin(axis=0))
-        score = choices.min(axis=0)
+        score = cost[frame] + choices.min(axis=0)
     end = int(score.argmin())
     if not np.isfinite(score[end]):
         return initial.copy()
@@ -79,8 +78,8 @@ def meshes(entity, progress):
     return centers.numpy(), vertices.numpy(), mesh_faces(len(basis))
 
 
-def image_costs(scene, bundle, entity, mask, vertices, faces):
-    """Score coarse amodal occupancy and exclude known occluders from the comparison."""
+def image_costs(bundle, mask, vertices, faces):
+    """Score projected coarse occupancy using the reviewed visible silhouette."""
     width = 160
     h, w = mask.shape[1:]
     height = round(h * width / w)
@@ -94,8 +93,6 @@ def image_costs(scene, bundle, entity, mask, vertices, faces):
             continue
         camera = bundle['c2w'][frame]
         intrinsics = transform @ bundle['K'][frame]
-        blockers = [p for p in scene_parts(scene, frame) if p['entity_id'] != entity]
-        depth, _ = render_parts(blockers, intrinsics, camera, height, width)
         camera_points = (vertices - camera[:3, 3]) @ camera[:3, :3]
         uv = camera_points @ intrinsics.T
         uv = (uv[..., :2] / uv[..., 2:].clip(1e-4)).clip(-4*width, 4*width).round().astype('int32')
@@ -106,10 +103,7 @@ def image_costs(scene, bundle, entity, mask, vertices, faces):
             image = np.zeros((height, width), dtype='uint8')
             for face in points[faces]:
                 cv2.fillConvexPoly(image, face, 1)
-            # Keep measured foreground pixels. Elsewhere discount ambiguous
-            # pixels where a modeled occluder may hide the proxy.
-            front = depth < camera_points[index, :, 2].min()
-            predicted = image.astype(bool) & (~front | expected)
+            predicted = image.astype(bool)
             intersection = (predicted & expected).sum()
             costs[frame, index] = (1 - intersection / (predicted | expected).sum()
                                    + .25 * abs(predicted.sum() - expected.sum()) / expected.sum())
@@ -150,9 +144,9 @@ def refine(scene_path, interaction_report, out):
             continue
         # Keep the original trajectory in the search and remain within its
         # swept extent. The continuous route can be sampled at new times.
-        grid = np.unique(np.r_[np.linspace(initial[0], initial[-1], 160), initial])
+        grid = np.unique(np.r_[np.linspace(initial[0], initial[-1], 220), initial])
         _, vertices, faces = meshes(entity, grid)
-        costs = image_costs(result, bundle, eid, mask & active[:, None, None], vertices, faces)
+        costs = image_costs(bundle, mask & active[:, None, None], vertices, faces)
         costs += .06 * ((grid - initial[:, None]) / length) ** 2
         protected = lock_frames(report, eid, initial, costs, grid, active)
         progress = ordered_progress(costs, grid, initial, times, length)
