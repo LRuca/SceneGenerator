@@ -141,8 +141,18 @@ def review(scene_path, groups, spatial, out, width=160):
             for relation in phase.get('relations', []):
                 if relation['kind'] not in ('occludes', 'in_front_of', 'above'):
                     continue
-                rows.append(dict(kind=relation['kind'], event=relation,
-                                 frames=[relation_at(t, relation) for t in relation['evidence_frames']]))
+                row = dict(kind=relation['kind'], event=relation,
+                           frames=[relation_at(t, relation) for t in relation['evidence_frames']])
+                if relation['kind'] == 'in_front_of' or relation.get('nonpenetrating'):
+                    first, last = phase['frames']
+                    row['bound_conflicts'] = []
+                    for t in range(first, last+1):
+                        a = parts(t, relation['subject'])
+                        b = parts(t, relation['object'])
+                        overlap = max((box_overlap(bound(x), bound(y)) for x in a for y in b), default=0.)
+                        if overlap > 0:
+                            row['bound_conflicts'].append(dict(frame=t, overlap_world_bound=overlap))
+                rows.append(row)
     for spec in spatial.get('entities', []):
         eid = spec['id']
         for gap in spec.get('unseen_intervals', []):

@@ -1175,7 +1175,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         foreground_loss = zero
         for rel, active, basis, side in wall_constraints:
             gap = wall_clearance(allmat, rel, basis, side)[active]/scale
-            error = torch.relu(.01-gap).square()
+            # Keep a gradient for shallow interpenetration at the boundary.
+            error = torch.relu(.01-gap).square() + .1*torch.relu(-gap)
             foreground_loss = foreground_loss + error.mean() + error.amax()
         clearance = clearance_error(allmat)
         route = route_error(allmat)

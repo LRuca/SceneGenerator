@@ -20,3 +20,13 @@ class CorridorRetimingTests(unittest.TestCase):
                                      np.ones(4, dtype=bool)), [2])
         selected = ordered_progress(costs, grid, initial, np.arange(4), 10.)
         np.testing.assert_array_equal(selected, target)
+
+    def test_retiming_retains_optional_source_overlap_when_it_exists(self):
+        support = dict(subject='sweep', object='post',
+                       after=[dict(frame=1, rays=12, pair_overlap=5, wrong_order=0)])
+        progress = np.array([0., 2., 4.])
+        grid = np.arange(5.)
+        cost = np.zeros((3, 5))
+        report = dict(local_occlusion=[support], passage_events={'after': []})
+        self.assertEqual(lock_frames(report, 'sweep', progress, cost, grid, np.ones(3, bool)), [1])
+        self.assertEqual(np.flatnonzero(np.isfinite(cost[1])).tolist(), [2])

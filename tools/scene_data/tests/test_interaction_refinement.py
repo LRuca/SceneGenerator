@@ -82,6 +82,20 @@ class InteractionTests(unittest.TestCase):
             self.assertGreater(float(swept_segment_depth(first, last, kind)), 0.)
             self.assertLessEqual(float(swept_segment_depth(first+miss, last+miss, kind)), 0.)
 
+    def test_corridor_gate_windows_are_used_as_source_passages(self):
+        from scene_baseline.passage_events import observed_events, validate
+        primary = dict(subject='sweep', object='posts', axis='x', object_part='second',
+                       side='far', evidence='Visible alternating sides',
+                       crossings=[dict(part='occupancy', landmark='head', frames=[2, 4])],
+                       corridor=[dict(object_part='first', side='near', evidence='Early passage',
+                                      crossings=[dict(part='occupancy', landmark='rear', frames=[0, 2])]),
+                                 dict(object_part='second', side='far', evidence='Late passage')])
+        phase = dict(frames=[0, 4], passage_events=[primary])
+        rows = list(observed_events(phase))
+        self.assertEqual([event['object_part'] for _, event in rows], ['first', 'second'])
+        self.assertEqual(rows[0][1]['crossings'][0]['frames'], [0, 2])
+        validate([event for _, event in rows], 0, 4, {'sweep': ['root']}, {'sweep', 'posts'})
+
     def test_corridor_requires_observed_landmarks_and_follows_the_path_between_frames(self):
         import torch
         from scene_baseline.passage_events import validate as validate_passages
