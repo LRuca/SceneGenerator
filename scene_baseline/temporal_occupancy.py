@@ -67,6 +67,11 @@ def validate(document, geometry, shape, entity_ids):
                 raise ValueError('Facing needs evidence and ordered camera-relative direction keys')
             if not set(facing.get('review_with', [])) <= set(entity_ids) - {entity['id']}:
                 raise ValueError('Facing review context must reference another scene entity')
+        if 'axis_bend' in entity:
+            from .arc_box import validate_hypothesis
+            if entity['kind'] != 'box' or 'rigid_pose' in entity:
+                raise ValueError('Axis bend and rigid pose are alternative box fits')
+            validate_hypothesis(entity['axis_bend'], spatial_visibility(entity, n))
         if 'rigid_pose' in entity:
             from .rigid_pose import validate_pose
             if entity['kind'] != 'box':

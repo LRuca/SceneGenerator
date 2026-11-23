@@ -50,7 +50,11 @@ def scene_parts(scene,t):
             if e["deformation"].get("schema")=="scene_baseline.articulated_proxy.v15":
                 from .articulated_proxy_v15 import parts as articulated_parts
                 parts.extend(articulated_parts(e,t));continue
-            from .cage_v4 import world_mesh
+            from .arc_box import SCHEMA as ARC_BOX
+            if e["deformation"]["schema"] == ARC_BOX:
+                from .arc_box import world_mesh
+            else:
+                from .cage_v4 import world_mesh
             vertices,faces=world_mesh(e,t)
             parts.append({"kind":"cage","entity_id":e["id"],"vertices":vertices.tolist(),"faces":faces.tolist(),
               "canonical_to_world":np.eye(4).tolist(),"state_source":e["deformation"]["state_source"][t]})

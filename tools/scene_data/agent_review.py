@@ -13,6 +13,7 @@ PLANNING_GUIDANCE = '''一次看原始 prompt 和源片全景。先按画面盘�
 先保留定义场景的主要结构和影响动作、遮挡的关键结构。门框、窗沿等局部特征可以用来定位整面墙；只有独立影响构图或交互时才单独建模。局部定位点和整面覆盖范围分别记录。
 为需要分割的实体给查询词和参考帧。画框边界优先复用已绑定身份的连续分割。只补有歧义的身份、遮挡参照和局部证据。
 给关键移动盒体明确建模范围，例如完整占位或仅躯干。若转向改变轮廓、遮挡或交互，在同一次观测选转向前后可见帧，用 rigid_pose.keys 记录同一实体局部坐标下至少四个非共线的可辨认点。方向确定时给 front_axis（如 +x），仅有长轴时记录依据与首尾不确定性。估尺寸时区分完整占位与定位用的局部标志。
+按动作阶段判断实体内部是否需要变形。共同转向用刚体姿态，固定关节用铰链。沿长轴连续弯曲且改变轮廓、通行或遮挡时，给盒体提供 axis_bend。说明弯曲平面、共享比例、预期关系及可见依据，少量关键帧给按后端、中点、前端排序的轴线对应点，预留不同帧做回看。单一圆弧适合一段同向曲率，出现反曲时应记录表示局限。
 核验时一次对照全景和局部疑点，统一返回结论。'''
 GUIDANCE='''核验目标是单视角粗白模能否为后续生成保留拍摄方案。
 先看源与白模的同步预览，必要时播放视频，再读诊断；不要从passed或IoU推导结论。
@@ -23,6 +24,7 @@ GUIDANCE='''核验目标是单视角粗白模能否为后续生成保留拍摄�
 保留动作依赖的门洞、通道、支撑和遮挡边界。在源片支持主体穿过开口时，对照主体、开口和周围遮挡的前后帧，核对主体是否在正确一侧、是否经过通行空间，以及穿过后仍可见的部分。
 有朝向局部对照时，结合全景和前后帧检查人物身体、物体可见面和交互方向。有明确正面的移动盒体对照前端、近侧和转向时刻。复看位姿关键帧与未用于拟合的过渡帧，同时核对占位和局部遮挡。无明确正面的物体仅核对可见轴和支撑关系。
 判断坐姿时，结合源片和白模看人物是否贴近座面、上半身下缘是否大致落在座面高度，以及坐者是否相对座面保持稳定或完成坐下后稳定。正面远景里，大腿和小腿可能在投影中重合，此时结合这些线索判断。源片中可见的屈膝、双腿斜交等姿态可以补充判断，并写进控制 prompt。
+弯盒回看同位姿、同尺寸的直盒对照。先核对预留帧中的局部遮挡、轴线与通行，再看整段的弯曲时序、足底支撑和穿模。
 人体允许球头盒身、无细肢体；细动作由prompt表达。不要要求精确解剖或隐藏几何真值。
 容忍不改变事件含义和下游控制的小偏差。只指出会误导生成的实质问题及其源帧证据。
 决定为accept（可做下游控制测试）、revise（一次有明确依据的修正）或skip（跳过此样本）。
@@ -83,6 +85,8 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'interaction_before_visibility':out/'fit_before_visibility/report.json',
         'visibility_transitions':out/'fit/visibility_report.json',
         'visibility_preview':out/'render/visibility_contact.jpg',
+        'bend_preview':out/'bend_feedback/contact.jpg',
+        'bend_diagnostics':out/'bend_feedback/report.json',
         'spatial_feedback':out/'spatial_feedback/feedback.json',
         'spatial_overlay':out/'spatial_feedback/overlay.mp4',
         'spatial_preview':out/'spatial_feedback/contact.jpg',
