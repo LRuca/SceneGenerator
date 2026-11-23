@@ -99,6 +99,10 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'spatial_preview':out/'spatial_feedback/contact.jpg',
     }.items():
         if path.is_file():evidence[name]=ref(path)
+    for name in ('interaction', 'corridor_retiming'):
+        binding = result.get('diagnostics', {}).get(name)
+        if binding:
+            evidence[name] = binding
     for stage in ('initial', 'final'):
         for name in ('views.mp4', 'contact.jpg', 'manifest.json'):
             path = out/('passage_'+stage)/name

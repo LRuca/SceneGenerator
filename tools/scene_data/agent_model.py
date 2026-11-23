@@ -108,6 +108,8 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
                    if interaction_hypotheses and entity['axis_bend'].get('model') == 'spline'}
     legacy_bends = {eid: entity for eid, entity in bend_entities.items() if eid not in joint_bends}
     has_bend = bool(legacy_bends)
+    has_corridor = any(event.get('corridor') for _, event in passage_phases)
+    retiming_report = None
     if refine_boundaries:
         fit_dir = out/'fit_before_visibility'
     else:
@@ -132,7 +134,14 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         export_passage_views(structural, passage_phases, out/'passage_initial')
     if interaction_hypotheses:
         from scene_baseline.interaction_refinement import refine
-        refine(structural,saved_interactions,out/'recipe.json',run_dir/'rgb.mp4',fit_dir,steps=FIT_STEPS)
+        if has_corridor:
+            fit_dir = out/'interaction_fit'
+        fitted_scene = refine(structural,saved_interactions,out/'recipe.json',run_dir/'rgb.mp4',fit_dir,steps=FIT_STEPS)
+        if has_corridor:
+            from scene_baseline.corridor_retiming import refine as refine_timing
+            retimed_dir = out/'fit_before_visibility' if refine_boundaries else out/('fit_before_bend' if has_bend else 'fit')
+            refine_timing(fitted_scene, fit_dir/'report.json', retimed_dir)
+            retiming_report = retimed_dir/'report.json'
         result['interaction_policy']='prompt_assessed_source_positive_group_refinement_v1'
     elif structure_hypotheses:
         import shutil
@@ -140,7 +149,8 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         shutil.copyfile(structural,fit_dir/'scene.json')
     if refine_boundaries:
         from scene_baseline.visibility_transition import refine as refine_visibility
-        refine_visibility(fit_dir/'scene.json', spatial, out/('fit_before_bend' if has_bend else 'fit'), scan_masks=True)
+        visibility_input = retiming_report.with_name('scene.json') if retiming_report else fit_dir/'scene.json'
+        refine_visibility(visibility_input, spatial, out/('fit_before_bend' if has_bend else 'fit'), scan_masks=True)
         result['visibility_policy'] = 'source_bound_local_geometry_transitions'
     if has_bend:
         from scene_baseline.arc_box import fit_scene
@@ -171,6 +181,8 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     interaction_report = fit_dir / 'report.json'
     if interaction_hypotheses and interaction_report.is_file():
         result['diagnostics']['interaction'] = ref(interaction_report)
+    if retiming_report:
+        result['diagnostics']['corridor_retiming'] = ref(retiming_report)
     finish()
 
 
