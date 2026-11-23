@@ -818,6 +818,53 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                            local_visibility=local_visibility, local_depth_order=local_order,
                            traversal=traversal, foreground=foreground_loss, prior=prior, smooth=smooth)
 
+    # Initialize bounded root offsets from source-labelled local depth order.
+    # All projection priors and adjustment limits stay bound to the input scene.
+    with torch.no_grad():
+        bounds = {}
+        for rel, selectors, target in local_targets:
+            frames, _, rays, valid = target
+            if not len(frames):
+                continue
+            front, back = rel['subject'], rel['object']
+            (_, z_front), (_, z_back) = local_samples(initial, rel, selectors, target)
+            for moving, fixed, sign in ((front, back, -1), (back, front, 1)):
+                state = states[moving]
+                if not (state.get('spline') and 'root' in freedoms.get(moving, [])
+                        and states[fixed]['static']):
+                    continue
+                fixed_z = z_back if sign == -1 else z_front
+                moving_z = z_front if sign == -1 else z_back
+                for j, frame in enumerate(frames.tolist()):
+                    supported = valid[j] & torch.isfinite(fixed_z[j])
+                    if not supported.any():
+                        continue
+                    both = supported & torch.isfinite(moving_z[j])
+                    seed_z = camera[frame, 2, :3] @ state['root'][frame, :3, 3] + camera[frame, 2, 3]
+                    gap = (fixed_z[j,both]-moving_z[j,both]).median() if both.any() else fixed_z[j,supported].median()-seed_z
+                    padding = state['section'].mean()
+                    value = float(gap+sign*padding)
+                    limits = bounds.setdefault(moving, {}).setdefault(frame, [-np.inf,np.inf])
+                    if sign == -1:
+                        limits[1] = min(limits[1],value)
+                    else:
+                        limits[0] = max(limits[0],value)
+        for eid, evidence in bounds.items():
+            state = states[eid]
+            time = times.cpu().numpy()
+            desired = np.zeros(n)
+            for span in visible_spans(state['shown'].cpu().numpy()):
+                keys = sorted(t for t in evidence if span.start <= t < span.stop)
+                if keys:
+                    shifts = [np.clip(0., *evidence[t]) if evidence[t][0] <= evidence[t][1]
+                              else np.mean(evidence[t]) for t in keys]
+                    desired[span] = np.interp(time[span], time[keys], shifts)
+            ray = state['root'][:,:3,3]-camera_origins
+            ray = ray / (camera[:,2,:3]*ray).sum(-1,keepdim=True).clamp_min(1e-5)
+            offsets = f(desired)[:,None]*ray/scale
+            state['delta'].copy_(torch.linalg.pinv(state['basis']) @ offsets)
+            state['delta'].clamp_(-.25,.25)
+
     optimizer = torch.optim.Adam(parameters, lr=.01)
     parameter_names = ('delta','extent','log_scale')
     spline_names = ('axial_depth','section_change')
