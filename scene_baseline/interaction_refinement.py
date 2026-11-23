@@ -79,7 +79,7 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
             start, end = phase['frames']
             if any(type(t) is not int for t in (start, end)) or not 0 <= start <= end < n or not phase.get('evidence'):
                 raise ValueError('Invalid observed phase')
-            passage_events.validate(phase.get('passage_events', []), start, end,
+            passage_events.validate([event for _, event in passage_events.observed_events(phase)], start, end,
                                     {m['entity']:m.get('adjust', []) for m in group['members']}, entity_ids)
             for rel in phase.get('relations', []):
                 if rel.get('kind') not in KINDS or rel.get('basis') not in ('observed', 'inferred', 'prompt_only') or not rel.get('evidence'):
@@ -850,51 +850,51 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
 
     route_events = []
     passage_pairs = set()
-    for group in groups:
-        for phase in group['phases']:
-            for event in phase.get('passage_events', []):
-                subject, obstacle = event['subject'], event['object']
-                if not states[obstacle]['static']:
-                    raise ValueError('Passage obstacle must be stationary')
-                index = part_index(obstacle, event['object_part'])
-                part = initial[obstacle][0,index]
-                origin = part[:3,3].detach()
-                assembly = states[obstacle]['root'][0, :3, :3]
-                direction = assembly[:, 'xyz'.index(event['axis'][-1])]
-                direction = direction-(direction@up)*up
-                if direction.norm() < 1e-5:
-                    raise ValueError('Passage axis must lie along the support plane')
-                direction = torch.nn.functional.normalize(direction,dim=0)
-                if event['axis'].startswith('-'):
-                    direction = -direction
-                lateral = torch.linalg.cross(up, direction)
-                first, last = phase['frames']
-                near_sign = 1 if (camera_origins[first:last+1].mean(0)-origin)@lateral >= 0 else -1
-                sign = {'near':near_sign, 'far':-near_sign, 'above':1, 'unknown':0}[event['side']]
-                if event['side'] == 'above':
-                    lateral = up
-                state = states[subject]
-                if states[obstacle]['kinds'][index] not in ('box','cylinder','sphere'):
-                    raise ValueError('Passage obstacle part must have a volumetric primitive')
-                radius = .5*(part[:3,:3].T @ lateral).norm().detach()
-                if state.get('spline'):
-                    radius = radius + .5*state['section'][1]
-                locations = []
-                for item in event['crossings']:
-                    part_id = part_index(subject,item['part'])
-                    station = item.get('station')
-                    if 'landmark' in item:
-                        landmark = entities[subject].get('deformation', {}).get('landmarks', {}).get(item['landmark'])
-                        if landmark is None:
-                            raise ValueError(f"Unknown passage landmark {subject}/{item['landmark']}")
-                        station = landmark['station']
-                    if bool(state.get('spline')) != (station is not None):
-                        raise ValueError('Only a continuous sweep uses a normalized station')
-                    first, last = item['frames']
-                    locations.append((part_id, station, f(item.get('anchor', [0,0,0])), first, last))
-                route_events.append((event, origin, direction, lateral, radius.clamp_min(1e-5), sign, near_sign, locations))
-                solid_pairs.add((subject,obstacle))
-                passage_pairs.add((subject,obstacle))
+    observed = (event for group in groups for phase in group['phases']
+                for event in passage_events.observed_events(phase))
+    for window, event in observed:
+        subject, obstacle = event['subject'], event['object']
+        if not states[obstacle]['static']:
+            raise ValueError('Passage obstacle must be stationary')
+        index = part_index(obstacle, event['object_part'])
+        part = initial[obstacle][0,index]
+        origin = part[:3,3].detach()
+        assembly = states[obstacle]['root'][0, :3, :3]
+        direction = assembly[:, 'xyz'.index(event['axis'][-1])]
+        direction = direction-(direction@up)*up
+        if direction.norm() < 1e-5:
+            raise ValueError('Passage axis must lie along the support plane')
+        direction = torch.nn.functional.normalize(direction,dim=0)
+        if event['axis'].startswith('-'):
+            direction = -direction
+        lateral = torch.linalg.cross(up, direction)
+        first, last = window
+        near_sign = 1 if (camera_origins[first:last+1].mean(0)-origin)@lateral >= 0 else -1
+        sign = {'near':near_sign, 'far':-near_sign, 'above':1, 'unknown':0}[event['side']]
+        if event['side'] == 'above':
+            lateral = up
+        state = states[subject]
+        if states[obstacle]['kinds'][index] not in ('box','cylinder','sphere'):
+            raise ValueError('Passage obstacle part must have a volumetric primitive')
+        radius = .5*(part[:3,:3].T @ lateral).norm().detach()
+        if state.get('spline'):
+            radius = radius + .5*state['section'][1]
+        locations = []
+        for item in event['crossings']:
+            part_id = part_index(subject,item['part'])
+            station = item.get('station')
+            if 'landmark' in item:
+                landmark = entities[subject].get('deformation', {}).get('landmarks', {}).get(item['landmark'])
+                if landmark is None:
+                    raise ValueError(f"Unknown passage landmark {subject}/{item['landmark']}")
+                station = landmark['station']
+            if bool(state.get('spline')) != (station is not None):
+                raise ValueError('Only a continuous sweep uses a normalized station')
+            first, last = item['frames']
+            locations.append((part_id, station, f(item.get('anchor', [0,0,0])), first, last))
+        route_events.append((event, origin, direction, lateral, radius.clamp_min(1e-5), sign, near_sign, locations))
+        solid_pairs.add((subject,obstacle))
+        passage_pairs.add((subject,obstacle))
 
     def route_points(matrix, part, station, anchor):
         if station is None:

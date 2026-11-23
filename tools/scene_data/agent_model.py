@@ -57,8 +57,9 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         metadata=json.loads((run_dir/'run.json').read_text())
         groups = validate(json.loads(supplied),out/'recipe.json',run_dir/'rgb.mp4',run_dir/'geometry/manifest.json',
                  entity_ids,metadata['frames'],passage_ids,wall_ids)
-        passage_phases = [(phase['frames'], event) for group in groups for phase in group['phases']
-                          for event in phase.get('passage_events', [])]
+        from scene_baseline.passage_events import observed_events
+        passage_phases = [item for group in groups for phase in group['phases']
+                          for item in observed_events(phase)]
     # A unique track is needed to construct a candidate, but its duration does
     # not decide semantic quality. Missing identity is handed to the agent.
     spatial = {}

@@ -2,6 +2,20 @@
 import torch
 
 
+def observed_events(phase):
+    """Expand corridor evidence into the same events used for ordinary passages."""
+    for event in phase.get('passage_events', []):
+        for gate in event.get('corridor', []):
+            if not gate.get('crossings'):
+                continue
+            if gate['object_part'] == event['object_part']:
+                raise ValueError('Put the primary gate crossing windows directly on the passage')
+            evidence = {key: event[key] for key in ('subject', 'object', 'axis')}
+            evidence.update(gate)
+            yield phase['frames'], evidence
+        yield phase['frames'], event
+
+
 def validate(events, start, end, members, entity_ids):
     for event in events:
         subject, obstacle = event.get('subject'), event.get('object')
@@ -22,6 +36,10 @@ def validate(events, start, end, members, entity_ids):
                                for gate in corridor)
                     or any(not crossing.get('landmark') for crossing in event.get('crossings', []))):
                 raise ValueError('A corridor needs ordered observed sides and named sweep landmarks')
+        for gate in corridor:
+            if 'crossings' in gate and (not gate['crossings']
+                    or any(not item.get('landmark') for item in gate['crossings'])):
+                raise ValueError('Corridor crossing windows need named sweep landmarks')
         crossings = event.get('crossings', [])
         if not crossings:
             raise ValueError('Passage requires ordered crossing windows')
