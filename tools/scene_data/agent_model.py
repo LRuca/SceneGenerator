@@ -100,7 +100,11 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     selected=[e['id'] for e in scene['entities'] if not e['initialization'].get('spatial_hypotheses') and
               (e['initialization']['representation']=='two_hinge_human'
               or (e['motion']!='static' and e['initialization']['representation']=='box'))]
-    has_bend = any('axis_bend' in entity for entity in spatial.get('entities', []))
+    bend_entities = {entity['id']: entity for entity in spatial.get('entities', []) if 'axis_bend' in entity}
+    joint_bends = {eid: entity for eid, entity in bend_entities.items()
+                   if interaction_hypotheses and entity['axis_bend'].get('model') == 'spline'}
+    legacy_bends = {eid: entity for eid, entity in bend_entities.items() if eid not in joint_bends}
+    has_bend = bool(legacy_bends)
     if refine_boundaries:
         fit_dir = out/'fit_before_visibility'
     else:
@@ -117,6 +121,9 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         structural=refine_structure(coarse/'scene.json',saved_structure,run_dir/'rgb.mp4',out/'structure')
         result['structure_policy']='source_bound_layout_oriented_assemblies_v1'
     else:structural=coarse/'scene.json'
+    if joint_bends:
+        from scene_baseline.arc_box import fit_scene
+        structural = fit_scene(structural, joint_bends, out/'initial_bend', initialize_only=True)
     if interaction_hypotheses:
         from scene_baseline.interaction_refinement import refine
         refine(structural,saved_interactions,out/'recipe.json',run_dir/'rgb.mp4',fit_dir,steps=FIT_STEPS)
@@ -132,10 +139,15 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if has_bend:
         from scene_baseline.arc_box import fit_scene
         base = out/'fit_before_bend/scene.json' if refine_boundaries else fit_dir/'scene.json'
-        fit_scene(base, {entity['id']: entity for entity in spatial['entities']}, out/'bend_feedback')
+        fit_scene(base, legacy_bends, out/'bend_feedback')
         (out/'fit').mkdir()
         (out/'fit/scene.json').write_bytes((out/'bend_feedback/scene.json').read_bytes())
         result['axis_bend_policy'] = 'source_bound_curve_with_same_pose_straight_review'
+    if joint_bends:
+        from scene_baseline.arc_box import fit_scene
+        output = out/('joint_bend_feedback' if legacy_bends else 'bend_feedback')
+        fit_scene(out/'fit/scene.json', joint_bends, output, report_only=True)
+        result['axis_bend_policy'] = 'source_bound_spline_in_joint_scene_fit'
     if structure_hypotheses:
         from scene_baseline.structure_refinement import feedback as structure_feedback
         structure_feedback(out/'fit/scene.json',out/'structure/report.json',out/'structure_feedback')

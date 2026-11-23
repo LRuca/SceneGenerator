@@ -47,6 +47,7 @@ def fit_entity(entity, spec, bundle, ground):
     samples = np.linspace(0., 1., CONTROL_COUNT)
     observed = []
     sizes = []
+    section_samples = []
     for key in spec['keys']:
         frame = key['frame']
         camera = cameras[frame]
@@ -63,6 +64,18 @@ def fit_entity(entity, spec, bundle, ground):
             raise ValueError('Spline evidence intersects the declared plane behind the camera')
         curve = fit_curve(origin + depth[:, None] * directions)
         observed.append(curve(samples))
+        if 'section_width' in key:
+            tangent = curve(curve.x[len(pixels)//2], 1)
+            point = curve(curve.x[len(pixels)//2])
+            camera_points = (np.stack((point, point + tangent*.005)) - origin) @ camera[:3,:3]
+            projected = camera_points @ bundle['K'][frame].T
+            delta = np.diff(projected[:,:2] / projected[:,2:], axis=0)[0]
+            perpendicular = np.array([-delta[1], delta[0]])
+            norm = np.linalg.norm(perpendicular)
+            if norm > 1e-8:
+                section_samples.append(dict(frame=frame, station=float(curve.x[len(pixels)//2]),
+                                            width=key['section_width']*width/height,
+                                            normal=(perpendicular/norm).tolist()))
         sizes.append(key.get('section_width', spec['section_width']) * width
                      * np.median(depth) / bundle['K'][frame, 0, 0])
     observed = np.asarray(observed)
@@ -94,7 +107,8 @@ def fit_entity(entity, spec, bundle, ground):
     entity['motion'] = 'deformable'
     entity['deformation'] = dict(schema=SCHEMA, controls=local.tolist(),
                                  section_reference=normals.tolist(),
-                                 side=float(np.median(sizes)), state_source=source.tolist())
+                                 side=float(np.median(sizes)), state_source=source.tolist(),
+                                 fit_frames=frames.tolist(), section_samples=section_samples)
     entity.pop('continuous_motion', None)
 
 
@@ -114,6 +128,9 @@ def mesh_faces(sections):
 
 def world_mesh(entity, frame):
     state = entity['deformation']
+    if state.get('joint_sweep'):
+        from .spline_joint import mesh_for_scene
+        return mesh_for_scene(entity, frame)
     curve = fit_curve(np.asarray(state['controls'][frame]))
     parameter = np.linspace(0., 1., 56)
     centers = curve(parameter)

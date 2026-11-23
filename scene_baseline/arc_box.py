@@ -75,6 +75,8 @@ def validate_hypothesis(spec, shown):
             frame = key['frame']
             if type(frame) is not int or not 0 <= frame < len(shown) or not shown[frame] or not key.get('evidence'):
                 raise ValueError('Arc box key requires visible source evidence')
+            if spline and 'section_width' in key and not 0 < key['section_width'] < 1:
+                raise ValueError('Source section width must be normalized to image width')
             coords = np.asarray(key['axis'], float)
             minimum = 4 if spline else 3
             if (coords.ndim != 2 or coords.shape[1] != 2 or len(coords) < minimum
@@ -210,7 +212,7 @@ def render_review(scene, straight, report, bundle, path):
     board.save(path)
 
 
-def fit_scene(scene_path, spatial, output):
+def fit_scene(scene_path, spatial, output, *, initialize_only=False, report_only=False):
     from .scene import load_scene, validate_scene
     from . import spline_box
     from .temporal_occupancy import project
@@ -220,6 +222,9 @@ def fit_scene(scene_path, spatial, output):
     for entity in scene['entities']:
         hypothesis = spatial.get(entity['id'], {}).get('axis_bend')
         if hypothesis:
+            if report_only:
+                report[entity['id']] = {'hypothesis': hypothesis, 'review_frames': []}
+                continue
             if (entity['motion'] != 'rigid' or len(entity['parts']) != 1
                     or entity['parts'][0]['kind'] != 'box'):
                 raise ValueError('Axis bend needs one moving box as its initial occupancy')
@@ -229,6 +234,10 @@ def fit_scene(scene_path, spatial, output):
     if not report:
         return
     validate_scene(scene, n)
+    if initialize_only:
+        destination = new_run(output)
+        write_json(destination/'scene.json', scene)
+        return destination/'scene.json'
     straight = copy.deepcopy(scene)
     for entity in straight['entities']:
         if entity['id'] in report:
