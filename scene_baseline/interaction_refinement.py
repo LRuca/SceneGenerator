@@ -767,6 +767,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
 
     def route_error(geometry, reports=None):
         losses = []
+        side_losses = []
         for event, origin, direction, lateral, radius, sign, near_sign, locations in route_events:
             matrix = geometry[event['subject']]
             crossings = []
@@ -791,12 +792,15 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     guide_origin = initial[event['object']][0,index,:3,3]
                 expected = near_sign if guide['side'] == 'near' else -near_sign
                 signed_distance = (point-guide_origin) @ lateral * expected
-                losses.append(torch.relu(.5-signed_distance/radius).square())
+                side_losses.append(torch.relu(.5-signed_distance/radius).square())
                 if reports is not None:
                     guide_reports.append(dict(**guide, signed_distance=float(signed_distance)))
             if reports is not None:
                 reports.append(dict(event=event, crossings=crossings, path_sides=guide_reports))
-        return torch.stack(losses).mean() if losses else next(iter(geometry.values())).sum()*0
+        zero = next(iter(geometry.values())).sum()*0
+        passage = torch.stack(losses).mean() if losses else zero
+        guides = torch.stack(side_losses).amax() if side_losses else zero
+        return passage + guides
 
     initial_ownership_loss = {}
 

@@ -21,6 +21,16 @@ def export(scene_path, phases, out, comparison_scene=None):
         forward = np.eye(3)[np.abs(up).argmin()]
         forward -= (forward @ up)*up
     forward /= np.linalg.norm(forward)
+    # Align the fixed views with the first reviewed obstacle's travel axis.
+    event = phases[0][1]
+    obstacle = next(entity for entity in scene['entities'] if entity['id'] == event['object'])
+    pose = np.asarray(obstacle['entity_to_world'][0])
+    travel = pose[:3, 'xyz'.index(event['axis'][-1])]
+    travel = travel - (travel @ up)*up
+    if np.linalg.norm(travel) > 1e-6:
+        forward = travel / np.linalg.norm(travel)
+        if event['axis'].startswith('-'):
+            forward = -forward
     right = np.cross(up, forward)
     width, height = 360, 220
 
@@ -31,10 +41,11 @@ def export(scene_path, phases, out, comparison_scene=None):
 
     frames = frames_for(scene)
     baseline = frames_for(load_scene(comparison_scene)[0]) if comparison_scene else []
-    points = np.concatenate([vertices for frame in frames+baseline for _, vertices, _ in frame])
+    # Use the same baseline-derived viewport in both exports.
+    points = np.concatenate([vertices for frame in (baseline or frames) for _, vertices, _ in frame])
     entity_colors = {eid: ['#c185ed','#70bdff','#f9ae63'][i%3] for i,eid in enumerate(sorted(subjects))}
-    views = [('Top | horizontal route', np.stack((right,forward),1), up),
-             ('Side | height and depth', np.stack((forward,-up),1), right)]
+    views = [('Top | horizontal route', np.stack((forward,right),1), up),
+             ('Side | travel and height', np.stack((forward,-up),1), right)]
     out = new_run(out)
     focus_frames = sorted({t for _,event in phases for c in event['crossings']
                            for t in (c['frames'][0],sum(c['frames'])//2,c['frames'][1])})
