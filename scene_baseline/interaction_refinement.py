@@ -763,7 +763,9 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             valid = target[-1]
             loss, _ = visible_owner_residual(alpha, depth, [other], valid, scale)
             local_visibility = local_visibility + loss
-            local_order = local_order + ordinal_residual(depth, other[1], valid, scale)
+            local_scale = min((float(states[eid]['section'].mean()) for eid in
+                               (rel['subject'], rel['object']) if states[eid].get('spline')), default=scale)
+            local_order = local_order + ordinal_residual(depth, other[1], valid, local_scale)
         if local_targets:
             local_visibility = local_visibility / len(local_targets)
             local_order = local_order / len(local_targets)
