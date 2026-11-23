@@ -63,26 +63,28 @@ def fit_entity(entity, spec, bundle, ground):
         pixels = np.asarray(key['axis']) * [width, height] - .5
         rays = np.c_[pixels, np.ones(len(pixels))] @ np.linalg.inv(bundle['K'][frame]).T
         directions = rays @ camera[:3, :3].T
-        if planar:
-            # The Agent marks the visible body axis in the image, while the
-            # sweep is represented on a fixed support plane. Intersect each
-            # image ray with that plane directly. Estimating one depth from
-            # the entity root and flattening afterwards changes the observed
-            # pixels, especially in a low-angle shot, and seeds a wrong
-            # obstacle-relative route before the joint solve begins.
-            denominator = directions @ up
-            if np.any(np.abs(denominator) < 1e-7):
-                raise ValueError('Spline image ray is parallel to the support plane')
-            depth = ((up * ground_height - origin) @ up) / denominator
-        else:
-            depth = ((base[frame] - origin) @ normal) / (directions @ normal)
-        if np.any(depth <= 0):
+        root_depth = ((base[frame] - origin) @ normal) / (directions @ normal)
+        if np.any(root_depth <= 0):
             raise ValueError('Spline seed is behind the camera')
-        points = origin + depth[:, None] * directions
+        root_points = origin + root_depth[:, None] * directions
         if planar:
-            # Keep the numerical intersection on the plane without modifying
-            # its image-space evidence.
-            points -= ((points @ up - ground_height)[:, None] * up)
+            root_points -= ((root_points @ up - ground_height)[:, None] * up)
+            # Prefer a true ray/support-plane intersection when the calibrated
+            # camera admits one. Learned monocular cameras can place the fitted
+            # plane on the back side or make it nearly parallel; in that case
+            # retain the source-grounded metric seed rather than creating a
+            # kilometre-scale polyline or a point behind the camera.
+            denominator = directions @ up
+            candidate_depth = ((up * ground_height - origin) @ up) / denominator
+            candidate = origin + candidate_depth[:, None] * directions
+            candidate -= ((candidate @ up - ground_height)[:, None] * up)
+            root_length = np.linalg.norm(np.diff(root_points, axis=0), axis=1).sum()
+            candidate_length = np.linalg.norm(np.diff(candidate, axis=0), axis=1).sum()
+            usable = (np.all(np.abs(denominator) >= 1e-7) and np.all(candidate_depth > 0)
+                      and candidate_length > root_length/3 and candidate_length < root_length*3)
+            points = candidate if usable else root_points
+        else:
+            points = root_points
         curve = fit_curve(points)
         start, stop = key.get('visible_span', [0., 1.])
         u = (samples-start)/(stop-start)
