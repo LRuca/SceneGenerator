@@ -8,7 +8,7 @@ from unittest.mock import patch
 import numpy as np
 
 from scene_baseline.geometry import box_matrix, render_parts, scene_parts
-from scene_baseline.visibility_transition import bridge_occlusion, edge_candidates, fit_boundary, refine, validate_event
+from scene_baseline.visibility_transition import bridge_occlusion, edge_candidates, fit_boundary, fit_crop_span, refine, validate_event
 
 
 def entity(name, roots, size, shown):
@@ -73,6 +73,21 @@ class VisibilityTransitionTests(unittest.TestCase):
             conflict, = report['review']
             self.assertEqual(conflict['source_frame'], 1)
             self.assertEqual(conflict['reason'], 'mask_absence_conflicts_with_source_key')
+
+    def test_partial_crop_retains_only_the_source_visible_component(self):
+        traveler = entity('traveler', [[-2.5, 0, 5]]*7, [.5, .5, .4], [True]*7)
+        traveler['parts'][0]['id'] = 'tip'
+        traveler['parts'].append(dict(id='body', kind='box',
+            canonical_to_entity=box_matrix([-.5, .3, 0], [.55, .8, .4]).tolist()))
+        crop = dict(side='left', visible_part='tip', hidden_parts=['body'],
+                    samples=[dict(frame=frame, extent=.055) for frame in range(2, 5)])
+        self.assertEqual(fit_crop_span(traveler, crop, self.cameras, self.K,
+                                       self.size, self.size), 'fitted')
+        for t in range(2, 5):
+            _, labels = render_parts(scene_parts(dict(entities=[traveler]), t),
+                                     self.K[t], self.cameras['c2w'][t], self.size, self.size)
+            self.assertTrue((labels[:, 0] == 0).any())
+            self.assertFalse((labels == 1).any())
 
     def test_right_entry_starts_outside_and_is_clipped_on_first_visible_frame(self):
         traveler = entity('traveler', [[0,0,5],[1.8,0,5],[1.5,0,5],[1.3,0,5],
