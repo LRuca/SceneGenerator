@@ -46,7 +46,7 @@ def polyline_distance_to_disks(polyline, disks):
     return (offset+weight.clamp(0,1)[...,None]*direction[:,None]).norm(dim=-1)
 
 
-def initial_progress(projected, projected_mask, arc, stations, body_length, tracks, frames, seed_weight=.08):
+def initial_progress(projected, projected_mask, arc, body_length, tracks, frames, seed_weight=.08):
     """Pick one ordered progress sequence using source observations and a weak seed."""
     cost = ((projected-projected_mask[:,None])**2).sum(-1)*seed_weight
     for frame, station, pixel in tracks:
