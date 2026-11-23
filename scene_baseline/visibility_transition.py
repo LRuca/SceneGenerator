@@ -88,6 +88,66 @@ def validate_event(event, name, boundary, n, entity_id):
             raise ValueError('Partial visibility is a boolean source annotation')
 
 
+def validate_crop_span(crop, parts, shown):
+    """Only require individual part evidence where the source resolves it."""
+    hidden = set(crop.get('hidden_parts', []))
+    part = crop.get('visible_part')
+    samples = crop.get('samples', [])
+    frames = [sample.get('frame') for sample in samples]
+    if (crop.get('side') not in SIDES or not crop.get('evidence') or part not in parts
+            or part in hidden or not hidden <= parts or not frames
+            or any(type(t) is not int or not 0 <= t < len(shown) or not shown[t] for t in frames)
+            or frames != list(range(frames[0], frames[-1]+1))
+            or any(type(row.get('extent')) not in (float, int) or not 0 < row['extent'] <= 1
+                   for row in samples)):
+        raise ValueError('A crop span needs sequential positive frames and evidence for its part projection')
+
+
+def fit_crop_span(entity, crop, a, intrinsics, h, w):
+    """Fit the visible part at the image edge while the named hidden parts stay out."""
+    axis, side = SIDES[crop['side']]
+    size = (w,h)[axis]
+    pad = max(w,h)//3+1
+    extended = intrinsics.copy()
+    extended[:, :2, 2] += pad
+    parts_ids = [part['id'] for part in entity['parts']]
+    observed = parts_ids.index(crop['visible_part'])
+    hidden = [parts_ids.index(part) for part in crop.get('hidden_parts', [])]
+    indices = [row['frame'] for row in crop['samples']]
+    roots = np.asarray(entity['entity_to_world'])
+    shifts = np.arange(-pad+1,pad)
+    penalties, predictions, directions = [], [], []
+    for row in crop['samples']:
+        t = row['frame']
+        camera = a['c2w'][t]
+        parts = scene_parts(dict(entities=[entity]), t)
+        if not parts:
+            return 'proxy_not_available'
+        def axis_extent(items):
+            z, _ = render_parts(items, extended[t], camera, h+2*pad, w+2*pad)
+            return interval(np.isfinite(z), axis)
+        limits = axis_extent([parts[observed]])
+        if limits is None:
+            return 'part_outside_fitting_view'
+        back = axis_extent([parts[i] for i in hidden]) if hidden else None
+        edge = limits[1]-pad if side < 0 else size-(limits[0]-pad)
+        thickness = max(limits[1]-limits[0], 3)
+        goal = row['extent']*size
+        error = (edge-side*shifts-goal)**2/thickness**2
+        if back:
+            hidden_edge = back[1]-pad if side < 0 else size-(back[0]-pad)
+            error += 6*(np.maximum(hidden_edge-side*shifts,0)/thickness)**2
+        # Small, coherent corrections are preferred when several offsets fit the evidence.
+        penalties.append(error+.02*(shifts/max(size*.1,3))**2)
+        predictions.append(np.mean(limits)-pad)
+        z = (roots[t,:3,3]-camera[:3,3])@camera[:3,2]
+        directions.append(camera[:3,axis]*z/intrinsics[t,axis,axis])
+    chosen = smooth_candidates(penalties, shifts, predictions, max(size*.035,2))
+    roots[indices,:3,3] += np.asarray(directions)*chosen[:,None]
+    entity['entity_to_world'] = roots.tolist()
+    return 'fitted'
+
+
 def interval(mask, axis):
     coordinates = np.where(mask)[1-axis]
     return (int(coordinates.min()), int(coordinates.max())+1) if coordinates.size else None
@@ -328,6 +388,11 @@ def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
             if entity['motion'] != 'static' and ('disappearance' in invisible or 'reappearance' in invisible):
                 status = bridge_occlusion(scene, entity, invisible, a, intrinsics, height, width)
                 gaps.append(dict(entity=entity['id'], frames=invisible['frames'], status=status))
+    crop_reports = []
+    for eid, spec in specs.items():
+        for crop in spec.get('crop_spans', []):
+            status = fit_crop_span(entities[eid], crop, a, intrinsics, height, width)
+            crop_reports.append(dict(entity=eid, frames=[row['frame'] for row in crop['samples']], status=status))
     review = []
     if scan_masks:
         manifest = read_json(verify(scene['masks_manifest']))
@@ -344,6 +409,7 @@ def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
                                  for name in ('disappearance', 'reappearance')
                                  for row in gap.get(name, {}).get('samples', [])}
                 source_keys = {key['frame'] for key in spec.get('keyframes', [])}
+                source_keys.update(row['frame'] for crop in spec.get('crop_spans', []) for row in crop['samples'])
                 for name, event in candidates:
                     sample_frames = [row['frame'] for row in event['samples']]
                     missing = next(row['frame'] for row in event['samples'] if row['visible_box'] is None)
@@ -369,6 +435,6 @@ def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
     output = new_run(out)
     write_json(output/'scene.json', scene)
     write_json(output/'visibility_report.json', dict(input_scene=reference(scene_path),
-        frames_hw=[height,width], transitions=reports, gaps=gaps, review=review, seconds=time.monotonic()-start,
+        frames_hw=[height,width], transitions=reports, gaps=gaps, crop_spans=crop_reports, review=review, seconds=time.monotonic()-start,
         metrics_role='advisory_only'))
     return output/'scene.json'

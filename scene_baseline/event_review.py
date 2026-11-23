@@ -172,6 +172,25 @@ def review(scene_path, groups, spatial, out, width=160):
                 rows.append(row)
     for spec in spatial.get('entities', []):
         eid = spec['id']
+        for crop in spec.get('crop_spans', []):
+            samples = []
+            names = [crop['visible_part'], *crop.get('hidden_parts', [])]
+            for row in crop['samples']:
+                t = row['frame']
+                all_parts = parts(t)
+                _, labels = render_parts(all_parts, K[t], bundle['c2w'][t], *shape)
+                own = parts(t, eid)
+                counts = {}
+                for name in names:
+                    part = selected(t, eid, name)
+                    index = next((i for i, value in enumerate(own) if part and value is part[0]), None)
+                    if index is None:
+                        counts[name] = 0
+                    else:
+                        scene_indices = [i for i, value in enumerate(all_parts) if value['entity_id'] == eid]
+                        counts[name] = int((labels==scene_indices[index]).sum())
+                samples.append(dict(frame=t, visible_pixels_by_part=counts))
+            rows.append(dict(kind='partial_crop', entity=eid, event=crop, frames=samples))
         for gap in spec.get('unseen_intervals', []):
             first, last = gap['frames']
             rows.append(dict(kind='unseen_interval', entity=eid, event=gap,

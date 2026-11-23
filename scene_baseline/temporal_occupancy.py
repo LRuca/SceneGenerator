@@ -77,6 +77,12 @@ def validate(document, geometry, shape, entity_ids):
             if entity['kind'] != 'box':
                 raise ValueError('Rigid pose requires box occupancy')
             validate_pose(entity['rigid_pose'], spatial_visibility(entity, n))
+        if entity.get('crop_spans'):
+            from .visibility_transition import validate_crop_span
+            parts = {part['id'] for part in entity.get('rigid_pose', {}).get('parts', [])}
+            shown = spatial_visibility(entity, n)
+            for crop in entity['crop_spans']:
+                validate_crop_span(crop, parts, shown)
         for key in keys:
             if not key.get('evidence'):
                 raise ValueError('Spatial keyframes need source-frame evidence')
