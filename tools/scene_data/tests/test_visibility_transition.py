@@ -1,11 +1,14 @@
 """A proxy crosses frame and occlusion boundaries through its geometry."""
 import json
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
 from scene_baseline.geometry import box_matrix, render_parts, scene_parts
-from scene_baseline.visibility_transition import bridge_occlusion, edge_candidates, fit_boundary, validate_event
+from scene_baseline.visibility_transition import bridge_occlusion, edge_candidates, fit_boundary, refine, validate_event
 
 
 def entity(name, roots, size, shown):
@@ -45,6 +48,31 @@ class VisibilityTransitionTests(unittest.TestCase):
         candidates, pending = edge_candidates(np.roll(mask, -20, axis=2), [])
         self.assertFalse(candidates)
         self.assertEqual(pending[0]['frames'], [1, 2])
+
+    def test_mask_gap_cannot_override_positive_source_key(self):
+        traveler = entity('traveler', [[0, 0, 5]]*7, [.8, 1.6, .4], [True]*7)
+        mask = np.zeros((1, 7, 60, 100), dtype=bool)
+        for frame, start in enumerate((98, 95, 91, 86, 81), start=2):
+            mask[0, frame, 20:40, start:start+6] = True
+        spec = dict(entities=[dict(id='traveler', keyframes=[dict(frame=1)])])
+        scene = dict(entities=[traveler], masks_manifest='manifest')
+        bundle = dict(self.cameras, K=self.K, depth=np.ones((7, 60, 100)))
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            data = out/'masks.npz'
+            np.savez(data, masks=mask, ids=['traveler'])
+            with patch('scene_baseline.visibility_transition.load_scene', return_value=(scene, None, bundle)), \
+                 patch('scene_baseline.visibility_transition.verify', side_effect=lambda value: value), \
+                 patch('scene_baseline.visibility_transition.read_json', return_value=dict(data=data)), \
+                 patch('scene_baseline.visibility_transition.reference', side_effect=str), \
+                 patch('scene_baseline.visibility_transition.validate_scene'), \
+                 patch('scene_baseline.visibility_transition.fit_boundary') as fit:
+                refine('seed', spec, out/'run', scan_masks=True)
+            fit.assert_not_called()
+            report = json.loads((out/'run/visibility_report.json').read_text())
+            conflict, = report['review']
+            self.assertEqual(conflict['source_frame'], 1)
+            self.assertEqual(conflict['reason'], 'mask_absence_conflicts_with_source_key')
 
     def test_right_entry_starts_outside_and_is_clipped_on_first_visible_frame(self):
         traveler = entity('traveler', [[0,0,5],[1.8,0,5],[1.5,0,5],[1.3,0,5],
