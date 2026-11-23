@@ -4,7 +4,7 @@ import time
 
 import numpy as np
 
-from .geometry import render_parts, scene_parts
+from .geometry import part_mesh, render_parts, scene_parts
 from .scene import load_scene, validate_scene
 from .storage import new_run, read_json, reference, verify, write_json
 
@@ -104,12 +104,10 @@ def validate_crop_span(crop, parts, shown):
 
 
 def fit_crop_span(entity, crop, a, intrinsics, h, w):
-    """Fit the visible part at the image edge while the named hidden parts stay out."""
+    """Fit the source-visible part and keep the stated hidden parts outside the crop."""
     axis, side = SIDES[crop['side']]
     size = (w,h)[axis]
     pad = max(w,h)//3+1
-    extended = intrinsics.copy()
-    extended[:, :2, 2] += pad
     parts_ids = [part['id'] for part in entity['parts']]
     observed = parts_ids.index(crop['visible_part'])
     hidden = [parts_ids.index(part) for part in crop.get('hidden_parts', [])]
@@ -123,25 +121,37 @@ def fit_crop_span(entity, crop, a, intrinsics, h, w):
         parts = scene_parts(dict(entities=[entity]), t)
         if not parts:
             return 'proxy_not_available'
-        def axis_extent(items):
-            z, _ = render_parts(items, extended[t], camera, h+2*pad, w+2*pad)
-            return interval(np.isfinite(z), axis)
-        limits = axis_extent([parts[observed]])
-        if limits is None:
-            return 'part_outside_fitting_view'
-        back = axis_extent([parts[i] for i in hidden]) if hidden else None
-        edge = limits[1]-pad if side < 0 else size-(limits[0]-pad)
-        thickness = max(limits[1]-limits[0], 3)
-        goal = row['extent']*size
-        error = (edge-side*shifts-goal)**2/thickness**2
-        if back:
-            hidden_edge = back[1]-pad if side < 0 else size-(back[0]-pad)
-            error += 6*(np.maximum(hidden_edge-side*shifts,0)/thickness)**2
-        # Small, coherent corrections are preferred when several offsets fit the evidence.
-        penalties.append(error+.02*(shifts/max(size*.1,3))**2)
-        predictions.append(np.mean(limits)-pad)
         z = (roots[t,:3,3]-camera[:3,3])@camera[:3,2]
-        directions.append(camera[:3,axis]*z/intrinsics[t,axis,axis])
+        direction = camera[:3,axis]*z/intrinsics[t,axis,axis]
+
+        def projection(indices):
+            vertices = np.concatenate([part_mesh(parts[i])[0] for i in indices])
+            coordinates = (vertices-camera[:3,3])@camera[:3,:3]
+            if coordinates[:,2].min() <= 0 or z <= 0:
+                return None
+            point = (coordinates@intrinsics[t].T)[:,axis]/coordinates[:,2]+.5
+            # Each vertex has its own pixel displacement under the same 3D translation.
+            return point, point[None]+shifts[:,None]*(z/coordinates[:,2])[None]
+
+        def edge(pixels):
+            return pixels.max(-1) if side < 0 else size-pixels.min(-1)
+
+        observed_projection = projection([observed])
+        hidden_projection = projection(hidden) if hidden else None
+        if observed_projection is None or (hidden and hidden_projection is None):
+            return 'boundary_geometry_behind_camera'
+        points, trials = observed_projection
+        extent = edge(trials)
+        thickness = max(np.ptp(points), 3)
+        goal = max(row['extent']*size, 1.)
+        error = (extent-goal)**2/thickness**2
+        # A visible part should keep a rasterizable strip even for subpixel source annotations.
+        error += 8*(np.maximum(1.-extent,0)/thickness)**2
+        if hidden_projection is not None:
+            error += 6*(np.maximum(edge(hidden_projection[1]),0)/thickness)**2
+        penalties.append(error+.02*(shifts/max(size*.1,3))**2)
+        predictions.append(np.mean(points))
+        directions.append(direction)
     chosen = smooth_candidates(penalties, shifts, predictions, max(size*.035,2))
     roots[indices,:3,3] += np.asarray(directions)*chosen[:,None]
     entity['entity_to_world'] = roots.tolist()
