@@ -59,8 +59,8 @@ def export(scene_path, phases, out, comparison_scene=None):
     transform = np.array([[source_width/w,0,(source_width/w-1)/2],
                           [0,source_height/h,(source_height/h-1)/2],[0,0,1.]])
     baseline = frames_for(load_scene(comparison_scene)[0]) if comparison_scene else []
-    # Use the same baseline-derived viewport in both exports.
-    points = np.concatenate([vertices for frame in (baseline or frames) for _, vertices, _ in frame])
+    # Include fitted motion when it extends beyond the initial projection.
+    points = np.concatenate([vertices for frame in (baseline + frames) for _, vertices, _ in frame])
     entity_colors = {eid: ['#c185ed','#70bdff','#f9ae63'][i%3] for i,eid in enumerate(sorted(subjects))}
     views = [('Top | horizontal route', np.stack((forward,right),1), up),
              ('Side | travel and height', np.stack((forward,-up),1), right)]

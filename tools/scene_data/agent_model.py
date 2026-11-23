@@ -46,6 +46,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         wall_ids.update(p['id'] for p in solids if p['role'] == 'wall')
         entity_ids.update(p['id'] for p in solids)
         entity_ids.update(p['entity'] for p in structure.get('shapes', []))
+    groups = []
     passage_phases = []
     if interaction_hypotheses:
         supplied=Path(interaction_hypotheses).read_bytes();saved_interactions=out/'interaction_hypotheses.json'
@@ -170,6 +171,9 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         structure_feedback(out/'fit/scene.json',out/'structure/report.json',out/'structure_feedback')
     if passage_phases:
         export_passage_views(out/'fit/scene.json', passage_phases, out/'passage_final', structural)
+    if groups or spatial:
+        from scene_baseline.event_review import review as review_events
+        review_events(out/'fit/scene.json', groups, spatial, out/'final_events.json')
     review(source,out/'fit/scene.json',out/'review')
     evaluate(out/'fit/scene.json',out/'components.json')
     run(GF,'-m','scene_baseline.render_proxy','--scene',out/'fit/scene.json','--out',out/'render','--width',256)
@@ -182,6 +186,8 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     interaction_report = fit_dir / 'report.json'
     if interaction_hypotheses and interaction_report.is_file():
         result['diagnostics']['interaction'] = ref(interaction_report)
+    if (out/'final_events.json').is_file():
+        result['diagnostics']['final_events'] = ref(out/'final_events.json')
     if retiming_report:
         result['diagnostics']['corridor_retiming'] = ref(retiming_report)
     finish()

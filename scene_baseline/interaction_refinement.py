@@ -457,6 +457,23 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         x, y, modes = route_corridor.seed_path(route_start,route_end,waypoints.cpu().numpy(),
                                                        float(state['section'][1]))
         x, y, modes = f(x), f(y), f(modes)
+        extras = [i for i, kind in enumerate(obstacle['kinds'])
+                  if kind == 'cylinder' and i not in indices]
+        extra = (obstacle['root'][0,None] @ obstacle['local'][0,extras]).detach()
+        extra_axes = extra[:, :3, :3]
+        extra_sizes = extra_axes.norm(dim=1)
+        upright = ((extra_axes[:,:,1]/extra_sizes[:,1,None])@up).abs() > .99
+        round_section = torch.isclose(extra_sizes[:,0],extra_sizes[:,2],rtol=.03)
+        extra = extra[upright & round_section]
+        extra_sizes = extra_sizes[upright & round_section]
+        relative = extra[:,:3,3]-origin
+        nearby_disks = torch.stack((relative@forward,relative@lateral),-1)
+        # Unknown sides stay free. Give neighboring solids a smooth local
+        # control whose motion vanishes at every source-constrained gate.
+        width = state['section'][1]
+        distance = (x[:,None]-nearby_disks[:,0]).abs()/(3*width)
+        extra_modes = (1-distance).clamp_min(0).square()*(1+2*distance.clamp_max(1))
+        extra_modes *= ((x[:,None]-along).abs().amin(1)/width).clamp_max(1).square()[:,None]
         seed_height = (state['root'][state['shown'],:3,3] @ up).median()-origin@up
         path = origin+x[:,None]*forward+y[:,None]*lateral+seed_height*up
         path_canvas = path @ camera[:,:3,:3].transpose(1,2)+camera[:,None,:3,3]
@@ -473,7 +490,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         initial_s = route_corridor.initial_progress(path_uv.cpu().numpy(), root_uv.cpu().numpy(),
                                                      arc.cpu().numpy(), length, tracks, frames)
         pace = torch.nn.Parameter(f(np.zeros(len(frames))))
-        path_shape = torch.nn.Parameter(f(np.zeros(modes.shape[1])))
+        path_shape = torch.nn.Parameter(f(np.zeros(modes.shape[1]+extra_modes.shape[1])))
         gate_width = margins.detach()
         lift = torch.nn.Parameter(f(0.))
         body_length = torch.nn.Parameter(f(0.))
@@ -484,7 +501,9 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             modes=modes, height=seed_height, initial_s=f(initial_s), frames=frames, pace=pace,
             shape=path_shape, lift=lift, length=body_length, radius=radius, signs=signs,
             disks=torch.stack((along,across),-1), gate_samples=torch.searchsorted(x,along),
-            gate_width=gate_width)
+            gate_width=gate_width, extra_modes=extra_modes, nearby_disks=nearby_disks,
+            nearby_radii=extra_sizes[:,0]/2, nearby_ids=[names[i] for i, keep in
+                zip(extras, (upright & round_section).tolist()) if keep])
     if not parameters:
         raise ValueError('No adjustable interaction variables')
 
@@ -495,11 +514,13 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         margin = route['radius'] + width_now/2
         # Keep the path on the declared side with room for its current width.
         # Updating the section cannot make the crossing switch sides.
-        free = route['shape']
+        free = route['shape'][:route['modes'].shape[1]]
         signed_gate_offset = ((margin-route['gate_width']*1.18)
                               + torch.nn.functional.softplus(free[1:-1])*route['gate_width']*.26)
         offsets = route['modes'] @ torch.cat((free[:1]*width,
             signed_gate_offset*route['signs'],free[-1:]*width))
+        offsets = offsets + route['extra_modes'] @ (
+            route['shape'][len(free):].tanh()*width*3)
         path2d = torch.stack((route['x'],route['y']+offsets),-1)
         arc = torch.cat((offsets.new_zeros(1), path2d.diff(dim=0).norm(dim=-1).cumsum(0)))
         progress = route_corridor.sample_progress(route['pace'],route['initial_s'],width)
@@ -792,10 +813,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         return (error*active).sum()/active.sum().clamp_min(1)
 
     solid_pairs = set()
-    for relation in source_relations:
+    for relation, gate in relations:
+        if relation['kind'] != 'occludes' or relation['basis'] != 'observed':
+            continue
         front, back = relation['subject'], relation['object']
         for body, solid in ((front,back),(back,front)):
-            if states[body].get('spline') and states[solid]['static']:
+            if 'root' in freedoms.get(body, []) and not states[body]['static'] and states[solid]['static']:
                 solid_pairs.add((body,solid))
 
     def clearance_error(geometry):
@@ -950,17 +973,34 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         for eid in corridor_specs:
             state = states[eid]
             data = state['corridor']
-            _, path, _, _, _ = corridor_controls(state)
+            _, path, _, progress, length = corridor_controls(state)
             width = state['section'][1]*(state['section_change'].expand(2)[1]).exp()
             margin = data['radius']+width/2
             distances = route_corridor.polyline_distance_to_disks(path,data['disks']).amin(0)
             sided = (path[data['gate_samples'],1]-data['disks'][:,1])*data['signs']
             violations = torch.maximum(margin-distances,margin-sided)
-            losses.append(torch.relu(violations/margin).square().mean())
+            loss = torch.relu(violations/margin).square().mean()
+            nearby = data['nearby_disks']
+            if len(nearby):
+                arc = torch.cat((path.new_zeros(1),path.diff(dim=0).norm(dim=-1).cumsum(0)))
+                extent = torch.stack((progress[0]-length/2,progress[-1]+length/2))
+                ends = route_corridor.interpolate_progress(extent.clamp_min(0).minimum(arc[-1]),arc,path)
+                # Include partial endpoint segments so collision checks cover the
+                # complete occupied path, including between sampled frames.
+                occupied = (arc[1:-1] > extent[0]) & (arc[1:-1] < extent[1])
+                swept = torch.cat((ends[:1], path[1:-1][occupied], ends[1:]))
+                available = route_corridor.polyline_distance_to_disks(swept,nearby).amin(0)
+                nearby_margin = data['nearby_radii']+width/2
+                nearby_clearance = available-nearby_margin
+                loss = loss + torch.relu(-nearby_clearance/nearby_margin).square().amax()
+            losses.append(loss)
             if reports is not None:
                 reports[eid] = dict(minimum_clearance=(distances-margin).tolist(),
                                     signed_side_clearance=(sided-margin).tolist(),
                                     parts=[gate['object_part'] for gate in corridor_specs[eid][1]['corridor']])
+                if len(nearby):
+                    reports[eid]['neighbor_clearance'] = dict(zip(data['nearby_ids'],
+                                                                  nearby_clearance.tolist()))
         return torch.stack(losses).mean() if losses else up.new_zeros(())
 
     initial_ownership_loss = {}

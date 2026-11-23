@@ -1,0 +1,192 @@
+"""Replay reviewed events on the exact scene given to the renderer."""
+from functools import lru_cache
+
+import cv2
+import numpy as np
+import torch
+
+from .geometry import render_parts, scene_parts
+from .passage_events import crossing_report, observed_events
+from .physical_audit import bound, box_overlap
+from .scene import load_observations, load_scene
+from .storage import reference, verify, write_json
+from .structure_refinement import polygon_mask
+from .visibility_transition import SIDES, interval
+
+
+def review(scene_path, groups, spatial, out, width=160):
+    scene, _, bundle = load_scene(scene_path)
+    entities = {entity['id']: entity for entity in scene['entities']}
+    n, h, w = bundle['depth'].shape
+    height = round(width*h/w)
+    shape = (height, width)
+    transform = np.array([[width/w, 0, (width/w-1)/2],
+                          [0, height/h, (height/h-1)/2], [0, 0, 1]])
+    K = transform @ bundle['K']
+    up = np.asarray(scene['ground_normal'], dtype=float)
+    up /= np.linalg.norm(up)
+
+    @lru_cache(maxsize=128)
+    def parts(t, eid=None):
+        return [part for part in scene_parts(scene, t) if eid is None or part['entity_id'] == eid]
+
+    def selected(t, eid, name=None, span=None, landmark=None):
+        items = parts(t, eid)
+        entity = entities[eid]
+        if landmark:
+            span = entity['deformation']['landmarks'][landmark]['span']
+        if name:
+            names = [item['id'] for item in entity['parts']]
+            if any('component' in item for item in items):
+                items = [item for item in items if item.get('component') == name]
+            elif name in names:
+                index = names.index(name)
+                items = items[index:index+1]
+        if span and items and items[0]['kind'] == 'cage':
+            item = items[0]
+            rings = len(item['vertices'])//4
+            lower = int(np.floor(span[0]*(rings-1)))*4
+            upper = (int(np.ceil(span[1]*(rings-1)))+1)*4
+            faces = np.asarray(item['faces'])
+            return [dict(item, faces=faces[((faces >= lower) & (faces < upper)).all(1)])]
+        return items
+
+    def depth(t, items):
+        return render_parts(items, K[t], bundle['c2w'][t], *shape)[0]
+
+    @lru_cache(maxsize=32)
+    def visible(t):
+        all_parts = parts(t)
+        _, labels = render_parts(all_parts, K[t], bundle['c2w'][t], *shape)
+        return {eid: np.isin(labels, [i for i, part in enumerate(all_parts)
+                                      if part['entity_id'] == eid]) for eid in entities}
+
+    def crossing(window, event):
+        subject, obstacle = event['subject'], event['object']
+        obstacle_entity = entities[obstacle]
+        part = next(p for p in obstacle_entity['parts'] if p['id'] == event['object_part'])
+        assembly = np.asarray(obstacle_entity['entity_to_world'][0])
+        matrix = assembly @ np.asarray(part['canonical_to_entity'])
+        origin = matrix[:3, 3]
+        forward = assembly[:3, 'xyz'.index(event['axis'][-1])].copy()
+        forward -= (forward@up)*up
+        forward /= np.linalg.norm(forward)
+        if event['axis'].startswith('-'):
+            forward *= -1
+        lateral = np.cross(up, forward)
+        first, last = window
+        near = 1 if (bundle['c2w'][first:last+1, :3, 3].mean(0)-origin)@lateral >= 0 else -1
+        sign = {'near':near, 'far':-near, 'above':1, 'unknown':0}[event['side']]
+        if event['side'] == 'above':
+            lateral = up
+        result = []
+        for location in event['crossings']:
+            first, last = location['frames']
+            points = []
+            for t in range(first, last+1):
+                items = selected(t, subject, location['part'])
+                if not items:
+                    points.append(np.full(3, np.nan))
+                    continue
+                p = items[0]
+                if p['kind'] == 'cage':
+                    rings = np.asarray(p['vertices']).reshape(-1, 4, 3).mean(1)
+                    station = location.get('station')
+                    if station is None:
+                        station = entities[subject]['deformation']['landmarks'][location['landmark']]['station']
+                    index = station*(len(rings)-1)
+                    low = int(index)
+                    position = rings[low]+(index-low)*(rings[min(low+1,len(rings)-1)]-rings[low])
+                else:
+                    position = (np.asarray(p['canonical_to_world']) @
+                                [*location.get('anchor', [0,0,0]), 1])[:3]
+                points.append(position)
+            relative = np.asarray(points)-origin
+            radius = .5*np.linalg.norm(matrix[:3,:3].T@lateral)
+            x, y = torch.as_tensor(relative@forward), torch.as_tensor(relative@lateral)
+            hits = crossing_report(x, y/max(radius,1e-5), first, sign)
+            for hit in hits:
+                hit['time_s'] = float(np.interp(hit['frame'], np.arange(n), bundle['times_s']))
+            result.append(dict(location=location, hits=hits))
+        return dict(kind='passage', event=event, crossings=result)
+
+    def relation_at(t, relation):
+        sample = {label: selected(t, relation[label], relation.get(label+'_part'),
+                                  relation.get(label+'_span'), relation.get(label+'_landmark'))
+                  for label in ('subject', 'object')}
+        a, b = sample['subject'], sample['object']
+        result = dict(frame=t, subject_present=bool(a), object_present=bool(b))
+        if relation['kind'] in ('occludes', 'in_front_of', 'above'):
+            z, z_other = depth(t, a), depth(t, b)
+            overlap = np.isfinite(z) & np.isfinite(z_other)
+            result.update(projected_overlap=int(overlap.sum()),
+                          subject_in_front=int((overlap & (z < z_other)).sum()))
+            regions = [polygon_mask(item['polygon'],height,width)
+                       for item in relation.get('source_regions', []) if item['frame'] == t]
+            if regions:
+                region = np.logical_or.reduce(regions)
+                result.update(source_region_overlap=int((overlap & region).sum()),
+                              source_region_subject_in_front=int((overlap & (z < z_other) & region).sum()))
+            if relation['kind'] in ('in_front_of', 'above', 'occludes'):
+                result['max_bound_overlap'] = max((box_overlap(bound(x), bound(y))
+                                                   for x in a for y in b), default=0.)
+        return result
+
+    rows = []
+    for group in groups:
+        for phase in group['phases']:
+            rows.extend(crossing(window, event) for window, event in observed_events(phase))
+            for relation in phase.get('relations', []):
+                if relation['kind'] not in ('occludes', 'in_front_of', 'above'):
+                    continue
+                rows.append(dict(kind=relation['kind'], event=relation,
+                                 frames=[relation_at(t, relation) for t in relation['evidence_frames']]))
+    for spec in spatial.get('entities', []):
+        eid = spec['id']
+        for gap in spec.get('unseen_intervals', []):
+            first, last = gap['frames']
+            rows.append(dict(kind='unseen_interval', entity=eid, event=gap,
+                frames=[dict(frame=t, proxy_exists=bool(parts(t, eid)),
+                             visible_pixels=int(visible(t)[eid].sum())) for t in range(first,last+1)]))
+            for name in ('disappearance', 'reappearance'):
+                if name not in gap:
+                    continue
+                event = gap[name]
+                axis, side = SIDES[event['side']]
+                extent = (width, height)[axis]
+                samples = []
+                for item in event['samples']:
+                    t = item['frame']
+                    mask = visible(t)[eid]
+                    limits = interval(mask, axis)
+                    source = item['visible_box']
+                    samples.append(dict(frame=t, source_box=source, visible_pixels=int(mask.sum()),
+                        edge_distance_pixels=None if limits is None else
+                        int(limits[0] if side < 0 else extent-limits[1])))
+                rows.append(dict(kind=name, entity=eid, event=event, frames=samples))
+
+    candidates = []
+    corridors = [row['event'] for row in rows if row['kind'] == 'passage' and row['event'].get('corridor')]
+    if corridors:
+        bindings = (verify(scene[key]) for key in ('geometry_manifest', 'hypothesis', 'masks_manifest'))
+        _, _, _, _, masks, ids = load_observations(*bindings)
+        for event in corridors:
+            subject, obstacle = event['subject'], event['object']
+            if subject not in ids:
+                continue
+            source = [cv2.resize(mask.astype('uint8'), (width, height),
+                                 interpolation=cv2.INTER_NEAREST).astype(bool)
+                      for mask in masks[ids.index(subject)]]
+            recorded = {gate['object_part'] for gate in event['corridor']}
+            for part in entities[obstacle]['parts']:
+                name = part['id']
+                if name in recorded:
+                    continue
+                overlaps = [(t, int((np.isfinite(depth(t, selected(t, obstacle, name))) & mask).sum()))
+                            for t, mask in enumerate(source) if mask.any()]
+                positive = [(t, pixels) for t, pixels in overlaps if pixels]
+                if positive:
+                    candidates.append(dict(subject=subject, object=obstacle, object_part=name,
+                                           source_mask_overlaps=positive))
+    write_json(out, dict(scene=reference(scene_path), frames_hw=list(shape), events=rows,
+               candidate_passages=candidates, metrics_role='advisory_only'))

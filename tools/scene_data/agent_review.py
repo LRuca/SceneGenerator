@@ -100,7 +100,7 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'spatial_preview':out/'spatial_feedback/contact.jpg',
     }.items():
         if path.is_file():evidence[name]=ref(path)
-    for name in ('interaction', 'corridor_retiming'):
+    for name in ('interaction', 'corridor_retiming', 'final_events'):
         binding = result.get('diagnostics', {}).get(name)
         if binding:
             evidence[name] = binding
