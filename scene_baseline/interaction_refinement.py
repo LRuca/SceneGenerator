@@ -95,6 +95,8 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
                     if rel.get('object') not in wall_ids or 'root' not in adjust or rel['basis'] != 'observed':
                         raise ValueError('Foreground relation needs observed evidence, an adjustable subject and a modeled wall')
                 if rel['kind'] == 'supported_by':
+                    if rel.get('tangent_motion', 'free') not in ('free', 'follow'):
+                        raise ValueError('Support tangent motion must be free or follow')
                     anchors = np.asarray(rel.get('subject_anchors', [rel.get('subject_anchor')]), dtype=float)
                     if (anchors.ndim != 2 or anchors.shape[1:] != (3,) or len(anchors) not in (1, 2, 4)
                         or not np.isfinite(anchors).all() or np.any(np.abs(anchors) > .5)
@@ -155,12 +157,16 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
     return groups
 
 
+def surface_local(anchor, surface):
+    offset = anchor.reshape(len(surface), -1, 3) - surface[:, None, :3, 3]
+    return torch.linalg.solve(surface[:, :3, :3], offset.transpose(1, 2)).transpose(1, 2)
+
+
 def support_residual(anchor, surface):
     """Signed distance to the top and overflow beyond its finite footprint."""
     axes = surface[:, :3, :3]
     size = torch.linalg.vector_norm(axes, dim=1)
-    offset = anchor.reshape(len(axes), -1, 3) - surface[:, None, :3, 3]
-    local = torch.linalg.solve(axes, offset.transpose(1, 2)).transpose(1, 2)
+    local = surface_local(anchor, surface)
     across = torch.relu(local[..., [0, 2]].abs() - .5) * size[:, None, [0, 2]]
     vertical = (local[..., 1] - .5) * size[:, None, 1]
     transverse_size = size[:, [0, 2]].amin(dim=1).detach()
@@ -333,7 +339,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             subject_part = next((part for part in e['parts'] if part['id'] == rel['subject_part']), None)
             object_part = next((part for part in support['parts'] if part['id'] == rel['object_part']), None)
             if (subject_part is None or object_part is None or subject_part['kind'] != 'box'
-                    or object_part['kind'] == 'terrain'):
+                    or object_part['kind'] == 'terrain'
+                    or support['initialization'].get('representation') == 'layout_surface'):
                 continue
             surface = np.asarray(support['entity_to_world'][0]) @ np.asarray(object_part['canonical_to_entity'])
             anchors = np.asarray(rel['subject_anchors'])
@@ -633,7 +640,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     if multi and states[subject]['kinds'][i] not in ('box', 'spline'):
                         raise ValueError('Edge or face support requires a rigid box part')
                     anchors = f(rel['subject_anchors'] if multi else [rel['subject_anchor']])
-                    supports.append((subject, i, anchors, obj, j, gate, multi))
+                    part = entities[obj]['parts'][j]
+                    layout_plane = (part['kind'] == 'plane' and
+                                    entities[obj]['initialization'].get('representation') == 'layout_surface')
+                    supports.append((subject, i, anchors, obj, j, gate, multi, layout_plane,
+                                     rel.get('tangent_motion') == 'follow'))
                 else:
                     relations.append((rel, gate))
     wall_constraints = []
@@ -1169,7 +1180,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 active = gate & states[eid]['shown'] & states[rel['object']]['shown']
                 relation_loss = relation_loss + (gap.square()*active).sum()/active.sum().clamp_min(1)
         support = zero
-        for subject, i, anchors, obj, j, gate, multi in supports:
+        for subject, i, anchors, obj, j, gate, multi, layout_plane, follow in supports:
             active = gate & states[subject]['shown'] & states[obj]['shown']
             if not active.any():
                 continue
@@ -1186,7 +1197,18 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 world = anchors @ part[:, :3, :3].transpose(1, 2) + part[:, None, :3, 3]
                 hull_vertices = vertices(part[:, None])[:, 0]
             surface = allmat[obj][active, j]
-            if j in states[obj]['terrain']:
+            mesh_support = j in states[obj]['terrain']
+            if layout_plane:
+                # Layout slabs use local Z as normal. The legacy support API uses Y.
+                surface = surface[..., [0, 2, 1, 3]]
+            if follow:
+                tangent = [0, 1] if mesh_support else [0, 2]
+                local_track = surface_local(world, surface)[..., tangent]
+                at = torch.where(active)[0]
+                adjacent = at.diff() == 1
+                change = local_track.diff(dim=0).square().mean((-1, -2))
+                support = support + 3*(change*adjacent).sum()/adjacent.sum().clamp_min(1)
+            if mesh_support:
                 points = torch.cat([world, hull_vertices], dim=1)
                 local = (points-surface[:, None, :3, 3]) @ surface[:, :3, :3]
                 gap, overflow = terrain.surface_contact(local, states[obj]['terrain'][j])

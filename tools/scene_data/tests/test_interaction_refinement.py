@@ -202,6 +202,34 @@ class InteractionTests(unittest.TestCase):
         interactions=root/'interactions.json';interactions.write_text(json.dumps(doc))
         return scene, a, masks, doc, (scene_path,interactions,recipe,source,root/'refined')
 
+    def test_parcel_follows_moving_platform_in_its_local_frame(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scene, a, masks, doc, args = self.fixture(Path(folder))
+            parcel, platform = scene['entities'][:2]
+            platform['motion'] = 'rigid'
+            poses = np.repeat(np.asarray(platform['entity_to_world']), 5, axis=0)
+            poses[:, :3, :3] = np.diag([1., -1., -1.])
+            poses[:, :3, 3] = np.stack([np.linspace(-.18, .18, 5),
+                                        np.full(5, .875), np.full(5, 4.25)], axis=-1)
+            platform['entity_to_world'] = poses.tolist()
+            # The parcel's bottom should touch the platform top (world y=.125).
+            group = doc['groups'][0]
+            group['members'] = [dict(entity='parcel', adjust=['root'])]
+            group['phases'][0]['relations'] = [
+                dict(kind='supported_by', subject='parcel', subject_part='occupancy',
+                     object='counter', object_part='occupancy', subject_anchor=[0,.5,0],
+                     tangent_motion='follow', basis='observed', evidence='Box travels on the platform',
+                     evidence_frames=[0,4])]
+            args[1].write_text(json.dumps(doc))
+            with patch('scene_baseline.scene.load_scene',return_value=(scene,None,a)), \
+                 patch('scene_baseline.scene.load_observations',
+                       return_value=(None,None,None,None,masks,['parcel','counter','background'])):
+                fitted = json.loads(refine(*args,steps=120,device='cpu').read_text())
+            roots = np.asarray(fitted['entities'][0]['entity_to_world'])[:, :3, 3]
+            self.assertGreater(roots[-1,0] - roots[0,0], .025)
+            self.assertLess(np.max(np.abs(roots[:,1] + .025)), .04)
+            np.testing.assert_array_equal(fitted['entities'][1]['entity_to_world'], poses)
+
     def test_binding_and_prompt_only_geometry_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
             scene,a,masks,doc,args=self.fixture(Path(folder))

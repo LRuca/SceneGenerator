@@ -5,6 +5,8 @@ from scipy.spatial import Delaunay, cKDTree
 
 def fit_mesh(points, up, right):
     """Fuse visible samples in a gravity-aligned frame into a coarse height mesh."""
+    if len(points) < 3:
+        raise ValueError('Terrain needs at least three finite depth samples')
     origin = np.median(points, axis=0)
     right = right - (right @ up)*up
     right /= np.linalg.norm(right)
@@ -34,6 +36,8 @@ def fit_mesh(points, up, right):
             deviation = np.abs(heights - design@coeff)
             weights *= np.minimum(1., (np.median(deviation)*1.5+step*.015)/np.maximum(deviation, 1e-9))
         vertices[i, 2] = coeff[0]
+    if len(vertices) < 3 or np.linalg.matrix_rank(vertices[:, :2] - vertices[0, :2]) < 2:
+        raise ValueError('Terrain needs depth coverage across a two-dimensional footprint')
     faces = Delaunay(vertices[:, :2]).simplices
     triangles = vertices[faces, :2]
     edges = np.linalg.norm(triangles - np.roll(triangles, 1, axis=1), axis=-1)

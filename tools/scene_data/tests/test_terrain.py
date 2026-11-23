@@ -1,0 +1,37 @@
+import unittest
+
+import numpy as np
+import torch
+
+from scene_baseline.geometry import render_parts, scene_parts
+from scene_baseline.terrain import contact_triangles, fit_mesh, surface_contact, validate_mesh
+
+
+class TerrainTest(unittest.TestCase):
+    def test_curved_surface_is_shared_by_contact_and_rendering(self):
+        x, y = np.meshgrid(np.linspace(-2, 2, 75), np.linspace(-1.5, 1.5, 65))
+        height = .18*x**2 + .12*y
+        source = np.stack([x, y, height], axis=-1).reshape(-1, 3)
+        pose, vertices, faces = fit_mesh(source, np.array([0.,0.,1.]), np.array([1.,0.,0.]))
+        part = dict(kind='terrain', vertices=vertices.tolist(), faces=faces.tolist(),
+                    canonical_to_entity=np.eye(4).tolist())
+        validate_mesh(part)
+        entity = dict(id='ramp', motion='static', entity_to_world=[pose.tolist()],
+                      renderable=[True], parts=[part])
+        view = np.eye(4)
+        view[:3, :3] = np.diag([1, -1,-1])
+        view[2,3] = 3
+        K = np.array([[35.,0,24],[0,35,24],[0,0,1]])
+        depth, _ = render_parts(scene_parts(dict(entities=[entity]), 0), K, view, 49, 49)
+        coords = np.array([[12,17],[24,24],[38,27]])
+        z = depth[coords[:,1],coords[:,0]]
+        rays = np.c_[coords, np.ones(len(coords))] @ np.linalg.inv(K).T
+        hit = (rays * z[:,None]) @ view[:3,:3].T + view[:3,3]
+        self.assertGreater(np.ptp(hit[:,2]), .08)
+        local = (hit - pose[:3,3]) @ pose[:3,:3]
+        mesh = contact_triangles(torch.from_numpy(vertices), torch.from_numpy(faces))
+        gap, overflow = surface_contact(torch.from_numpy(local), mesh)
+        np.testing.assert_allclose(gap, 0, atol=1e-8)
+        np.testing.assert_allclose(overflow, 0, atol=1e-8)
+        _, outside = surface_contact(torch.tensor([[8.,0.,0.]], dtype=torch.float64), mesh)
+        self.assertGreater(outside.item(), 1.)
