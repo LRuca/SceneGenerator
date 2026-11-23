@@ -897,11 +897,20 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             shown = shown & clearance_frames.get((body, solid), shown)
             active = torch.cat((shown,shown[1:] & shown[:-1]))
             for j, kind in enumerate(states[solid]['kinds']):
-                if kind not in ('box','cylinder','sphere'):
+                if kind not in ('box','cylinder','sphere','terrain'):
                     continue
                 transform = geometry[solid][0,j]
                 inverse = torch.linalg.inv(transform)
                 local = samples @ inverse[:3,:3].T + inverse[:3,3]
+                if kind == 'terrain':
+                    evaluated = torch.cat((local, (local[:-1]+local[1:])/2))
+                    signed_gap, overflow = terrain.surface_contact(evaluated, states[solid]['terrain'][j])
+                    # In a height field the interior lies below the visible surface.
+                    # Avoid treating positions outside its finite footprint as hits.
+                    depth = (-signed_gap).clamp_min(0)*(overflow <= scale*1e-6)
+                    unit = samples.std(dim=1).norm(dim=-1).median().detach().clamp_min(scale*.01)
+                    losses.append((depth.amax(1)/unit).square()*active)
+                    continue
                 if kind == 'box':
                     depth = .5-local.abs().amax(-1)
                 elif kind == 'cylinder':
