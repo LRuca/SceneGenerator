@@ -724,7 +724,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 continue
             rings = geometry[body][:, 0].reshape(n, -1, 4, 3)
             centers = rings.mean(2)
-            body_radius = states[body]['section'].amax().exp() * .5
+            body_radius = states[body]['section'].amax() * torch.exp(states[body]['log_scale']) * .5
             shown = states[body]['shown'] & states[solid]['shown']
             for j, kind in enumerate(states[solid]['kinds']):
                 if kind not in ('box', 'cylinder', 'sphere'):
