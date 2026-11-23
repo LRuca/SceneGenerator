@@ -63,11 +63,25 @@ def fit_entity(entity, spec, bundle, ground):
         pixels = np.asarray(key['axis']) * [width, height] - .5
         rays = np.c_[pixels, np.ones(len(pixels))] @ np.linalg.inv(bundle['K'][frame]).T
         directions = rays @ camera[:3, :3].T
-        depth = ((base[frame] - origin) @ normal) / (directions @ normal)
+        if planar:
+            # The Agent marks the visible body axis in the image, while the
+            # sweep is represented on a fixed support plane. Intersect each
+            # image ray with that plane directly. Estimating one depth from
+            # the entity root and flattening afterwards changes the observed
+            # pixels, especially in a low-angle shot, and seeds a wrong
+            # obstacle-relative route before the joint solve begins.
+            denominator = directions @ up
+            if np.any(np.abs(denominator) < 1e-7):
+                raise ValueError('Spline image ray is parallel to the support plane')
+            depth = ((up * ground_height - origin) @ up) / denominator
+        else:
+            depth = ((base[frame] - origin) @ normal) / (directions @ normal)
         if np.any(depth <= 0):
             raise ValueError('Spline seed is behind the camera')
         points = origin + depth[:, None] * directions
         if planar:
+            # Keep the numerical intersection on the plane without modifying
+            # its image-space evidence.
             points -= ((points @ up - ground_height)[:, None] * up)
         curve = fit_curve(points)
         start, stop = key.get('visible_span', [0., 1.])

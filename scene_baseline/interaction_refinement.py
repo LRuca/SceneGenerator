@@ -709,6 +709,41 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         values = torch.stack(losses)
         return values.mean()+values.amax()
 
+    def centerline_clearance_error(geometry):
+        """Keep every deformable centerline outside expanded solid footprints.
+
+        Vertex-only collision witnesses can miss a pole passing through the
+        middle of a swept section. For each spline station, measure distance
+        to the analytic obstacle footprint and expand it by the shared section
+        radius. This is a generic route feasibility term for ground, box,
+        cylinder and sphere obstacles; it does not encode a case-specific path.
+        """
+        losses = []
+        for body, solid in sorted(solid_pairs):
+            if not states[body].get('spline'):
+                continue
+            rings = geometry[body][:, 0].reshape(n, -1, 4, 3)
+            centers = rings.mean(2)
+            body_radius = states[body]['section'].amax().exp() * .5
+            shown = states[body]['shown'] & states[solid]['shown']
+            for j, kind in enumerate(states[solid]['kinds']):
+                if kind not in ('box', 'cylinder', 'sphere'):
+                    continue
+                transform = geometry[solid][0, j]
+                inverse = torch.linalg.inv(transform)
+                local = centers @ inverse[:3, :3].T + inverse[:3, 3]
+                if kind == 'box':
+                    radial = torch.relu(local[..., [0, 2]].abs()-.5).norm(dim=-1)
+                elif kind == 'cylinder':
+                    radial = torch.relu(local[..., [0, 2]].norm(dim=-1)-.5)
+                else:
+                    radial = torch.relu(local.norm(dim=-1)-.5)
+                violation = torch.relu(body_radius-radial)
+                losses.append((violation.square()*shown[:, None]).sum()/shown.sum().clamp_min(1))
+        if not losses:
+            return next(iter(geometry.values())).sum()*0
+        return torch.stack(losses).mean()
+
     def part_index(eid, name):
         for index, part in enumerate(entities[eid]['parts']):
             if part['id'] == name:
@@ -792,7 +827,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     guide_origin = initial[event['object']][0,index,:3,3]
                 expected = near_sign if guide['side'] == 'near' else -near_sign
                 signed_distance = (point-guide_origin) @ lateral * expected
-                side_losses.append(torch.relu(.5-signed_distance/radius).square())
+                # A side guide describes the swept body, not just its
+                # centerline. Require one full normalized clearance radius;
+                # the previous half-radius allowance let the center satisfy
+                # the guide while the section still overlapped the pole.
+                side_losses.append(torch.relu(1.-signed_distance/radius).square())
                 if reports is not None:
                     guide_reports.append(dict(**guide, signed_distance=float(signed_distance)))
             if reports is not None:
@@ -928,11 +967,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             error = torch.relu(.01-gap).square()
             foreground_loss = foreground_loss + error.mean() + error.amax()
         clearance = clearance_error(allmat)
+        centerline_clearance = centerline_clearance_error(allmat)
         route = route_error(allmat)
-        total = (8*route + 8*bilateral + 6*clearance + .02*temporal + 25*occupancy + 2*visibility + 4*ownership_regression + 10*depth_order + 10*relation_loss
+        total = (8*route + 8*bilateral + 6*clearance + 30*centerline_clearance + .5*temporal + 25*occupancy + 2*visibility + 4*ownership_regression + 10*depth_order + 10*relation_loss
                  + 2*local_visibility + 10*local_order + 4*section_fit + 20*track_fit + 10*support + 10*traversal + 40*foreground_loss + .1*prior + .2*smooth)
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
-                           ownership_regression=ownership_regression, section_fit=section_fit, track_fit=track_fit, final_acceleration=temporal, solid_clearance=clearance, route=route, bilateral_overlap=bilateral, above=relation_loss, support=support,
+                           ownership_regression=ownership_regression, section_fit=section_fit, track_fit=track_fit, final_acceleration=temporal, solid_clearance=clearance, centerline_clearance=centerline_clearance, route=route, bilateral_overlap=bilateral, above=relation_loss, support=support,
                            local_visibility=local_visibility, local_depth_order=local_order,
                            traversal=traversal, foreground=foreground_loss, prior=prior, smooth=smooth)
 
@@ -993,7 +1033,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         for _ in range(min(20, steps//5)):
             initializer.zero_grad()
             geometry = matrices()
-            cost = route_error(geometry) + clearance_error(geometry)
+            cost = route_error(geometry) + clearance_error(geometry) + 5*centerline_clearance_error(geometry)
             cost.backward()
             initializer.step()
             with torch.no_grad():
