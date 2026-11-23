@@ -321,6 +321,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         if len(parts) == 1:
             parts = np.repeat(parts, n, axis=0)
         adjust = freedoms.get(eid, [])
+        if adjust and any(part['kind'] == 'terrain' for part in e['parts']):
+            raise ValueError('Source-fitted terrain remains fixed during interaction refinement')
         if not is_spline and set(adjust).intersection({'axis_shape','section_size'}):
             raise ValueError('Sweep adjustment requires a spline proxy')
         if 'box_extent' in adjust and (e['motion'] == 'deformable' or len(e['parts']) != 1 or e['parts'][0]['kind'] != 'box'):
@@ -1204,10 +1206,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             if follow:
                 tangent = [0, 1] if mesh_support else [0, 2]
                 local_track = surface_local(world, surface)[..., tangent]
-                at = torch.where(active)[0]
-                adjacent = at.diff() == 1
-                change = local_track.diff(dim=0).square().mean((-1, -2))
-                support = support + 3*(change*adjacent).sum()/adjacent.sum().clamp_min(1)
+                relative_motion = local_track - local_track.mean(dim=0)
+                support = support + 8*relative_motion.square().mean()
             if mesh_support:
                 points = torch.cat([world, hull_vertices], dim=1)
                 local = (points-surface[:, None, :3, 3]) @ surface[:, :3, :3]

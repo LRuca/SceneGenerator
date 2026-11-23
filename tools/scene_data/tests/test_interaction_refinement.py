@@ -212,7 +212,14 @@ class InteractionTests(unittest.TestCase):
             poses[:, :3, 3] = np.stack([np.linspace(-.18, .18, 5),
                                         np.full(5, .875), np.full(5, 4.25)], axis=-1)
             platform['entity_to_world'] = poses.tolist()
-            # The parcel's bottom should touch the platform top (world y=.125).
+            expected = copy.deepcopy(parcel)
+            poses_on_platform = np.asarray(expected['entity_to_world'])
+            poses_on_platform[:, :3, 3] = poses[:, :3, 3] + [0., -.9, 0.]
+            expected['entity_to_world'] = poses_on_platform.tolist()
+            for frame in range(5):
+                _, labels = render_parts(scene_parts(dict(entities=[expected]), frame),
+                                         a['K'][frame], a['c2w'][frame], 48, 48)
+                masks[0, frame] = labels >= 0
             group = doc['groups'][0]
             group['members'] = [dict(entity='parcel', adjust=['root'])]
             group['phases'][0]['relations'] = [
@@ -226,7 +233,7 @@ class InteractionTests(unittest.TestCase):
                        return_value=(None,None,None,None,masks,['parcel','counter','background'])):
                 fitted = json.loads(refine(*args,steps=120,device='cpu').read_text())
             roots = np.asarray(fitted['entities'][0]['entity_to_world'])[:, :3, 3]
-            self.assertGreater(roots[-1,0] - roots[0,0], .025)
+            self.assertGreater(roots[-1,0] - roots[0,0], .20)
             self.assertLess(np.max(np.abs(roots[:,1] + .025)), .04)
             np.testing.assert_array_equal(fitted['entities'][1]['entity_to_world'], poses)
 
