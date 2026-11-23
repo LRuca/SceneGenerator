@@ -32,7 +32,7 @@ def validate(state, n):
 
 
 def fit_entity(entity, spec, bundle, ground):
-    """Lift the visible trace in the declared plane at the tracked root depth."""
+    """Initialize the axis at tracked depth, with a shared height for ground motion."""
     n, height, width = bundle['depth'].shape
     poses = np.asarray(entity['entity_to_world']).copy()
     cameras = bundle['c2w']
@@ -42,8 +42,8 @@ def fit_entity(entity, spec, bundle, ground):
     up = np.asarray(ground, float)
     up = up / np.linalg.norm(up)
     references = cameras[:, :3, 2].copy()
-    if spec['plane'] == 'ground':
-        references[:] = up
+    planar = spec['plane'] == 'ground'
+    ground_height = np.median(base[shown] @ up) if planar else None
     samples = np.linspace(0., 1., CONTROL_COUNT)
     observed = []
     sizes = []
@@ -56,20 +56,17 @@ def fit_entity(entity, spec, bundle, ground):
         pixels = np.asarray(key['axis']) * [width, height] - .5
         rays = np.c_[pixels, np.ones(len(pixels))] @ np.linalg.inv(bundle['K'][frame]).T
         directions = rays @ camera[:3, :3].T
-        denominator = directions @ normal
-        if np.any(np.abs(denominator) < 1e-7):
-            raise ValueError('Spline evidence is parallel to the declared fitting plane')
-        depth = ((base[frame] - origin) @ normal) / denominator
+        depth = ((base[frame] - origin) @ normal) / (directions @ normal)
         if np.any(depth <= 0):
-            raise ValueError('Spline evidence intersects the declared plane behind the camera')
-        curve = fit_curve(origin + depth[:, None] * directions)
+            raise ValueError('Spline seed is behind the camera')
+        points = origin + depth[:, None] * directions
+        if planar:
+            points -= ((points @ up - ground_height)[:, None] * up)
+        curve = fit_curve(points)
         observed.append(curve(samples))
         if 'section_width' in key:
-            tangent = curve(curve.x[len(pixels)//2], 1)
-            point = curve(curve.x[len(pixels)//2])
-            camera_points = (np.stack((point, point + tangent*.005)) - origin) @ camera[:3,:3]
-            projected = camera_points @ bundle['K'][frame].T
-            delta = np.diff(projected[:,:2] / projected[:,2:], axis=0)[0]
+            station = len(pixels)//2
+            delta = pixels[station+1] - pixels[station-1]
             perpendicular = np.array([-delta[1], delta[0]])
             norm = np.linalg.norm(perpendicular)
             if norm > 1e-8:
@@ -98,6 +95,9 @@ def fit_entity(entity, spec, bundle, ground):
         source[span] = 'held_key'
         source[selected[0]:selected[-1]+1] = 'interpolated'
         source[selected] = 'source_key'
+    if planar:
+        controls -= ((controls @ up - ground_height)[..., None] * up)
+        references[:] = up
     center = controls[:, CONTROL_COUNT//2]
     rotation = poses[:, :3, :3]
     poses[:, :3, 3] = center
@@ -109,12 +109,16 @@ def fit_entity(entity, spec, bundle, ground):
                                  section_reference=normals.tolist(),
                                  side=float(np.median(sizes)), state_source=source.tolist(),
                                  fit_frames=frames.tolist(), section_samples=section_samples)
+    if planar:
+        entity['deformation']['ground_normal'] = up.tolist()
     entity.pop('continuous_motion', None)
 
 
 def straight_controls(points):
     points = np.asarray(points)
     direction = points[-1] - points[0]
+    if np.linalg.norm(direction) < 1e-9:
+        direction = points[1] - points[0]
     direction /= np.linalg.norm(direction)
     half_length = np.linalg.norm(np.diff(points, axis=0), axis=1).sum() / 2
     return (points[len(points)//2] + np.linspace(-half_length, half_length, len(points))[:, None]

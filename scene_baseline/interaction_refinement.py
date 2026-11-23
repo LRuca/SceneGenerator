@@ -341,10 +341,16 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             parameters.extend(v for v in (section_change, axial_depth) if v.requires_grad)
             sampling, derivative = spline_joint.sampling_basis(controls.shape[1])
             width_samples = deformation.get('section_samples', [])
+            direction = state['root'][:, :3, 3] - camera_origins
+            plane_normal = deformation.get('ground_normal')
+            if plane_normal is not None:
+                plane_normal = f(plane_normal)
+                direction = direction - (direction @ plane_normal)[:, None]*plane_normal
             state.update(spline=True, kinds=['spline'], controls=controls, section=section,
+                         plane_normal=plane_normal,
                          axial_depth=axial_depth, section_change=section_change,
                          directions=torch.nn.functional.normalize(
-                             (state["root"][:, :3, 3] - camera_origins)[:, None] @ local_to_world, dim=-1),
+                             direction[:, None] @ local_to_world, dim=-1),
                          section_reference=f(deformation['section_reference']), modes=modes,
                          sampling=f(sampling), derivative=f(derivative),
                          faces=torch.as_tensor(spline_box.mesh_faces(len(sampling)).copy(), device=device),
@@ -358,7 +364,14 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     def fitted_root(state, delta, log_scale):
         root = state['root'].clone()
         origin = state['root'][:, :3, 3]
-        root[:, :3, 3] = camera_origins + (origin-camera_origins)*log_scale.exp() + state['basis'] @ delta * scale
+        displacement = (origin-camera_origins)*(log_scale.exp()-1) + state['basis'] @ delta * scale
+        normal = state.get('plane_normal')
+        if normal is not None:
+            height = displacement @ normal
+            visible = state['shown'].to(height.dtype)
+            shared_height = (height*visible).sum()/visible.sum().clamp_min(1)
+            displacement = displacement + (shared_height-height)[:, None]*normal
+        root[:, :3, 3] = origin + displacement
         return root
 
     def spline_shape(state, axial_depth, section_change, log_scale):
@@ -444,6 +457,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
 
     source_relations = [rel for rel, _ in relations if rel.get('source_regions')]
     owner_masks = source_owners(masks, ids, source_relations)
+    local_owners = source_owners(masks[:0], [], source_relations) if source_relations else {}
     adjustable = {eid for eid, adjust in freedoms.items() if adjust}
     targets = {}
     for eid, mask in owner_masks.items():
@@ -463,6 +477,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 corridor = np.zeros((H,W), dtype=np.uint8)
                 cv2.polylines(corridor, [centers.round().astype(np.int32)], False, 1, max(2, round(4*radius)))
                 mask[t] &= corridor.astype(bool)
+            if eid in local_owners:
+                mask |= local_owners[eid] & owner_masks[eid] & states[eid]['shown'].cpu().numpy()[:, None, None]
         elif entities[eid].get('observation_contract', {}).get('silhouette_mode') == 'partial' or (
                 entities[eid].get('initialization', {}).get('representation') == 'two_hinge_human'):
             for t in np.flatnonzero(mask.any(axis=(1, 2))):
