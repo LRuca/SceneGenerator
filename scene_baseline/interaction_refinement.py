@@ -851,14 +851,14 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                         limits[0] = max(limits[0],value)
         for eid, evidence in bounds.items():
             state = states[eid]
-            time = times.cpu().numpy()
+            sample_times = times.cpu().numpy()
             desired = np.zeros(n)
             for span in visible_spans(state['shown'].cpu().numpy()):
                 keys = sorted(t for t in evidence if span.start <= t < span.stop)
                 if keys:
                     shifts = [np.clip(0., *evidence[t]) if evidence[t][0] <= evidence[t][1]
                               else np.mean(evidence[t]) for t in keys]
-                    desired[span] = np.interp(time[span], time[keys], shifts)
+                    desired[span] = np.interp(sample_times[span], sample_times[keys], shifts)
             ray = state['root'][:,:3,3]-camera_origins
             ray = ray / (camera[:,2,:3]*ray).sum(-1,keepdim=True).clamp_min(1e-5)
             offsets = f(desired)[:,None]*ray/scale
