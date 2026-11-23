@@ -184,6 +184,34 @@ class InteractionTests(unittest.TestCase):
             np.testing.assert_allclose(corrected['entities'][0]['parts'][0]['canonical_to_entity'], expected)
             self.assertFalse(report['automatic_acceptance'])
 
+    def test_local_occlusion_compares_named_parts_and_reports_before_after(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scene, a, masks, doc, args = self.fixture(Path(folder))
+            counter = scene['entities'][1]
+            counter['parts'].append(dict(
+                id='side', kind='box',
+                canonical_to_entity=box_matrix([1.5, 0, -1], [.2, .6, .2]).tolist()))
+            region = dict(frame=2, polygon=[[.47,.48],[.53,.48],[.53,.52],[.47,.52]])
+            relation = dict(kind='occludes', subject='parcel', subject_part='occupancy',
+                            object='counter', object_part='occupancy', basis='observed',
+                            evidence='Parcel hides the middle of the counter.', evidence_frames=[2],
+                            source_regions=[region])
+            doc['groups'][0]['phases'][0]['relations'] = [relation]
+            args[1].write_text(json.dumps(doc))
+            with patch('scene_baseline.scene.load_scene', return_value=(scene, None, a)), \
+                 patch('scene_baseline.scene.load_observations',
+                       return_value=(None, None, None, None, masks, ['parcel', 'counter', 'background'])):
+                refine(*args, steps=60, device='cpu')
+            report = json.loads((args[-1]/'report.json').read_text())
+            binding, = report['local_occlusion']
+            before, = binding['before']
+            after, = binding['after']
+            self.assertEqual(binding['object_part'], 'occupancy')
+            self.assertGreater(before['wrong_order'], 0, binding)
+            self.assertGreater(after['pair_overlap'], 0)
+            self.assertEqual(after['wrong_order'], 0)
+            self.assertGreater(after['visible_in_scene'], before['visible_in_scene'])
+
     def test_foreground_wall_constraint_uses_the_joint_solution(self):
         with tempfile.TemporaryDirectory() as folder:
             scene, a, masks, doc, args = self.fixture(Path(folder))

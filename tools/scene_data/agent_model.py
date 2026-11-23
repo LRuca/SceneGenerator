@@ -160,6 +160,9 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     result.update(scene=ref(out/'fit/scene.json'),candidate_available=True,
         diagnostics=dict(whole_scene=ref(out/'review/review.json'),components=ref(out/'components.json'),source_action=ref(out/'source_action_quality.json')),
         reason='Agent judges coarse control usefulness from source/proxy imagery and time sequence; numeric failures do not reject this candidate')
+    interaction_report = fit_dir / 'report.json'
+    if interaction_hypotheses and interaction_report.is_file():
+        result['diagnostics']['interaction'] = ref(interaction_report)
     finish()
 
 

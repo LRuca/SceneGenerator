@@ -119,6 +119,18 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
                 evidence = rel.get('evidence_frames', [])
                 if not evidence or any(type(t) is not int or not start <= t <= end for t in evidence):
                     raise ValueError('Relation needs phase-local visual evidence frames')
+                for endpoint in ('subject', 'object'):
+                    part = rel.get(endpoint+'_part')
+                    span = rel.get(endpoint+'_span')
+                    if rel['kind'] != 'supported_by' and (part is not None or span is not None):
+                        if rel['kind'] != 'occludes' or rel['basis'] != 'observed' or not rel.get('source_regions'):
+                            raise ValueError('Local occlusion needs observed source regions')
+                        if not isinstance(part, str) or not part:
+                            raise ValueError('Local occlusion needs a named part')
+                        if span is not None and (not isinstance(span, list) or len(span) != 2
+                                or any(type(x) not in (int, float) for x in span)
+                                or not 0 <= span[0] < span[1] <= 1):
+                            raise ValueError('Local span must be a normalized interval')
                 if 'source_regions' in rel:
                     regions = rel['source_regions']
                     if rel['kind'] != 'occludes' or rel['basis'] != 'observed' or not regions:
@@ -461,6 +473,61 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     owner_masks = source_owners(masks, ids, source_relations)
     local_owners = source_owners(masks[:0], [], source_relations) if source_relations else {}
     adjustable = {eid for eid, adjust in freedoms.items() if adjust}
+    from .structure_refinement import polygon_mask
+
+    def local_selector(relation, endpoint):
+        eid = relation[endpoint]
+        name = relation.get(endpoint+'_part')
+        span = relation.get(endpoint+'_span')
+        if name is None:
+            return None, None
+        index = next((i for i, part in enumerate(entities[eid]['parts']) if part['id'] == name), None)
+        if index is None:
+            raise ValueError(f'Unknown occlusion part {eid}/{name}')
+        if span is None:
+            return index, None
+        state = states[eid]
+        if not state.get('spline'):
+            raise ValueError('A normalized span requires a sweep representation')
+        faces = state['faces']
+        last_ring = len(state['sampling'])-1
+        rings = faces // 4
+        low = rings.amin(1) / last_ring
+        high = rings.amax(1) / last_ring
+        included = ((high > span[0]) & (low < span[1])) | (
+            (low == high) & (low >= span[0]) & (high <= span[1]))
+        return index, faces[included]
+
+    def sample_rays(mask, limit):
+        points = np.zeros((n, limit, 2))
+        valid = np.zeros((n, limit), dtype=bool)
+        for t in np.flatnonzero(mask.any(axis=(1, 2))):
+            yy, xx = np.nonzero(mask[t])
+            count = min(limit, len(xx))
+            sample = np.linspace(0, len(xx)-1, count).round().astype(int)
+            points[t, :count] = np.c_[xx[sample], yy[sample]]
+            valid[t, :count] = True
+        frames = np.flatnonzero(valid.any(axis=1))
+        rays = np.concatenate([points[frames], np.ones((len(frames), limit, 1))], -1)
+        local_ray = np.einsum('nij,nsj->nsi', np.linalg.inv(a['K'][frames]), rays)
+        directions = np.einsum('nij,nsj->nsi', a['c2w'][frames, :3, :3], local_ray)
+        return (torch.as_tensor(frames, device=device), camera_origins[frames, None],
+                f(directions), torch.as_tensor(valid[frames], device=device))
+
+    local_targets = []
+    for rel in source_relations:
+        if not (rel.get('subject_part') or rel.get('object_part')):
+            continue
+        front, back = rel['subject'], rel['object']
+        selectors = local_selector(rel, 'subject'), local_selector(rel, 'object')
+        if front not in adjustable and back not in adjustable:
+            continue
+        region = np.zeros((n, H, W), dtype=bool)
+        for item in rel['source_regions']:
+            region[item['frame']] |= polygon_mask(item['polygon'], H, W)
+        # Use the same exclusive source evidence as the scene-wide objective.
+        target = sample_rays(region & owner_masks[front], 48)
+        local_targets.append((rel, selectors, target))
     targets = {}
     for eid, mask in owner_masks.items():
         if eid not in states:
@@ -489,30 +556,22 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 mask[t] &= labels >= 0
         if not mask.any():
             continue
-        points = np.zeros((n, 96, 2))
-        valid = np.zeros((n, 96), dtype=bool)
-        for t in np.flatnonzero(mask.any(axis=(1, 2))):
-            yy, xx = np.nonzero(mask[t])
-            count = min(96, len(xx))
-            sample = np.linspace(0, len(xx)-1, count).round().astype(int)
-            points[t, :count] = np.c_[xx[sample], yy[sample]]
-            valid[t, :count] = True
-        frames = np.flatnonzero(valid.any(axis=1))
-        rays = np.concatenate([points[frames], np.ones((len(frames), 96, 1))], -1)
-        local_ray = np.einsum('nij,nsj->nsi', np.linalg.inv(a['K'][frames]), rays)
-        directions = np.einsum('nij,nsj->nsi', a['c2w'][frames, :3, :3], local_ray)
-        targets[eid] = (torch.as_tensor(frames, device=device), f(directions),
-                        camera_origins[frames, None], torch.as_tensor(valid[frames], device=device))
+        targets[eid] = sample_rays(mask, 96)
 
-    def sample_entity(matrix, eid, frames, origin, directions, valid):
+    def sample_entity(matrix, eid, frames, origin, directions, valid, selector=(None, None)):
         state = states[eid]
+        part, faces = selector
         if state.get('spline'):
-            alpha, depth = spline_joint.ray_hits(matrix[frames, 0], state['faces'], origin, directions, scale*.005)
+            if faces is None:
+                faces = state['faces']
+            alpha, depth = spline_joint.ray_hits(matrix[frames, 0], faces, origin, directions, scale*.005)
             shown = state['shown'][frames, None] & valid
             return alpha*shown, torch.where(shown, depth, torch.inf)
-        inv = torch.linalg.inv(matrix[frames])
+        indices = range(len(state['kinds'])) if part is None else [part]
+        inv = torch.linalg.inv(matrix[frames][:, indices])
         alpha, depths = [], []
-        for j, kind in enumerate(states[eid]['kinds']):
+        for j, index in enumerate(indices):
+            kind = state['kinds'][index]
             o = torch.einsum('nij,nsj->nsi', inv[:, j, :3, :3], origin) + inv[:, j, None, :3, 3]
             d = torch.einsum('nij,nsj->nsi', inv[:, j, :3, :3], directions)
             coverage, depth, hit = soft_hit(o, d, kind, scale, return_hit=True)
@@ -534,6 +593,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 if torch.isfinite(fixed_depth).any():
                     pairs[other] = (fixed_alpha.detach(), fixed_depth.detach())
         sampled_pairs[owner] = pairs
+
+    def local_samples(allmat, rel, selectors, target):
+        front, back = rel['subject'], rel['object']
+        owner, other = [sample_entity(allmat[eid], eid, *target, selector=selector)
+                        for eid, selector in zip((front, back), selectors)]
+        return owner, other
 
     initial_ownership_loss = {}
 
@@ -578,7 +643,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 continuous = shown[:-2] & shown[1:-1] & shown[2:]
                 acceleration = torch.diff(s['basis'] @ s['delta'], n=2, dim=0).square().mean(-1)
                 smooth = smooth + (acceleration*continuous).sum()/continuous.sum().clamp_min(1)
-        for owner, (frames, directions, origin, valid) in targets.items():
+        for owner, (frames, origin, directions, valid) in targets.items():
             pairs = sampled_pairs[owner]
             if owner not in adjustable and not pairs:
                 continue
@@ -593,6 +658,19 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 # Keep an attraction to the source ray even behind a blocker.
                 visibility = visibility + ((1-owner_alpha).square()*valid).sum()/valid.sum()
             depth_order = depth_order + ordinal_residual(owner_depth, nearest, valid, scale)
+        local_visibility = zero
+        local_order = zero
+        for rel, selectors, target in local_targets:
+            if not len(target[0]):
+                continue
+            (alpha, depth), other = local_samples(allmat, rel, selectors, target)
+            valid = target[-1]
+            loss, _ = visible_owner_residual(alpha, depth, [other], valid, scale)
+            local_visibility = local_visibility + loss
+            local_order = local_order + ordinal_residual(depth, other[1], valid, scale)
+        if local_targets:
+            local_visibility = local_visibility / len(local_targets)
+            local_order = local_order / len(local_targets)
         for rel, gate in relations:
             kind = rel['kind'];eid = rel['subject']
             if kind == 'above':
@@ -636,10 +714,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             gap = wall_clearance(allmat, rel, basis, side)[active]/scale
             error = torch.relu(.01-gap).square()
             foreground_loss = foreground_loss + error.mean() + error.amax()
-        total = (10*occupancy + 2*visibility + 4*ownership_regression + 10*depth_order + 10*relation_loss
-                 + 4*section_fit + 10*support + 10*traversal + 40*foreground_loss + .1*prior + .2*smooth)
+        total = (25*occupancy + 2*visibility + 4*ownership_regression + 10*depth_order + 10*relation_loss
+                 + 2*local_visibility + 10*local_order + 4*section_fit + 10*support + 10*traversal + 40*foreground_loss + .1*prior + .2*smooth)
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
                            ownership_regression=ownership_regression, section_fit=section_fit, above=relation_loss, support=support,
+                           local_visibility=local_visibility, local_depth_order=local_order,
                            traversal=traversal, foreground=foreground_loss, prior=prior, smooth=smooth)
 
     optimizer = torch.optim.Adam(parameters, lr=.01)
@@ -722,6 +801,31 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             for name, value in values.items():
                 states[eid][name].copy_(value)
         fitted = matrices()
+        local_reports = []
+        for rel, selectors, target in local_targets:
+            frames, _, _, valid = target
+            row = {key: rel[key] for key in ('subject', 'object', 'subject_part', 'object_part',
+                                            'subject_span', 'object_span', 'evidence_frames') if key in rel}
+            row['sampled_frames'] = frames.tolist()
+            for name, geometry in [('before', initial), ('after', fitted)]:
+                if not len(frames):
+                    row[name] = []
+                    continue
+                (_, depth), (_, other_depth) = local_samples(geometry, rel, selectors, target)
+                owner = torch.isfinite(depth) & valid
+                back = torch.isfinite(other_depth) & valid
+                overlap = owner & back
+                nearest = torch.stack([
+                    sample_entity(matrix, eid, *target)[1] for eid, matrix in geometry.items()
+                ]).amin(0)
+                row[name] = [
+                    dict(frame=t, rays=count, owner_hit=hit, object_hit=back_hit, pair_overlap=both, wrong_order=wrong,
+                         visible_in_scene=visible)
+                    for t, count, hit, back_hit, both, wrong, visible in zip(
+                        frames.tolist(), valid.sum(-1).tolist(), owner.sum(-1).tolist(), back.sum(-1).tolist(),
+                        overlap.sum(-1).tolist(), (overlap & (depth > other_depth)).sum(-1).tolist(),
+                        (owner & (depth <= nearest+scale*1e-6)).sum(-1).tolist())]
+            local_reports.append(row)
         foreground_reports = [
             dict(subject=rel['subject'], object=rel['object'], frames=torch.where(active)[0].tolist(),
                  evidence_frames=rel['evidence_frames'],
@@ -735,9 +839,9 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     write_json(p/'report.json', dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
         producer=reference(__file__), output_scene=reference(p/'scene.json'), steps=steps, seconds=time.monotonic()-start,
         history=history, changes=changes, best_loss=best_loss, passages=passage_reports, foreground=foreground_reports,
-        visibility_subjects=sorted(targets),
-        weights=dict(whole_part_relative_projection=10, source_visibility=2, ownership_regression=4,
-                     ray_depth_order=10, section_fit=4, foreground=40, above=10, support=10, minimum_change=.1, temporal=.2),
+        visibility_subjects=sorted(targets), local_occlusion=local_reports,
+        weights=dict(whole_part_relative_projection=25, source_visibility=2, ownership_regression=4,
+                     ray_depth_order=10, local_source_visibility=2, local_ray_depth_order=10, section_fit=4, foreground=40, above=10, support=10, minimum_change=.1, temporal=.2),
         scope='Agent relations remain hypotheses; fixed visible source pixels; part-relative projection prior preserves small/distant objects; no contact/ownership event inferred from omitted arms',
         metrics_role='advisory_only', automatic_acceptance=False))
     return p/'scene.json'
