@@ -140,8 +140,8 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
                 if rel.get('nonpenetrating') and (rel['kind'] != 'occludes' or rel['basis'] != 'observed'):
                     raise ValueError('Clearance needs a source-observed occlusion pair')
                 if rel.get('require_overlap') and not (rel['kind'] == 'occludes' and rel.get('source_regions')
-                        and rel.get('subject_part') and rel.get('object_part')):
-                    raise ValueError('Required overlap needs source regions and both named parts')
+                        and (rel.get('nonpenetrating') or (rel.get('subject_part') and rel.get('object_part')))):
+                    raise ValueError('Required overlap needs local source regions and a part or solid pair')
                 if 'source_regions' in rel:
                     regions = rel['source_regions']
                     if rel['kind'] != 'occludes' or rel['basis'] != 'observed' or not regions:
@@ -723,7 +723,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
 
     local_targets = []
     for rel in source_relations:
-        if not (rel.get('subject_part') or rel.get('object_part')):
+        if not (rel.get('subject_part') or rel.get('object_part') or rel.get('nonpenetrating')):
             continue
         front, back = rel['subject'], rel['object']
         selectors = local_selector(rel, 'subject'), local_selector(rel, 'object')
