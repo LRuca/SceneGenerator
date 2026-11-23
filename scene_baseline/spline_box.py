@@ -101,7 +101,7 @@ def fit_entity(entity, spec, bundle, ground):
                                             width=key['section_width']*width/height,
                                             normal=(perpendicular/norm).tolist()))
         sizes.append(key.get('section_width', spec['section_width']) * width
-                     * np.median(depth) / bundle['K'][frame, 0, 0])
+                     * np.median(root_depth) / bundle['K'][frame, 0, 0])
     observed = np.asarray(observed)
     part = np.asarray(entity['parts'][0]['canonical_to_entity'])
     length = np.linalg.norm(part[:3, :3], axis=0).max()
