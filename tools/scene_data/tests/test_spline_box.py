@@ -28,6 +28,21 @@ class SplineBoxTests(unittest.TestCase):
         self.assertGreater(curvature_sign.max(), 0.)
         self.assertTrue((triangles < len(vertices)).all())
 
+    def test_shared_rectangle_keeps_distinct_dimensions_in_both_render_paths(self):
+        points = [[-1., 0., .2], [-.5, 0., 0.], [0., 0., 0.],
+                  [.5, 0., .2], [1., 0., .4]]
+        state = dict(controls=[points], section_reference=[[0., 1., 0.]],
+                     section_size=[.30, .18], state_source=['source_key'])
+        entity = dict(deformation=state, entity_to_world=[np.eye(4).tolist()])
+        validate(state, 1)
+        for joint_sweep in (False, True):
+            state['joint_sweep'] = joint_sweep
+            vertices, _ = world_mesh(entity, 0)
+            rings = vertices.reshape(-1, 4, 3)
+            np.testing.assert_allclose(np.linalg.norm(rings[:, 1]-rings[:, 0], axis=1), .30)
+            np.testing.assert_allclose(np.linalg.norm(rings[:, 0]-rings[:, 3], axis=1), .18)
+            np.testing.assert_allclose(rings.mean(axis=1)[:, 1], 0.)
+
     def test_ordered_spline_trace_hypothesis(self):
         key = dict(frame=0, axis=[[.1,.1],[.2,.3],[.3,.2],[.4,.4]], evidence='visible')
         spec = dict(model='spline', plane='view', section_width=.05, evidence='bend',
