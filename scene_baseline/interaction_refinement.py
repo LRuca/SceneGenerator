@@ -646,7 +646,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     layout_plane = (part['kind'] == 'plane' and
                                     entities[obj]['initialization'].get('representation') == 'layout_surface')
                     supports.append((subject, i, anchors, obj, j, gate, multi, layout_plane,
-                                     rel.get('tangent_motion') == 'follow'))
+                                     rel.get('tangent_motion') == 'follow', rel['basis']))
                 else:
                     relations.append((rel, gate))
     wall_constraints = []
@@ -1191,7 +1191,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 active = gate & states[eid]['shown'] & states[rel['object']]['shown']
                 relation_loss = relation_loss + (gap.square()*active).sum()/active.sum().clamp_min(1)
         support = zero
-        for subject, i, anchors, obj, j, gate, multi, layout_plane, follow in supports:
+        for subject, i, anchors, obj, j, gate, multi, layout_plane, follow, basis in supports:
             active = gate & states[subject]['shown'] & states[obj]['shown']
             if not active.any():
                 continue
@@ -1230,7 +1230,10 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 contact_count = world.shape[1]
                 # Normalize by the supported part rather than the entire scene.
                 unit = part[:, :3, 1].norm(dim=-1).median().detach().clamp_min(scale*.01) if part.shape[-1] == 4 else scale*.05
-                support = support + 3*((gap[:, :contact_count]/unit).square()
+                # Occluded contacts inform placement but are weaker evidence than
+                # visible surface order and measured wheel-to-surface contact.
+                contact_weight = 3. if basis == 'observed' else 1.
+                support = support + contact_weight*((gap[:, :contact_count]/unit).square()
                                         + (overflow[:, :contact_count]/unit).square()).mean()
                 inside = overflow[:, contact_count:] <= 1e-6*scale
                 penetration = gap[:, contact_count:].clamp_max(0)/unit
