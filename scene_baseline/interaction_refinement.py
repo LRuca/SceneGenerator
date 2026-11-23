@@ -66,7 +66,7 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
             if eid not in entity_ids or eid in members:
                 raise ValueError('Unknown or repeated interaction entity')
             members.add(eid)
-            if not set(member.get('adjust', [])) <= {'root', 'box_extent', 'shared_scale'}:
+            if not set(member.get('adjust', [])) <= {'root', 'box_extent', 'shared_scale', 'axis_shape', 'section_size'}:
                 raise ValueError('Unsupported group degree of freedom')
             if 'shared_scale' in member.get('adjust', []) and (
                     'root' not in member['adjust'] or not member.get('scale_evidence')):
@@ -238,6 +238,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     from .temporal_occupancy import visible_spans
     from . import spline_box, spline_joint
     scene, _, a = load_scene(scene_path)
+    if scene.get('interaction_refinement'):
+        raise ValueError('Refit from the original pre-interaction scene to retain the adjustment budget')
     n, H, W = a['depth'].shape
     if not 1 <= steps <= 1000:
         raise ValueError('Invalid interaction compute budget')
@@ -286,6 +288,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         if len(parts) == 1:
             parts = np.repeat(parts, n, axis=0)
         adjust = freedoms.get(eid, [])
+        if not is_spline and set(adjust).intersection({'axis_shape','section_size'}):
+            raise ValueError('Sweep adjustment requires a spline proxy')
         if 'box_extent' in adjust and (e['motion'] == 'deformable' or len(e['parts']) != 1 or e['parts'][0]['kind'] != 'box'):
             raise ValueError('Extent refinement requires one rigid occupancy box')
         # Sparse time knots, shared static root, no per-case coordinates or rates.
@@ -293,7 +297,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         note = e.get('initialization', {})
         keys = note.get('temporal_occupancy', {}).get('keyframes', [])
         if is_spline:
-            keys = sorted(set(keys) | set(deformation.get('fit_frames', [])))
+            keys = sorted(set(keys) | set(deformation.get('fit_frames', []))
+                          | {key['frame'] for key in deformation.get('track_keys', [])})
         for (first, last), rel in face_supports.get(eid, []):
             support = entities[rel['object']]
             if static or 'root' not in adjust or support['motion'] != 'static' or e['motion'] != 'rigid':
@@ -350,9 +355,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             axial = f(np.linspace(-1., 1., controls.shape[1]))
             # Three smooth modes let the ends move separately in depth.
             modes = torch.stack((axial, axial.square(), axial**3), -1)
-            section_change = torch.nn.Parameter(f(section_parameters), requires_grad='root' in adjust)
-            axial_depth = torch.nn.Parameter(f(np.zeros((basis.shape[1], 3))), requires_grad='root' in adjust)
-            parameters.extend(v for v in (section_change, axial_depth) if v.requires_grad)
+            section_change = torch.nn.Parameter(f(section_parameters), requires_grad='section_size' in adjust)
+
             sampling, derivative = spline_joint.sampling_basis(controls.shape[1])
             width_samples = deformation.get('section_samples', [])
             direction = state['root'][:, :3, 3] - camera_origins
@@ -360,11 +364,25 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             if plane_normal is not None:
                 plane_normal = f(plane_normal)
                 direction = direction - (direction @ plane_normal)[:, None]*plane_normal
-            state.update(spline=True, kinds=['spline'], controls=controls, section=section,
+            track = deformation.get('track_keys', [])
+            directions = torch.nn.functional.normalize(direction[:, None], dim=-1)
+            if track and plane_normal is not None:
+                lateral = torch.linalg.cross(plane_normal.expand_as(direction), directions[:, 0])
+                directions = torch.stack((directions[:, 0], lateral), dim=1)
+                modes = modes - modes.mean(0)
+            axial_depth = torch.nn.Parameter(
+                f(np.zeros((basis.shape[1], modes.shape[1], directions.shape[1]))),
+                requires_grad='axis_shape' in adjust)
+            parameters.extend(v for v in (section_change, axial_depth) if v.requires_grad)
+            track_frames = torch.as_tensor([key['frame'] for key in track for _ in key['stations']],
+                                           dtype=torch.long, device=device)
+            track_positions = f([u for key in track for u in key['stations']])*(len(sampling)-1)
+            state.update(reference_length=deformation.get('reference_length'), spline=True, kinds=['spline'], controls=controls, section=section,
                          plane_normal=plane_normal, rectangular=rectangular,
                          axial_depth=axial_depth, section_change=section_change,
-                         directions=torch.nn.functional.normalize(
-                             direction[:, None] @ local_to_world, dim=-1),
+                         directions=directions @ local_to_world,
+                         track_frames=track_frames, track_positions=track_positions,
+                         track_points=f([point for key in track for point in key['points']]),
                          section_reference=f(deformation['section_reference']), modes=modes,
                          sampling=f(sampling), derivative=f(derivative),
                          faces=torch.as_tensor(spline_box.mesh_faces(len(sampling)).copy(), device=device),
@@ -388,9 +406,19 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         root[:, :3, 3] = origin + displacement
         return root
 
+    def spline_offset(state, axial_depth):
+        modes_at_frames = torch.einsum('tk,kmq,sm->tsq', state['basis'], axial_depth, state['modes'])
+        return modes_at_frames @ state['directions'] * state['section'].mean()
+
     def spline_shape(state, axial_depth, section_change, log_scale):
-        offset = (state['basis'] @ axial_depth) @ state['modes'].T
-        controls = state['controls'] + offset[:, :, None]*state['section'].mean()*state['directions']
+        controls = state['controls'] + spline_offset(state, axial_depth)
+        if state['reference_length'] is not None:
+            # Preserve station identities and distribute arc length along the body.
+            tangents = torch.nn.functional.normalize(controls.diff(dim=1), dim=-1)
+            segments = tangents * (state['reference_length'] / (controls.shape[1]-1))
+            chain = torch.cat((torch.zeros_like(controls[:, :1]), segments.cumsum(1)), 1)
+            mid = controls.shape[1]//2
+            controls = chain - chain[:, mid:mid+1] + controls[:, mid:mid+1]
         return controls*log_scale.exp(), state['section']*(section_change+log_scale).exp()
 
     def matrices():
@@ -600,12 +628,75 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                         for eid, selector in zip((front, back), selectors)]
         return owner, other
 
+    def track_error(matrix, state):
+        frames = state['track_frames']
+        positions = state['track_positions']
+        centers = matrix[:, 0].reshape(n, -1, 4, 3).mean(2)
+        lower, upper = positions.floor().long(), positions.ceil().long()
+        points = torch.lerp(centers[frames, lower], centers[frames, upper],
+                            (positions-lower)[:, None])
+        camera_points = (camera[frames, :3, :3] @ points[:, :, None])[:, :, 0] + camera[frames, :3, 3]
+        uv = (K[frames] @ camera_points[:, :, None])[:, :, 0]
+        predicted = (uv[:, :2]/uv[:, 2:].clamp_min(1e-5) + .5)/f([W, H])
+        return predicted-state['track_points']
+
+    times = f(a.get('times_s', np.arange(n)))
+    intervals = times.diff()
+    if torch.any(intervals <= 0):
+        raise ValueError('Frame timestamps must increase')
+    def world_motion(mesh, shown, length):
+        centers = mesh[:, 0].reshape(n, -1, 4, 3).mean(2)
+        if n < 3:
+            return centers.sum()*0
+        velocity = centers.diff(dim=0) / intervals[:, None, None]
+        acceleration = 2*velocity.diff(dim=0)/(intervals[1:]+intervals[:-1])[:, None, None]
+        active = shown[2:] & shown[1:-1] & shown[:-2]
+        # Acceleration in body lengths per second squared, averaged over visible triples.
+        error = (acceleration/length).square().mean((1,2))
+        return (error*active).sum()/active.sum().clamp_min(1)
+
+    solid_pairs = set()
+    for relation in source_relations:
+        front, back = relation['subject'], relation['object']
+        for body, solid in ((front,back),(back,front)):
+            if states[body].get('spline') and states[solid]['static']:
+                solid_pairs.add((body,solid))
+
+    def clearance_error(geometry):
+        losses = []
+        for body, solid in sorted(solid_pairs):
+            sweep = geometry[body][:,0].reshape(n,-1,4,3)
+            # Face, edge and center samples on each section, including segment midpoints.
+            samples = torch.cat((sweep,(sweep+sweep.roll(1,2))/2,sweep.mean(2,keepdim=True)),2)
+            samples = torch.cat((samples, (samples[:,1:]+samples[:,:-1])/2),1).flatten(1,2)
+            shown = states[body]['shown'] & states[solid]['shown']
+            samples = torch.cat((samples,(samples[1:]+samples[:-1])/2),0)
+            active = torch.cat((shown,shown[1:] & shown[:-1]))
+            for j, kind in enumerate(states[solid]['kinds']):
+                if kind not in ('box','cylinder','sphere'):
+                    continue
+                transform = geometry[solid][0,j]
+                inverse = torch.linalg.inv(transform)
+                local = samples @ inverse[:3,:3].T + inverse[:3,3]
+                if kind == 'box':
+                    depth = .5-local.abs().amax(-1)
+                elif kind == 'cylinder':
+                    depth = torch.minimum(.5-local[...,1].abs(), .5-local[...,[0,2]].norm(dim=-1))
+                else:
+                    depth = .5-local.norm(dim=-1)
+                losses.append(depth.clamp_min(0).amax(1).square()*active)
+        if not losses:
+            return next(iter(geometry.values())).sum()*0
+        values = torch.stack(losses)
+        return values.mean()+values.amax()
+
     initial_ownership_loss = {}
 
     def objective(allmat):
         zero = next(iter(allmat.values())).sum()*0
         occupancy = zero; prior = zero; smooth = zero; relation_loss = zero; visibility = zero; depth_order = zero
-        ownership_regression = zero; section_fit = zero
+        ownership_regression = zero; section_fit = zero; track_fit = zero
+        temporal = zero
         for eid in adjustable:
             uv = project(vertices(allmat[eid]))
             # Preserve every projected part envelope; human silhouette lacks arms.
@@ -626,6 +717,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 seed_rings = target[:, 0].reshape(n, -1, 4, 2)
                 center_error = (rings.mean(2)-seed_rings.mean(2))/span
                 projection_error = center_error.square()
+                if len(s['track_frames']):
+                    err = track_error(allmat[eid], s)
+                    track_scale = span[s['track_frames'], 0].detach()
+                    track_fit = track_fit + torch.nn.functional.smooth_l1_loss(
+                        err/track_scale, torch.zeros_like(err), beta=.1)
                 frames = s['width_frames']
                 if len(frames):
                     measured = rings[frames, s['width_stations']]
@@ -633,8 +729,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     observed = s['width_target']
                     section_fit = section_fit + ((across.amax(1)-across.amin(1)-observed)/observed).square().mean()
                 prior = prior + s['section_change'].square().mean() + s['axial_depth'].square().mean()*.05
-                if s['axial_depth'].shape[0] > 2:
-                    smooth = smooth + .1*torch.diff(s['axial_depth'], n=2, dim=0).square().mean()
+                length = s['reference_length'] or float(s['controls'].diff(dim=1).norm(dim=-1).sum(1).median())
+                temporal = temporal + world_motion(allmat[eid], shown, max(length,1e-6))
             occupancy = occupancy + (projection_error.mean((1, 2))*shown).sum()/shown.sum().clamp_min(1)
             prior = prior + (s['basis'] @ s['delta']).square().mean() + .1*s['extent'].square().mean() + s['log_scale'].square()
             if shown.all() and len(s['delta']) > 2:
@@ -714,10 +810,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             gap = wall_clearance(allmat, rel, basis, side)[active]/scale
             error = torch.relu(.01-gap).square()
             foreground_loss = foreground_loss + error.mean() + error.amax()
-        total = (25*occupancy + 2*visibility + 4*ownership_regression + 10*depth_order + 10*relation_loss
-                 + 2*local_visibility + 10*local_order + 4*section_fit + 10*support + 10*traversal + 40*foreground_loss + .1*prior + .2*smooth)
+        clearance = clearance_error(allmat)
+        total = (6*clearance + .02*temporal + 25*occupancy + 2*visibility + 4*ownership_regression + 10*depth_order + 10*relation_loss
+                 + 2*local_visibility + 10*local_order + 4*section_fit + 20*track_fit + 10*support + 10*traversal + 40*foreground_loss + .1*prior + .2*smooth)
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
-                           ownership_regression=ownership_regression, section_fit=section_fit, above=relation_loss, support=support,
+                           ownership_regression=ownership_regression, section_fit=section_fit, track_fit=track_fit, final_acceleration=temporal, solid_clearance=clearance, above=relation_loss, support=support,
                            local_visibility=local_visibility, local_depth_order=local_order,
                            traversal=traversal, foreground=foreground_loss, prior=prior, smooth=smooth)
 
@@ -785,7 +882,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             changes[eid]['section_size_before'] = s['section'].cpu().tolist()
             changes[eid]['section_size_after'] = section.cpu().tolist()
             changes[eid]['max_local_depth_change'] = float(
-                ((s['basis'] @ best[eid]['axial_depth']) @ s['modes'].T).abs().max()*s['section'].mean())
+                spline_offset(s, best[eid]['axial_depth']).norm(dim=-1).max())
     result['interaction_refinement'] = dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
         scope='Source ray visibility with whole-part image priors and nearest-surface depth order', automatic_acceptance=False)
     passage_reports = []
@@ -801,6 +898,13 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             for name, value in values.items():
                 states[eid][name].copy_(value)
         fitted = matrices()
+        for eid in adjustable:
+            state = states[eid]
+            if state.get('spline') and len(state['track_frames']):
+                changes[eid]['track_error_px'] = {
+                    name: (track_error(value[eid], state)*f([W, H])).norm(dim=1).mean().item()
+                    for name, value in [('before', initial), ('after', fitted)]
+                }
         local_reports = []
         for rel, selectors, target in local_targets:
             frames, _, _, valid = target

@@ -70,14 +70,18 @@ def fit_entity(entity, spec, bundle, ground):
         if planar:
             points -= ((points @ up - ground_height)[:, None] * up)
         curve = fit_curve(points)
-        observed.append(curve(samples))
+        start, stop = key.get('visible_span', [0., 1.])
+        u = (samples-start)/(stop-start)
+        # Continue only the missing ends along the last observed tangent.
+        clipped = u.clip(0., 1.)
+        observed.append(curve(clipped) + (u-clipped)[:, None]*curve(clipped, 1))
         if 'section_width' in key:
             station = len(pixels)//2
             delta = pixels[station+1] - pixels[station-1]
             perpendicular = np.array([-delta[1], delta[0]])
             norm = np.linalg.norm(perpendicular)
             if norm > 1e-8:
-                section_samples.append(dict(frame=frame, station=float(curve.x[len(pixels)//2]),
+                section_samples.append(dict(frame=frame, station=float(start+(stop-start)*curve.x[len(pixels)//2]),
                                             width=key['section_width']*width/height,
                                             normal=(perpendicular/norm).tolist()))
         sizes.append(key.get('section_width', spec['section_width']) * width
@@ -120,6 +124,15 @@ def fit_entity(entity, spec, bundle, ground):
         side = entity['deformation'].pop('side')
         ratio = np.asarray(spec['section_ratio'])
         entity['deformation']['section_size'] = (side*ratio/np.sqrt(ratio.prod())).tolist()
+    if spec.get('length_mode') == 'fixed':
+        complete = [curve for curve, key in zip(observed, spec['keys'])
+                    if list(key.get('visible_span', [0, 1])) == [0, 1]]
+        if not complete:
+            raise ValueError('Fixed length requires at least one full source trace')
+        lengths = np.linalg.norm(np.diff(complete, axis=1), axis=2).sum(1)
+        entity['deformation']['reference_length'] = float(np.median(lengths))
+    if spec.get('track_keys'):
+        entity['deformation']['track_keys'] = spec['track_keys']
     if planar:
         entity['deformation']['ground_normal'] = up.tolist()
     entity.pop('continuous_motion', None)

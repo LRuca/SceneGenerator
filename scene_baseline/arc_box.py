@@ -69,6 +69,25 @@ def validate_hypothesis(spec, shown):
     ratio = np.asarray(spec.get('size_ratio', [1,1,1]), float)
     if not spline and ('size_ratio' not in spec or ratio.shape != (3,) or not np.isfinite(ratio).all() or (ratio <= 0).any()):
         raise ValueError('Arc box requires a positive length, height and width ratio')
+    if spec.get('length_mode', 'variable') not in ('fixed', 'variable'):
+        raise ValueError('Unknown axis length mode')
+    tracks = spec.get('track_keys', [])
+    if tracks:
+        if not spline:
+            raise ValueError('Axis stations require a continuous sweep')
+        track_frames = [key['frame'] for key in tracks]
+        if track_frames != sorted(set(track_frames)):
+            raise ValueError('Track keys must be unique and ordered')
+        for key in tracks:
+            frame = key['frame']
+            stations = np.asarray(key['stations'], float)
+            image = np.asarray(key['points'], float)
+            if (type(frame) is not int or not 0 <= frame < len(shown) or not shown[frame]
+                    or not key.get('evidence') or stations.ndim != 1 or not len(stations)
+                    or image.shape != (len(stations), 2) or not np.isfinite(image).all()
+                    or not np.isfinite(stations).all() or np.any(np.diff(stations) <= 0)
+                    or stations[0] < 0 or stations[-1] > 1 or np.any((image < 0) | (image > 1))):
+                raise ValueError('Track keys require ordered visible axis stations and image points')
     used = set()
     for name in ('keys', 'review_keys'):
         keys = spec.get(name, [])
@@ -89,6 +108,9 @@ def validate_hypothesis(spec, shown):
                     or not np.isfinite(coords).all() or (coords < 0).any() or (coords > 1).any()
                     or (spline and np.any(np.linalg.norm(np.diff(coords, axis=0), axis=1) < 1e-8))):
                 raise ValueError('Axis points must be normalized and ordered along the visible centerline')
+            span = key.get('visible_span', [0., 1.])
+            if len(span) != 2 or not 0 <= span[0] < span[1] <= 1:
+                raise ValueError('Axis trace needs an ordered visible span')
 
 
 def fit_entity(entity, spec, bundle, ground):
