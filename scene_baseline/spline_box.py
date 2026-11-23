@@ -1,4 +1,4 @@
-"""A constant square section swept along a spatial cubic spline."""
+"""A shared rectangular section swept along a spatial cubic spline."""
 from functools import lru_cache
 
 import numpy as np
@@ -16,6 +16,12 @@ def fit_curve(points):
     return CubicSpline(distance / distance[-1], points, bc_type='natural')
 
 
+def section_dimensions(state):
+    if 'section_size' in state:
+        return np.asarray(state['section_size'], float)
+    return np.full(2, state['side'], dtype=float)
+
+
 def validate(state, n):
     controls = np.asarray(state['controls'], float)
     normal = np.asarray(state['section_reference'], float)
@@ -26,9 +32,10 @@ def validate(state, n):
     if (normal.shape != (n, 3) or not np.isfinite(normal).all()
             or not np.allclose(np.linalg.norm(normal, axis=1), 1.)):
         raise ValueError('Spline box needs a unit section reference per frame')
-    side = state['side']
-    if not np.isfinite(side) or side <= 0 or len(state['state_source']) != n:
-        raise ValueError('Spline box needs a positive section side and a source timeline')
+    section = section_dimensions(state)
+    if (section.shape != (2,) or not np.isfinite(section).all() or np.any(section <= 0)
+            or len(state['state_source']) != n):
+        raise ValueError('Spline box requires two positive section dimensions and a source timeline')
 
 
 def fit_entity(entity, spec, bundle, ground):
@@ -109,6 +116,10 @@ def fit_entity(entity, spec, bundle, ground):
                                  section_reference=normals.tolist(),
                                  side=float(np.median(sizes)), state_source=source.tolist(),
                                  fit_frames=frames.tolist(), section_samples=section_samples)
+    if 'section_ratio' in spec:
+        side = entity['deformation'].pop('side')
+        ratio = np.asarray(spec['section_ratio'])
+        entity['deformation']['section_size'] = (side*ratio/np.sqrt(ratio.prod())).tolist()
     if planar:
         entity['deformation']['ground_normal'] = up.tolist()
     entity.pop('continuous_motion', None)
@@ -147,7 +158,7 @@ def world_mesh(entity, frame):
         first = basis - tangent[0] * (basis @ tangent[0])
     first /= np.linalg.norm(first)
     normal = [first]
-    # Parallel transport keeps square sections perpendicular with minimal twist.
+    # Parallel transport keeps sections perpendicular with minimal twist.
     for previous, current in zip(tangent[:-1], tangent[1:]):
         cross = np.cross(previous, current)
         projection = np.cross(cross, normal[-1])
@@ -157,7 +168,9 @@ def world_mesh(entity, frame):
     normal = np.asarray(normal)
     binormal = np.cross(tangent, normal)
     signs = np.array([[-1, 1], [1, 1], [1, -1], [-1, -1]])
-    ring = centers[:, None] + state['side']/2 * (
-        signs[None, :, 0, None]*normal[:, None] + signs[None, :, 1, None]*binormal[:, None])
+    normal_size, across_size = section_dimensions(state)
+    ring = centers[:, None] + (
+        signs[None, :, 0, None]*normal[:, None]*normal_size/2
+        + signs[None, :, 1, None]*binormal[:, None]*across_size/2)
     pose = np.asarray(entity['entity_to_world'][frame])
     return ring.reshape(-1, 3) @ pose[:3, :3].T + pose[:3, 3], mesh_faces(len(parameter))

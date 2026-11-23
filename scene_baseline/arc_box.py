@@ -60,7 +60,12 @@ def validate_hypothesis(spec, shown):
     if spline:
         section = spec.get('section_width', 0)
         if not np.isfinite(section) or not 0 < section < 1:
-            raise ValueError('Spline box requires a normalized square section width')
+            raise ValueError('Spline box requires a normalized projected section width')
+        if 'section_ratio' in spec:
+            ratio = np.asarray(spec['section_ratio'], float)
+            if (ratio.shape != (2,) or not np.isfinite(ratio).all() or (ratio <= 0).any()
+                    or not spec.get('section_evidence')):
+                raise ValueError('Section ratio requires two positive dimensions and source evidence')
     ratio = np.asarray(spec.get('size_ratio', [1,1,1]), float)
     if not spline and ('size_ratio' not in spec or ratio.shape != (3,) or not np.isfinite(ratio).all() or (ratio <= 0).any()):
         raise ValueError('Arc box requires a positive length, height and width ratio')

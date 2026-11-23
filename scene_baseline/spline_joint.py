@@ -3,7 +3,7 @@ import numpy as np
 import torch
 from scipy.interpolate import CubicSpline
 
-from .spline_box import mesh_faces
+from .spline_box import mesh_faces, section_dimensions
 
 
 def sampling_basis(count):
@@ -13,7 +13,7 @@ def sampling_basis(count):
     return spline(sample), spline(sample, 1)
 
 
-def swept_vertices(controls, reference, side, basis, derivative):
+def swept_vertices(controls, reference, section, basis, derivative):
     centers = basis @ controls
     tangent = torch.nn.functional.normalize(derivative @ controls, dim=-1)
     # A rotation-minimizing frame from a fixed reference is exact for the
@@ -25,8 +25,10 @@ def swept_vertices(controls, reference, side, basis, derivative):
         torch.where(normal.norm(dim=-1, keepdim=True) > 1e-5, normal, fallback), dim=-1)
     across = torch.linalg.cross(tangent, normal)
     signs = controls.new_tensor([[-1,1],[1,1],[1,-1],[-1,-1]])
-    ring = centers[:, :, None] + (side/2)*(
-        signs[:, 0, None]*normal[:, :, None] + signs[:, 1, None]*across[:, :, None])
+    normal_size, across_size = section.unbind()
+    ring = centers[:, :, None] + (
+        signs[:, 0, None]*normal[:, :, None]*normal_size/2
+        + signs[:, 1, None]*across[:, :, None]*across_size/2)
     return ring.flatten(1, 2)
 
 
@@ -66,5 +68,5 @@ def mesh_for_scene(entity, frame):
     points = np.asarray(state['controls'][frame])
     basis, derivative = sampling_basis(len(points))
     vertices = swept_vertices(*(torch.as_tensor(value, dtype=torch.float64) for value in (
-        points[None], [state['section_reference'][frame]], state['side'], basis, derivative)))
+        points[None], [state['section_reference'][frame]], section_dimensions(state), basis, derivative)))
     return vertices[0].numpy() @ pose[:3,:3].T + pose[:3,3], mesh_faces(len(basis))

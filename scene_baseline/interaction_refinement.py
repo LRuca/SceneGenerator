@@ -331,12 +331,14 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                            shown=torch.as_tensor(shown, device=device))
         if is_spline:
             controls = f(deformation['controls']) * size_factor
-            section = f(deformation['side'] * size_factor)
+            section = f(spline_box.section_dimensions(deformation) * size_factor)
+            rectangular = 'section_size' in deformation
+            section_parameters = np.zeros(2) if rectangular else 0.
             local_to_world = f(root[:, :3, :3])
             axial = f(np.linspace(-1., 1., controls.shape[1]))
             # Three smooth modes let the ends move separately in depth.
             modes = torch.stack((axial, axial.square(), axial**3), -1)
-            section_change = torch.nn.Parameter(f(0), requires_grad='root' in adjust)
+            section_change = torch.nn.Parameter(f(section_parameters), requires_grad='root' in adjust)
             axial_depth = torch.nn.Parameter(f(np.zeros((basis.shape[1], 3))), requires_grad='root' in adjust)
             parameters.extend(v for v in (section_change, axial_depth) if v.requires_grad)
             sampling, derivative = spline_joint.sampling_basis(controls.shape[1])
@@ -347,7 +349,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 plane_normal = f(plane_normal)
                 direction = direction - (direction @ plane_normal)[:, None]*plane_normal
             state.update(spline=True, kinds=['spline'], controls=controls, section=section,
-                         plane_normal=plane_normal,
+                         plane_normal=plane_normal, rectangular=rectangular,
                          axial_depth=axial_depth, section_change=section_change,
                          directions=torch.nn.functional.normalize(
                              direction[:, None] @ local_to_world, dim=-1),
@@ -376,7 +378,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
 
     def spline_shape(state, axial_depth, section_change, log_scale):
         offset = (state['basis'] @ axial_depth) @ state['modes'].T
-        controls = state['controls'] + offset[:, :, None]*state['section']*state['directions']
+        controls = state['controls'] + offset[:, :, None]*state['section'].mean()*state['directions']
         return controls*log_scale.exp(), state['section']*(section_change+log_scale).exp()
 
     def matrices():
@@ -554,7 +556,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             projection_error = ((lo-target_lo)/span).square() + ((hi-target_hi)/span).square()
             if s.get('spline'):
                 # Preserve the traced arc via the projected section centers,
-                # allowing the section side to vary in the shared fit.
+                # allowing the section dimensions to vary in the shared fit.
                 rings = uv[:, 0].reshape(n, -1, 4, 2)
                 seed_rings = target[:, 0].reshape(n, -1, 4, 2)
                 center_error = (rings.mean(2)-seed_rings.mean(2))/span
@@ -565,7 +567,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     across = (measured * f([W / H, 1.]) * s['width_normal'][:, None]).sum(-1)
                     observed = s['width_target']
                     section_fit = section_fit + ((across.amax(1)-across.amin(1)-observed)/observed).square().mean()
-                prior = prior + s['section_change'].square() + s['axial_depth'].square().mean()*.05
+                prior = prior + s['section_change'].square().mean() + s['axial_depth'].square().mean()*.05
                 if s['axial_depth'].shape[0] > 2:
                     smooth = smooth + .1*torch.diff(s['axial_depth'], n=2, dim=0).square().mean()
             occupancy = occupancy + (projection_error.mean((1, 2))*shown).sum()/shown.sum().clamp_min(1)
@@ -695,13 +697,16 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             e['parts'][0]['canonical_to_entity'] = part.tolist()
         changes[eid] = dict(max_root_displacement=float(np.linalg.norm(movement, axis=-1).max()), extent_factors=factor.tolist(), shared_scale=float(log_scale.exp()))
         if s.get('spline'):
-            controls, side = spline_shape(s, best[eid]['axial_depth'], best[eid]['section_change'], log_scale)
-            e['deformation'].update(controls=controls.cpu().tolist(), side=float(side),
-                                    joint_sweep=True)
-            changes[eid]['section_side_before'] = float(s['section'])
-            changes[eid]['section_side_after'] = float(side)
+            controls, section = spline_shape(s, best[eid]['axial_depth'], best[eid]['section_change'], log_scale)
+            e['deformation'].update(controls=controls.cpu().tolist(), joint_sweep=True)
+            if s['rectangular']:
+                e['deformation']['section_size'] = section.cpu().tolist()
+            else:
+                e['deformation']['side'] = float(section[0])
+            changes[eid]['section_size_before'] = s['section'].cpu().tolist()
+            changes[eid]['section_size_after'] = section.cpu().tolist()
             changes[eid]['max_local_depth_change'] = float(
-                ((s['basis'] @ best[eid]['axial_depth']) @ s['modes'].T).abs().max()*s['section'])
+                ((s['basis'] @ best[eid]['axial_depth']) @ s['modes'].T).abs().max()*s['section'].mean())
     result['interaction_refinement'] = dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
         scope='Source ray visibility with whole-part image priors and nearest-surface depth order', automatic_acceptance=False)
     passage_reports = []
