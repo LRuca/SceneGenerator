@@ -91,3 +91,5 @@ Agent 查看全片源／有色代理／叠图后决定接受、修正或跳过�
 根位移和尺寸界限属于通用参数化边界，不是视觉验收门限；投影先验不证明隐藏几何正确。拟合报告、原始 prompt 对照和阶段关系都进入 Agent review packet；空间反馈的红线从最终实际 scene 重算，避免根位置修正后仍展示旧投影。Agent 查看整段源／有色代理／叠图决定 accept、一次 revise 或 skip。默认不自动增加解析、换 seed 或下游调用。
 
 连续轴线的 track_keys 使用全段一致的部位顺序和归一化站位。裁切或遮挡的轴线在 keys 内声明 visible_span，独立观测只填看得见的站位。length_mode=fixed 适用于近似保长的轴线，至少提供一条完整参考。可伸缩占位沿用 variable。拟合自由度 root、axis_shape、section_size 分别控制位置、弯曲、截面。审核同一原始初始化产生的候选，回看整段的速度、伸缩、首次入画和相邻时刻的前后关系。
+
+固定障碍物的经过事件在已有 phase 内用可选的 `passage_events` 表示。每条指定 subject、object、object_part、沿障碍物局部坐标的有向 axis、经过侧 side 和证据说明。side 支持 near、far、above、unknown。crossings 按经过顺序列出 part 和帧区间 frames。扫掠体用 station，刚体部件可用局部 anchor。只有原片证实双方在该区域重叠时，才给具名部件的 occludes 设置 require_overlap。报告记录实际经过时刻与侧别。审核结合整段播放、留出帧和实体间距。

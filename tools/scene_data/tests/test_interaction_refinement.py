@@ -56,6 +56,32 @@ class InteractionTests(unittest.TestCase):
         torch.testing.assert_close(owner.grad[1:], torch.zeros(3))
         torch.testing.assert_close(other.grad, -owner.grad)
 
+    def test_passage_penalizes_missing_crossing_and_wrong_side(self):
+        import torch
+        from scene_baseline.passage_events import crossing_terms, crossing_report
+
+        progress = torch.tensor([-1., -.2, .8])
+        side = torch.full_like(progress, 1.5)
+        valid, _ = crossing_terms(progress, side, 10, 1)
+        wrong, _ = crossing_terms(progress, -side, 10, 1)
+        missing, _ = crossing_terms(progress-2, side, 10, 1)
+        self.assertGreater(float(wrong), float(valid))
+        self.assertGreater(float(missing), float(valid))
+        hit, = crossing_report(progress, side, 10, 1)
+        self.assertAlmostEqual(hit['frame'], 11.2, places=5)
+        self.assertTrue(hit['side_matches'])
+
+    def test_swept_station_detects_collision_off_the_frame_midpoint(self):
+        import torch
+        from scene_baseline.passage_events import swept_segment_depth
+
+        first = torch.tensor([[-1., 0., 0.]])
+        last = torch.tensor([[5., 0., 0.]])
+        miss = torch.tensor([[0., .7, 0.]])
+        for kind in ('box', 'cylinder', 'sphere'):
+            self.assertGreater(float(swept_segment_depth(first, last, kind)), 0.)
+            self.assertLessEqual(float(swept_segment_depth(first+miss, last+miss, kind)), 0.)
+
     def test_traversal_preserves_identity_and_crosses_at_the_observed_key(self):
         from scene_baseline.interaction_refinement import seed_traversal
 

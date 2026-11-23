@@ -709,6 +709,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         values = torch.stack(losses)
         return values.mean()+values.amax()
 
+    def part_index(eid, name):
+        for index, part in enumerate(entities[eid]['parts']):
+            if part['id'] == name:
+                return index
+        raise ValueError(f'Unknown passage part {eid}/{name}')
+
     route_events = []
     passage_pairs = set()
     for group in groups:
@@ -717,12 +723,6 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 subject, obstacle = event['subject'], event['object']
                 if not states[obstacle]['static']:
                     raise ValueError('Passage obstacle must be stationary')
-                def part_index(eid, name):
-                    for index, part in enumerate(entities[eid]['parts']):
-                        if part['id'] == name:
-                            return index
-                    raise ValueError(f'Unknown passage part {eid}/{name}')
-
                 index = part_index(obstacle, event['object_part'])
                 part = initial[obstacle][0,index]
                 origin = part[:3,3]
@@ -1085,7 +1085,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         for rel, selectors, target in local_targets:
             frames, _, _, valid = target
             row = {key: rel[key] for key in ('subject', 'object', 'subject_part', 'object_part',
-                                            'subject_span', 'object_span', 'evidence_frames') if key in rel}
+                                            'subject_span', 'object_span', 'evidence_frames', 'require_overlap') if key in rel}
             row['sampled_frames'] = frames.tolist()
             for name, geometry in [('before', initial), ('after', fitted)]:
                 if not len(frames):
@@ -1121,7 +1121,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         history=history, changes=changes, best_loss=best_loss, passages=passage_reports, foreground=foreground_reports,
         visibility_subjects=sorted(targets), local_occlusion=local_reports, passage_events=route_reports,
         weights=dict(whole_part_relative_projection=25, source_visibility=2, ownership_regression=4,
-                     ray_depth_order=10, local_source_visibility=2, local_ray_depth_order=10, section_fit=4, foreground=40, above=10, support=10, minimum_change=.1, temporal=.2),
+                     ray_depth_order=10, local_source_visibility=2, local_ray_depth_order=10, passage=8, bilateral_overlap=8, swept_clearance=6, section_fit=4, foreground=40, above=10, support=10, minimum_change=.1, temporal=.2),
         scope='Agent relations remain hypotheses; fixed visible source pixels; part-relative projection prior preserves small/distant objects; no contact/ownership event inferred from omitted arms',
         metrics_role='advisory_only', automatic_acceptance=False))
     return p/'scene.json'
