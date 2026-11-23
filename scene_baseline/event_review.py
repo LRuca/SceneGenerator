@@ -139,9 +139,26 @@ def review(scene_path, groups, spatial, out, width=160):
         for phase in group['phases']:
             rows.extend(crossing(window, event) for window, event in observed_events(phase))
             for relation in phase.get('relations', []):
-                if relation['kind'] not in ('occludes', 'in_front_of', 'above'):
+                kind = relation['kind']
+                if kind == 'visible':
+                    eid = relation['subject']
+                    rows.append(dict(kind=kind, event=relation,
+                                     frames=[dict(frame=t, visible_pixels=int(visible(t)[eid].sum()))
+                                             for t in relation['evidence_frames']]))
                     continue
-                row = dict(kind=relation['kind'], event=relation,
+                if kind == 'traverses':
+                    passage = scene['passages'][relation['object']]
+                    roots = np.asarray(entities[relation['subject']]['entity_to_world'])
+                    frames = [key['frame'] for key in relation['keys']]
+                    relative = (roots[frames,:3,3]-passage['origin'])/passage['width']
+                    rows.append(dict(kind=kind, event=relation,
+                        frames=[dict(frame=t, signed_distance=float(distance), lateral_offset=float(lateral))
+                                for t, distance, lateral in zip(frames, relative@passage['inward'],
+                                                               relative@passage['right'])]))
+                    continue
+                if kind not in ('occludes', 'in_front_of', 'above'):
+                    continue
+                row = dict(kind=kind, event=relation,
                            frames=[relation_at(t, relation) for t in relation['evidence_frames']])
                 if relation['kind'] == 'in_front_of' or relation.get('nonpenetrating'):
                     first, last = phase['frames']
