@@ -626,16 +626,36 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 else:
                     relations.append((rel, gate))
     wall_constraints = []
-    for (first, last), rel in foreground:
+    def add_foreground(rel, gate, basis, center, orientation=1.):
         subject, wall = rel['subject'], rel['object']
-        gate = torch.arange(n, device=device)
-        active = (gate >= first) & (gate <= last) & states[subject]['shown'] & states[wall]['shown']
-        if not active.any():
+        active = gate & states[subject]['shown'] & states[wall]['shown']
+        if active.any():
+            side = torch.where((camera_origins-center) @ basis[:, 2] >= 0, 1., -1.)
+            wall_constraints.append((rel, active, basis, side*orientation))
+
+    for (first, last), rel in foreground:
+        frames = torch.arange(n, device=device)
+        pose = np.asarray(entities[rel['object']]['entity_to_world'][0])
+        add_foreground(rel, (frames >= first) & (frames <= last),
+                       f(pose[:3,:3]), f(pose[:3,3]))
+
+    # A projected overlap with a static solid can have an observed depth order
+    # while still intersecting it. Reuse the structural separation inequality
+    # with the side of the observed occlusion, including the obstacle's thickness.
+    for rel, gate in relations:
+        if not rel.get('nonpenetrating'):
             continue
-        pose = np.asarray(entities[wall]['entity_to_world'][0])
-        basis, center = f(pose[:3, :3]), f(pose[:3, 3])
-        side = torch.where((camera_origins-center) @ basis[:, 2] >= 0, 1., -1.)
-        wall_constraints.append((rel, active, basis, side))
+        for body, solid, order in ((rel['subject'], rel['object'], 1.),
+                                   (rel['object'], rel['subject'], -1.)):
+            if states[body]['static'] or not states[solid]['static'] or 'root' not in freedoms.get(body, []):
+                continue
+            pose = states[solid]['root'][0]
+            basis, center = pose[:3,:3], pose[:3,3]
+            gaze = camera_origins[gate].mean(0)-center
+            tangent = gaze-(gaze@up)*up
+            axis = int(((tangent@basis).abs()*(1-(up@basis).abs())).argmax())
+            separation_basis = basis[:, [(axis+1)%3,(axis+2)%3,axis]]
+            add_foreground(dict(rel, subject=body, object=solid), gate, separation_basis, center, order)
 
     def wall_clearance(allmat, rel, basis, side):
         subject = vertices(allmat[rel['subject']]) @ basis

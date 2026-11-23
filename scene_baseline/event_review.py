@@ -162,9 +162,16 @@ def review(scene_path, groups, spatial, out, width=160):
                     mask = visible(t)[eid]
                     limits = interval(mask, axis)
                     source = item['visible_box']
-                    samples.append(dict(frame=t, source_box=source, visible_pixels=int(mask.sum()),
-                        edge_distance_pixels=None if limits is None else
-                        int(limits[0] if side < 0 else extent-limits[1])))
+                    sample = dict(frame=t, source_box=source, visible_pixels=int(mask.sum()))
+                    if event['cause'] == 'frame_edge':
+                        sample['edge_distance_pixels'] = (None if limits is None else
+                            int(limits[0] if side < 0 else extent-limits[1]))
+                    else:
+                        blocker = np.isfinite(depth(t, parts(t, event['occluder'])))
+                        blocked_edge = interval(blocker, axis)
+                        sample['occluder_axis_interval'] = blocked_edge
+                        sample['proxy_visible_axis_interval'] = limits
+                    samples.append(sample)
                 rows.append(dict(kind=name, entity=eid, event=event, frames=samples))
 
     candidates = []
