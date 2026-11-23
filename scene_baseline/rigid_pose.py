@@ -52,7 +52,10 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown):
     scene_scale = np.median(np.linalg.norm(centers[shown] - a['c2w'][shown, :3, 3], axis=1))
     local = [np.asarray([p['local'] for p in key['points']]) for key in keys]
     pixels = [np.asarray([p['uv'] for p in key['points']]) * [w, h] - .5 for key in keys]
-    corners = np.array(list(itertools.product([-.5, .5], repeat=3)))
+    unit_corners = np.array(list(itertools.product([-.5, .5], repeat=3)))
+    parts = spec.get('parts', [])
+    corners = (np.concatenate([np.asarray(part['center']) + unit_corners*np.asarray(part['size'])
+                               for part in parts]) if parts else unit_corners)
     size0 = np.asarray(size)
     if 'size_ratio' in spec:
         ratio = np.asarray(spec['size_ratio'])
