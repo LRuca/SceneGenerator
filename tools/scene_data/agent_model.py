@@ -46,6 +46,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         wall_ids.update(p['id'] for p in solids if p['role'] == 'wall')
         entity_ids.update(p['id'] for p in solids)
         entity_ids.update(p['entity'] for p in structure.get('shapes', []))
+    passage_phases = []
     if interaction_hypotheses:
         supplied=Path(interaction_hypotheses).read_bytes();saved_interactions=out/'interaction_hypotheses.json'
         if saved_interactions.exists() and saved_interactions.read_bytes()!=supplied:
@@ -54,8 +55,10 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         # Validate source/prompt bindings before constructing or fitting a scene.
         from scene_baseline.interaction_refinement import validate
         metadata=json.loads((run_dir/'run.json').read_text())
-        validate(json.loads(supplied),out/'recipe.json',run_dir/'rgb.mp4',run_dir/'geometry/manifest.json',
+        groups = validate(json.loads(supplied),out/'recipe.json',run_dir/'rgb.mp4',run_dir/'geometry/manifest.json',
                  entity_ids,metadata['frames'],passage_ids,wall_ids)
+        passage_phases = [(phase['frames'], event) for group in groups for phase in group['phases']
+                          for event in phase.get('passage_events', [])]
     # A unique track is needed to construct a candidate, but its duration does
     # not decide semantic quality. Missing identity is handed to the agent.
     spatial = {}
@@ -124,6 +127,9 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if joint_bends:
         from scene_baseline.arc_box import fit_scene
         structural = fit_scene(structural, joint_bends, out/'initial_bend', initialize_only=True)
+    if passage_phases:
+        from scene_baseline.passage_views import export as export_passage_views
+        export_passage_views(structural, passage_phases, out/'passage_initial')
     if interaction_hypotheses:
         from scene_baseline.interaction_refinement import refine
         refine(structural,saved_interactions,out/'recipe.json',run_dir/'rgb.mp4',fit_dir,steps=FIT_STEPS)
@@ -151,6 +157,8 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if structure_hypotheses:
         from scene_baseline.structure_refinement import feedback as structure_feedback
         structure_feedback(out/'fit/scene.json',out/'structure/report.json',out/'structure_feedback')
+    if passage_phases:
+        export_passage_views(out/'fit/scene.json', passage_phases, out/'passage_final', structural)
     review(source,out/'fit/scene.json',out/'review')
     evaluate(out/'fit/scene.json',out/'components.json')
     run(GF,'-m','scene_baseline.render_proxy','--scene',out/'fit/scene.json','--out',out/'render','--width',256)

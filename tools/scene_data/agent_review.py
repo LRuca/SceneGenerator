@@ -97,6 +97,11 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'spatial_preview':out/'spatial_feedback/contact.jpg',
     }.items():
         if path.is_file():evidence[name]=ref(path)
+    for stage in ('initial', 'final'):
+        for name in ('views.mp4', 'contact.jpg', 'manifest.json'):
+            path = out/('passage_'+stage)/name
+            if path.is_file():
+                evidence['passage_'+stage+'/'+name] = ref(path)
     sam=source_dir/'sam'
     for path in sorted(sam.rglob('*')) if sam.is_dir() else []:
         if path.is_file() and path.suffix in ('.jpg','.png','.json'):

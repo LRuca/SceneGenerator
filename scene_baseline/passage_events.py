@@ -25,6 +25,12 @@ def validate(events, start, end, members, entity_ids):
                     or (station is not None and (type(station) not in (float,int) or not 0 <= station <= 1))
                     or not crossing.get('part')):
                 raise ValueError('Crossing needs a named location and a valid time window')
+        for guide in event.get('path_sides', []):
+            if (type(guide.get('frame')) is not int or not start <= guide['frame'] <= end
+                    or type(guide.get('crossing')) is not int or not 0 <= guide['crossing'] < len(crossings)
+                    or guide.get('side') not in ('near', 'far') or not guide.get('evidence')
+                    or event['side'] not in ('near', 'far', 'unknown')):
+                raise ValueError('Path side needs a phase frame, crossing index, horizontal side and evidence')
         for previous, following in zip(crossings, crossings[1:]):
             if previous['frames'][0] >= following['frames'][1]:
                 raise ValueError('Crossing windows contradict the declared order')

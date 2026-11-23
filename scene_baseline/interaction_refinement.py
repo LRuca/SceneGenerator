@@ -753,7 +753,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                         raise ValueError('Only a continuous sweep uses a normalized station')
                     first, last = item['frames']
                     locations.append((part_id, item.get('station'), f(item.get('anchor', [0,0,0])), first, last))
-                route_events.append((event, origin, direction, lateral, radius.clamp_min(1e-5), sign, locations))
+                route_events.append((event, origin, direction, lateral, radius.clamp_min(1e-5), sign, near_sign, locations))
                 solid_pairs.add((subject,obstacle))
                 passage_pairs.add((subject,obstacle))
 
@@ -767,7 +767,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
 
     def route_error(geometry, reports=None):
         losses = []
-        for event, origin, direction, lateral, radius, sign, locations in route_events:
+        for event, origin, direction, lateral, radius, sign, near_sign, locations in route_events:
             matrix = geometry[event['subject']]
             crossings = []
             estimates = []
@@ -781,8 +781,21 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     crossings.append(passage_events.crossing_report(progress, side, first, sign))
             if len(estimates)>1:
                 losses.append(torch.relu(.15-torch.stack(estimates).diff()).square().mean())
+            guide_reports = []
+            for guide in event.get('path_sides', []):
+                part, station, anchor, _, _ = locations[guide['crossing']]
+                point = route_points(matrix, part, station, anchor)[guide['frame']]
+                guide_origin = origin
+                if 'object_part' in guide:
+                    index = part_index(event['object'], guide['object_part'])
+                    guide_origin = initial[event['object']][0,index,:3,3]
+                expected = near_sign if guide['side'] == 'near' else -near_sign
+                signed_distance = (point-guide_origin) @ lateral * expected
+                losses.append(torch.relu(.5-signed_distance/radius).square())
+                if reports is not None:
+                    guide_reports.append(dict(**guide, signed_distance=float(signed_distance)))
             if reports is not None:
-                reports.append(dict(event=event, crossings=crossings))
+                reports.append(dict(event=event, crossings=crossings, path_sides=guide_reports))
         return torch.stack(losses).mean() if losses else next(iter(geometry.values())).sum()*0
 
     initial_ownership_loss = {}
