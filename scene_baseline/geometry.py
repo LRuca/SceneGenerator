@@ -53,6 +53,8 @@ def scene_parts(scene,t):
             from .arc_box import SCHEMA as ARC_BOX
             if e["deformation"]["schema"] == ARC_BOX:
                 from .arc_box import world_mesh
+            elif e["deformation"]["schema"] == "scene_baseline.spline_box.v1":
+                from .spline_box import world_mesh
             else:
                 from .cage_v4 import world_mesh
             vertices,faces=world_mesh(e,t)

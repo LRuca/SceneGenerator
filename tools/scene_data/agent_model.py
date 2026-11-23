@@ -135,7 +135,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         fit_scene(base, {entity['id']: entity for entity in spatial['entities']}, out/'bend_feedback')
         (out/'fit').mkdir()
         (out/'fit/scene.json').write_bytes((out/'bend_feedback/scene.json').read_bytes())
-        result['axis_bend_policy'] = 'source_axis_keys_with_same_pose_straight_review'
+        result['axis_bend_policy'] = 'source_bound_curve_with_same_pose_straight_review'
     if structure_hypotheses:
         from scene_baseline.structure_refinement import feedback as structure_feedback
         structure_feedback(out/'fit/scene.json',out/'structure/report.json',out/'structure_feedback')

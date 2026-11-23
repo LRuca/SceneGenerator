@@ -54,8 +54,15 @@ def validate(state, frames):
 def validate_hypothesis(spec, shown):
     if spec.get('plane') not in ('ground', 'view') or not spec.get('evidence') or not spec.get('expected_change'):
         raise ValueError('Arc box needs a bend plane, source evidence and an expected visual change')
-    ratio = np.asarray(spec.get('size_ratio'), float)
-    if ratio.shape != (3,) or not np.isfinite(ratio).all() or (ratio <= 0).any():
+    spline = spec.get('model', 'arc') == 'spline'
+    if spec.get('model', 'arc') not in ('arc', 'spline'):
+        raise ValueError('Unknown axis bend model')
+    if spline:
+        section = spec.get('section_width', 0)
+        if not np.isfinite(section) or not 0 < section < 1:
+            raise ValueError('Spline box requires a normalized square section width')
+    ratio = np.asarray(spec.get('size_ratio', [1,1,1]), float)
+    if not spline and ('size_ratio' not in spec or ratio.shape != (3,) or not np.isfinite(ratio).all() or (ratio <= 0).any()):
         raise ValueError('Arc box requires a positive length, height and width ratio')
     used = set()
     for name in ('keys', 'review_keys'):
@@ -69,8 +76,12 @@ def validate_hypothesis(spec, shown):
             if type(frame) is not int or not 0 <= frame < len(shown) or not shown[frame] or not key.get('evidence'):
                 raise ValueError('Arc box key requires visible source evidence')
             coords = np.asarray(key['axis'], float)
-            if coords.shape != (3, 2) or not np.isfinite(coords).all() or (coords < 0).any() or (coords > 1).any():
-                raise ValueError('Arc box axis requires normalized rear, middle and front pixels')
+            minimum = 4 if spline else 3
+            if (coords.ndim != 2 or coords.shape[1] != 2 or len(coords) < minimum
+                    or (not spline and len(coords) != 3)
+                    or not np.isfinite(coords).all() or (coords < 0).any() or (coords > 1).any()
+                    or (spline and np.any(np.linalg.norm(np.diff(coords, axis=0), axis=1) < 1e-8))):
+                raise ValueError('Axis points must be normalized and ordered along the visible centerline')
 
 
 def fit_entity(entity, spec, bundle, ground):
@@ -192,7 +203,7 @@ def render_review(scene, straight, report, bundle, path):
         for column, (name, image) in enumerate([
             ('Source', rgb),
             ('Straight', Image.fromarray(mesh_preview(scene_parts(straight,frame),intrinsics,camera,width,height))),
-            ('Arc', Image.fromarray(mesh_preview(scene_parts(scene,frame),intrinsics,camera,width,height))),
+            ('Fitted curve', Image.fromarray(mesh_preview(scene_parts(scene,frame),intrinsics,camera,width,height))),
         ]):
             board.paste(image, (column*width, top+22))
             ImageDraw.Draw(board).text((column*width+4,top+4), f'{name} f{frame}', fill='white')
@@ -201,6 +212,7 @@ def render_review(scene, straight, report, bundle, path):
 
 def fit_scene(scene_path, spatial, output):
     from .scene import load_scene, validate_scene
+    from . import spline_box
     from .temporal_occupancy import project
     scene, _, bundle = load_scene(scene_path)
     n, h, w = bundle['depth'].shape
@@ -211,7 +223,8 @@ def fit_scene(scene_path, spatial, output):
             if (entity['motion'] != 'rigid' or len(entity['parts']) != 1
                     or entity['parts'][0]['kind'] != 'box'):
                 raise ValueError('Axis bend needs one moving box as its initial occupancy')
-            fit_entity(entity, hypothesis, bundle, scene['ground_normal'])
+            fitter = spline_box.fit_entity if hypothesis.get('model') == 'spline' else fit_entity
+            fitter(entity, hypothesis, bundle, scene['ground_normal'])
             report[entity['id']] = {'hypothesis': hypothesis, 'review_frames': []}
     if not report:
         return
@@ -219,8 +232,13 @@ def fit_scene(scene_path, spatial, output):
     straight = copy.deepcopy(scene)
     for entity in straight['entities']:
         if entity['id'] in report:
-            entity['deformation']['bend_radians'] = [0.] * n
+            state = entity['deformation']
+            if state['schema'] == spline_box.SCHEMA:
+                state['controls'] = [spline_box.straight_controls(points).tolist() for points in state['controls']]
+            else:
+                state['bend_radians'] = [0.] * n
     by_id = {entity['id']: entity for entity in scene['entities']}
+    straight_by_id = {entity['id']: entity for entity in straight['entities']}
     for eid, item in report.items():
         entity = by_id[eid]
         state = entity['deformation']
@@ -230,11 +248,19 @@ def fit_scene(scene_path, spatial, output):
             pose = np.asarray(entity['entity_to_world'][t])
             target = np.asarray(key['axis']) * [w, h] - .5
             row = dict(frame=t, evidence=key['evidence'])
-            for label, bend in [('arc', state['bend_radians'][t]), ('straight', 0.)]:
-                local = axis_points(state['size'][0], bend, [-.5, 0., .5])
+            for label, variant in [('fitted', state), ('straight', straight_by_id[eid]['deformation'])]:
+                if state['schema'] == spline_box.SCHEMA:
+                    local = spline_box.fit_curve(np.asarray(variant['controls'][t]))(np.linspace(0,1,200))
+                else:
+                    label = 'arc' if label == 'fitted' else label
+                    local = axis_points(variant['size'][0], variant['bend_radians'][t], [-.5, 0., .5])
                 uv = project((local @ pose[:3, :3].T + pose[:3, 3])[None], a)[0]
                 row[label+'_axis_uv'] = ((uv+.5)/[w,h]).tolist()
-                row[label+'_axis_error_px'] = float(np.linalg.norm(uv-target, axis=1).mean())
+                if state['schema'] == spline_box.SCHEMA:
+                    distances = np.linalg.norm(uv[:, None] - target, axis=-1)
+                    row[label+'_axis_error_px'] = float(distances.min(axis=0).mean())
+                else:
+                    row[label+'_axis_error_px'] = float(np.linalg.norm(uv-target, axis=1).mean())
             item['review_frames'].append(row)
     destination = new_run(output)
     write_json(destination/'scene.json', scene)
