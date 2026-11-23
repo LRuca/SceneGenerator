@@ -69,7 +69,7 @@ def export(scene_path, phases, out, comparison_scene=None):
                              codec='libx264',pixelformat='yuv420p',macro_block_size=1) as writer:
         for t, frame in enumerate(frames):
             row = Image.new('RGB',(3*width,height),'#19232d')
-            image = Image.fromarray(bundle['rgb'][t])
+            image = Image.fromarray((bundle['rgb'][t]*255).clip(0,255).astype(np.uint8))
             image.thumbnail((width,height-26))
             row.paste(image,((width-image.width)//2,24))
             ImageDraw.Draw(row).text((9,8),f'Source | frame {t:02d}',fill='white')
