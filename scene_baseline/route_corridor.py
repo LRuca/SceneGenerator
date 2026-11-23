@@ -21,7 +21,10 @@ def seed_path(start, finish, gates, size):
     x = np.r_[start, gates[:, 0], finish]
     # These are seed waypoints. Fitting can move laterally while preserving the chosen side.
     y = np.r_[gates[0, 1], gates[:, 1], gates[-1, 1]]
-    sample = np.unique(np.r_[np.linspace(start, finish, max(128, 24*len(x))), x])
+    dense = np.linspace(start, finish, max(128, 24*len(x)))
+    # Retain exact gate coordinates when a uniform sample nearly coincides.
+    keep = np.abs(dense[:,None]-x).min(axis=1) > (finish-start)*1e-5
+    sample = np.sort(np.r_[dense[keep], x])
     baseline = PchipInterpolator(x, y)(sample)
     interval = np.minimum(np.diff(x, prepend=-np.inf), np.diff(x, append=np.inf))
     span = np.minimum(interval, 3*size).clip(size*.25)
