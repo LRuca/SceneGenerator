@@ -344,7 +344,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             state.update(spline=True, kinds=['spline'], controls=controls, section=section,
                          axial_depth=axial_depth, section_change=section_change,
                          directions=torch.nn.functional.normalize(
-                             (root[:, :3, 3] - camera_origins)[:, None] @ local_to_world, dim=-1),
+                             (state["root"][:, :3, 3] - camera_origins)[:, None] @ local_to_world, dim=-1),
                          section_reference=f(deformation['section_reference']), modes=modes,
                          sampling=f(sampling), derivative=f(derivative),
                          faces=torch.as_tensor(spline_box.mesh_faces(len(sampling)).copy(), device=device),
