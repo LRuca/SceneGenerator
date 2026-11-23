@@ -82,6 +82,32 @@ class InteractionTests(unittest.TestCase):
             self.assertGreater(float(swept_segment_depth(first, last, kind)), 0.)
             self.assertLessEqual(float(swept_segment_depth(first+miss, last+miss, kind)), 0.)
 
+    def test_corridor_requires_observed_landmarks_and_follows_the_path_between_frames(self):
+        import torch
+        from scene_baseline.passage_events import validate as validate_passages
+        from scene_baseline.route_corridor import evaluate_sweep, seed_path
+
+        event = dict(subject='sweep', object='obstacles', object_part='post',
+                     axis='x', side='near', evidence='The front passes on the near side.',
+                     corridor=[dict(object_part='post', side='near', evidence='Source frame')],
+                     crossings=[dict(part='occupancy', landmark='front', frames=[0, 2])])
+        validate_passages([event], 0, 2, {'sweep': ['root']}, {'sweep', 'obstacles'})
+        del event['crossings'][0]['landmark']
+        event['crossings'][0]['station'] = 1.
+        with self.assertRaisesRegex(ValueError, 'named sweep landmarks'):
+            validate_passages([event], 0, 2, {'sweep': ['root']}, {'sweep', 'obstacles'})
+
+        x, _, _ = seed_path(-1., 1., np.array([[-1.+2/127+1e-8, .5]]), .1)
+        self.assertTrue((np.diff(x.astype('float32')) > 0).all())
+        # Endpoints lie on y=0. Interpolation must reach the route's waypoint,
+        # which clears the obstacle where the endpoint chord would cross it.
+        distance = np.sqrt(2.)
+        route = dict(points=[[-1.,0.,0.],[0.,1.,0.],[1.,0.,0.]],
+                     progress=[0.,2*distance],times_s=[0.,1.],length=.2)
+        centers = evaluate_sweep(route,.5,3)
+        torch.testing.assert_close(centers[1], torch.tensor([0.,1.,0.],dtype=centers.dtype))
+        self.assertGreater(float(centers[:,1].min()), .9)
+
     def test_traversal_preserves_identity_and_crosses_at_the_observed_key(self):
         from scene_baseline.interaction_refinement import seed_traversal
 
