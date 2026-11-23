@@ -77,3 +77,17 @@ def sample_progress(raw, initial, scale):
     initial_logits = minimum_seed + torch.log(-torch.expm1(-minimum_seed))
     increments = scale*torch.nn.functional.softplus(initial_logits+2*raw[1:])
     return initial[0]+raw[0]*scale+torch.cat((raw.new_zeros(1),increments.cumsum(0)))
+
+
+def sweep_controls(path, arc, progress, length, count):
+    """Sample the occupied portion of the same route at any source time."""
+    stations = torch.linspace(-.5,.5,count,device=path.device,dtype=path.dtype)
+    return interpolate_progress(progress[...,None]+length*stations,arc,path)
+
+
+def evaluate_sweep(route, time, count):
+    """Evaluate the stored path at a source time, including between frames."""
+    path = torch.as_tensor(route['points'],dtype=torch.float64)
+    arc = torch.cat((path.new_zeros(1),path.diff(dim=0).norm(dim=-1).cumsum(0)))
+    progress = path.new_tensor(np.interp(time,route['times_s'],route['progress']))
+    return sweep_controls(path,arc,progress,route['length'],count)

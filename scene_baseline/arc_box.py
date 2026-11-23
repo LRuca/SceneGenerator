@@ -284,6 +284,7 @@ def fit_scene(scene_path, spatial, output, *, initialize_only=False, report_only
         if entity['id'] in report:
             state = entity['deformation']
             if state['schema'] == spline_box.SCHEMA:
+                state.pop('route',None)
                 state['controls'] = [spline_box.straight_controls(points).tolist() for points in state['controls']]
             else:
                 state['bend_radians'] = [0.] * n

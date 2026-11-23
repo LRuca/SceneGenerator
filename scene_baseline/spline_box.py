@@ -36,6 +36,21 @@ def validate(state, n):
     if (section.shape != (2,) or not np.isfinite(section).all() or np.any(section <= 0)
             or len(state['state_source']) != n):
         raise ValueError('Spline box requires two positive section dimensions and a source timeline')
+    if 'route' in state:
+        route = state['route']
+        points = np.asarray(route['points'],float)
+        progress = np.asarray(route['progress'],float)
+        times = np.asarray(route['times_s'],float)
+        normal = np.asarray(state.get('ground_normal'),float)
+        length = route['length']
+        if (points.ndim != 2 or points.shape[1] != 3 or len(points) < 2
+                or not np.isfinite(points).all() or np.any(np.linalg.norm(np.diff(points,axis=0),axis=1) <= 0)
+                or progress.shape != (n,) or not np.isfinite(progress).all() or np.any(np.diff(progress) < 0)
+                or times.shape != (n,) or not np.isfinite(times).all() or np.any(np.diff(times) <= 0)
+                or normal.shape != (3,) or not np.isclose(np.linalg.norm(normal),1.)
+                or not np.isfinite(length) or length <= 0 or not state.get('joint_sweep')):
+            raise ValueError('A continuous sweep requires a valid planar route and monotone timeline')
+
 
 
 def fit_entity(entity, spec, bundle, ground):

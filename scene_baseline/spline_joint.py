@@ -64,9 +64,23 @@ def ray_hits(mesh, faces, origin, direction, smoothing):
 
 def mesh_for_scene(entity, frame):
     state = entity['deformation']
+    if 'route' in state:
+        return mesh_at_time(entity,state['route']['times_s'][frame])
     pose = np.asarray(entity['entity_to_world'][frame])
     points = np.asarray(state['controls'][frame])
     basis, derivative = sampling_basis(len(points))
     vertices = swept_vertices(*(torch.as_tensor(value, dtype=torch.float64) for value in (
         points[None], [state['section_reference'][frame]], section_dimensions(state), basis, derivative)))
     return vertices[0].numpy() @ pose[:3,:3].T + pose[:3,3], mesh_faces(len(basis))
+
+
+def mesh_at_time(entity, time):
+    """Evaluate corridor geometry at a fractional time along its continuous route."""
+    from .route_corridor import evaluate_sweep
+    state = entity['deformation']
+    control_count = len(state['controls'][0])
+    points = evaluate_sweep(state['route'],time,control_count)
+    basis, derivative = sampling_basis(control_count)
+    vertices = swept_vertices(*(torch.as_tensor(value,dtype=torch.float64) for value in
+        (points[None], [state['ground_normal']], section_dimensions(state), basis, derivative)))
+    return vertices[0].numpy(), mesh_faces(len(basis))

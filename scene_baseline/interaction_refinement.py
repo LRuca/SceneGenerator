@@ -508,12 +508,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         if len(frames) != n:
             lookup = np.searchsorted(frames, np.arange(n)).clip(0,len(frames)-1)
             progress = progress[lookup]
-        stations = torch.linspace(-.5,.5,state['controls'].shape[1],device=device)
-        planar = route_corridor.interpolate_progress(progress[:,None]+length*stations,arc,path2d)
-        controls = (route['origin'] + planar[...,0,None]*route['forward']
-                    + planar[...,1,None]*route['lateral']
-                    + (route['height']+width*route['lift'])*up)
-        return controls, path2d
+        path = (route['origin'] + path2d[...,0,None]*route['forward']
+                + path2d[...,1,None]*route['lateral']
+                + (route['height']+width*route['lift'])*up)
+        controls = route_corridor.sweep_controls(path,arc,progress,length,state['controls'].shape[1])
+        return controls, path2d, path, progress, length
 
     def fitted_root(state, delta, log_scale):
         root = state['root'].clone()
@@ -824,6 +823,9 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     depth = torch.minimum(.5-local[...,1].abs(), .5-local[...,[0,2]].norm(dim=-1))
                 else:
                     depth = .5-local.norm(dim=-1)
+                if body in corridor_specs:
+                    losses.append(depth.clamp_min(0).amax(1).square()*shown)
+                    continue
                 if (body,solid) in passage_pairs:
                     swept_depth = passage_events.swept_segment_depth(local[:-1],local[1:],kind)
                 else:
@@ -948,7 +950,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         for eid in corridor_specs:
             state = states[eid]
             data = state['corridor']
-            _, path = corridor_controls(state)
+            _, path, _, _, _ = corridor_controls(state)
             width = state['section'][1]*(state['section_change'].expand(2)[1]).exp()
             margin = data['radius']+width/2
             distances = route_corridor.polyline_distance_to_disks(path,data['disks']).amin(0)
@@ -1199,7 +1201,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     history = []
     best = None
     best_loss = float('inf')
-    best_key = (True, True, float('inf'), float('inf'), float('inf'))
+    best_key = (True, True, float('inf'), True, float('inf'), float('inf'))
     best_source = []
     best_path = {}
     fit_steps = steps - (min(20, steps//5) if route_events and not corridor_specs else 0)
@@ -1224,7 +1226,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         decisive_error = max((float(item) for item in witnesses), default=0.)
         collision = float(pieces['corridor'].detach())
         key = (violation > 0, decisive_error > 0, decisive_error,
-               violation + collision, value)
+               collision > 1e-8, violation + collision, value)
         if key < best_key:
             best_key = key
             best_loss = value
@@ -1282,7 +1284,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         if s.get('spline'):
             controls, section = spline_shape(s, best[eid]['axial_depth'], best[eid]['section_change'], log_scale)
             if eid in best_path:
-                world = corridor_controls(s)[0].detach()
+                world, _, path, progress, length = corridor_controls(s)
+                world = world.detach()
+                e['deformation']['route'] = dict(
+                    points=path.detach().tolist(), progress=progress.detach().tolist(),
+                    times_s=np.asarray(a.get('times_s',np.arange(n)),float).tolist(),
+                    length=float(length.detach()))
                 root[:,:3,3] = world[:,world.shape[1]//2].cpu().numpy()
                 e['entity_to_world'] = root.tolist()
                 local_rotation = f(root[:,:3,:3])
