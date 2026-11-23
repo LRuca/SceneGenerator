@@ -7,7 +7,7 @@ def validate(events, start, end, members, entity_ids):
         subject, obstacle = event.get('subject'), event.get('object')
         if (subject not in members or obstacle not in entity_ids or obstacle == subject
                 or not event.get('object_part') or event.get('axis') not in ('x','-x','y','-y','z','-z')
-                or event.get('side') not in ('near','far','unknown') or not event.get('evidence')):
+                or event.get('side') not in ('near','far','above','unknown') or not event.get('evidence')):
             raise ValueError('Passage needs a moving subject, modeled obstacle, axis, side and source evidence')
         if 'root' not in members[subject]:
             raise ValueError('Passage subject requires adjustable root')
@@ -17,6 +17,10 @@ def validate(events, start, end, members, entity_ids):
         for crossing in crossings:
             first, last = crossing.get('frames', [None,None])
             station = crossing.get('station')
+            anchor = crossing.get('anchor', [0,0,0])
+            if (len(anchor) != 3 or any(type(x) not in (int,float) or not -.5 <= x <= .5 for x in anchor)
+                    or ('anchor' in crossing and station is not None)):
+                raise ValueError('Passage anchor must be inside the canonical part')
             if (type(first) is not int or type(last) is not int or not start <= first < last <= end
                     or (station is not None and (type(station) not in (float,int) or not 0 <= station <= 1))
                     or not crossing.get('part')):

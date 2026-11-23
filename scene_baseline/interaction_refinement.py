@@ -737,7 +737,9 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 lateral = torch.linalg.cross(up, direction)
                 first, last = phase['frames']
                 near_sign = 1 if (camera_origins[first:last+1].mean(0)-origin)@lateral >= 0 else -1
-                sign = {'near':near_sign, 'far':-near_sign, 'unknown':0}[event['side']]
+                sign = {'near':near_sign, 'far':-near_sign, 'above':1, 'unknown':0}[event['side']]
+                if event['side'] == 'above':
+                    lateral = up
                 state = states[subject]
                 if states[obstacle]['kinds'][index] not in ('box','cylinder','sphere'):
                     raise ValueError('Passage obstacle part must have a volumetric primitive')
@@ -750,14 +752,14 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     if bool(state.get('spline')) != ('station' in item):
                         raise ValueError('Only a continuous sweep uses a normalized station')
                     first, last = item['frames']
-                    locations.append((part_id, item.get('station'), first, last))
+                    locations.append((part_id, item.get('station'), f(item.get('anchor', [0,0,0])), first, last))
                 route_events.append((event, origin, direction, lateral, radius.clamp_min(1e-5), sign, locations))
                 solid_pairs.add((subject,obstacle))
                 passage_pairs.add((subject,obstacle))
 
-    def route_points(matrix, part, station):
+    def route_points(matrix, part, station, anchor):
         if station is None:
-            return matrix[:,part,:3,3]
+            return matrix[:,part,:3,:3] @ anchor + matrix[:,part,:3,3]
         rings = matrix[:,part].reshape(n,-1,4,3).mean(2)
         index = station*(rings.shape[1]-1)
         lower = int(index)
@@ -769,8 +771,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             matrix = geometry[event['subject']]
             crossings = []
             estimates = []
-            for part, station, first, last in locations:
-                points = route_points(matrix, part, station)[first:last+1]
+            for part, station, anchor, first, last in locations:
+                points = route_points(matrix, part, station, anchor)[first:last+1]
                 progress, side = passage_events.passage_coordinates(points, origin, direction, lateral, radius)
                 loss, when = passage_events.crossing_terms(progress, side, first, sign)
                 losses.append(loss)
