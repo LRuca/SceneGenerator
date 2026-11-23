@@ -115,7 +115,11 @@ def render(scene_path, out):
                         parts_by_entity.setdefault(part['entity_id'], []).append(part)
                 parts = parts_by_entity.get(e['id'], [])
                 for part in parts:
-                    matrix=np.asarray(part['canonical_to_world']);world=corners@matrix[:3,:3].T+matrix[:3,3]
+                    if part['kind'] == 'cage':
+                        world = np.asarray(part['vertices'])
+                    else:
+                        matrix = np.asarray(part['canonical_to_world'])
+                        world = corners @ matrix[:3,:3].T + matrix[:3,3]
                     uv=project(world[None],single)[0]*scale+shift
                     lo,hi=uv.min(0),uv.max(0);d.rectangle(tuple(np.r_[lo,hi]),outline=(255,90,75),width=2)
                 if record['lift'].get('rigid_pose') and parts:

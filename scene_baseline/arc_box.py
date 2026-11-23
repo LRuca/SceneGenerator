@@ -165,6 +165,40 @@ def fit_entity(entity, spec, bundle, ground):
     entity.pop('continuous_motion', None)
 
 
+def render_review(scene, straight, report, bundle, path):
+    from PIL import Image, ImageDraw
+    from .geometry import scene_parts, mesh_preview
+
+    _, h, w = bundle['depth'].shape
+    width = 256
+    height = round(h*width/w)
+    scale = np.diag([width/w, height/h, 1.])
+    scale[:2, 2] = (scale.diagonal()[:2]-1)/2
+    keys_by_frame = {}
+    for eid, item in report.items():
+        for key in item['hypothesis']['review_keys']:
+            keys_by_frame.setdefault(key['frame'], []).append((eid, key))
+    board = Image.new('RGB', (width*3, len(keys_by_frame)*(height+22)), (28, 32, 38))
+    for index, (frame, rows) in enumerate(sorted(keys_by_frame.items())):
+        camera = bundle['c2w'][frame]
+        intrinsics = scale @ bundle['K'][frame]
+        rgb = Image.fromarray(np.uint8(np.clip(bundle['rgb'][frame]*255,0,255))).resize((width,height))
+        draw = ImageDraw.Draw(rgb)
+        for _, key in rows:
+            points = np.asarray(key['axis'])*[width,height]-.5
+            for x,y in points:
+                draw.ellipse((x-2,y-2,x+2,y+2), fill=(255,219,60))
+        top = index*(height+22)
+        for column, (name, image) in enumerate([
+            ('Source', rgb),
+            ('Straight', Image.fromarray(mesh_preview(scene_parts(straight,frame),intrinsics,camera,width,height))),
+            ('Arc', Image.fromarray(mesh_preview(scene_parts(scene,frame),intrinsics,camera,width,height))),
+        ]):
+            board.paste(image, (column*width, top+22))
+            ImageDraw.Draw(board).text((column*width+4,top+4), f'{name} f{frame}', fill='white')
+    board.save(path)
+
+
 def fit_scene(scene_path, spatial, output):
     from .scene import load_scene, validate_scene
     from .temporal_occupancy import project
@@ -205,5 +239,6 @@ def fit_scene(scene_path, spatial, output):
     destination = new_run(output)
     write_json(destination/'scene.json', scene)
     write_json(destination/'straight.json', straight)
+    render_review(scene, straight, report, bundle, destination/'contact.jpg')
     write_json(destination/'report.json', dict(base_scene=reference(scene_path), entities=report))
     return destination/'scene.json'
