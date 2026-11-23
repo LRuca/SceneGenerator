@@ -65,6 +65,9 @@ def prepare_planning(out, recipe, source_dir):
 def prepare(out,recipe,result,source_dir,revision_parent=None):
     out=Path(out).resolve();source_dir=Path(source_dir)
     evidence={}
+    visibility = out/'fit_before_bend/visibility_report.json'
+    if not visibility.is_file():
+        visibility = out/'fit/visibility_report.json'
     for name,path in {
         'recipe':out/'recipe.json','result':out/'result.json','plan':out/'plan.json',
         'review_policy':out/'review_policy.json',
@@ -83,7 +86,7 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'structure_overlay':out/'structure_feedback/overlay.mp4',
         'interaction_diagnostics':out/'fit/report.json',
         'interaction_before_visibility':out/'fit_before_visibility/report.json',
-        'visibility_transitions':out/'fit/visibility_report.json',
+        'visibility_transitions':visibility,
         'visibility_preview':out/'render/visibility_contact.jpg',
         'bend_preview':out/'bend_feedback/contact.jpg',
         'bend_diagnostics':out/'bend_feedback/report.json',
