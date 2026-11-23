@@ -842,6 +842,10 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         return passage + guides
 
     initial_ownership_loss = {}
+    # Source observations are feasibility constraints. Keep a baseline from
+    # the original proxy and reject a candidate that improves an abstract
+    # route term by regressing the observed track or local depth evidence.
+    baseline_fit = {}
 
     def objective(allmat):
         zero = next(iter(allmat.values())).sum()*0
@@ -969,11 +973,21 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         clearance = clearance_error(allmat)
         centerline_clearance = centerline_clearance_error(allmat)
         route = route_error(allmat)
-        total = (8*route + 8*bilateral + 6*clearance + 30*centerline_clearance + .5*temporal + 25*occupancy + 2*visibility + 4*ownership_regression + 10*depth_order + 10*relation_loss
+        if not baseline_fit:
+            baseline_fit.update(track=track_fit.detach(), local_visibility=local_visibility.detach(),
+                                local_order=local_order.detach(), occupancy=occupancy.detach())
+        # A route candidate is admissible only if it preserves source-grounded
+        # evidence. This is a generic trust-region guard, rather than a case
+        # threshold: it compares against the same candidate's initialization.
+        regression = (100*torch.relu(track_fit-baseline_fit['track']*1.05).square()
+                      + 80*torch.relu(local_visibility-baseline_fit['local_visibility']*1.05).square()
+                      + 80*torch.relu(local_order-baseline_fit['local_order']*1.05).square()
+                      + 40*torch.relu(occupancy-baseline_fit['occupancy']*1.10).square())
+        total = (8*route + 8*bilateral + 6*clearance + 30*centerline_clearance + regression + .5*temporal + 25*occupancy + 2*visibility + 4*ownership_regression + 10*depth_order + 10*relation_loss
                  + 2*local_visibility + 10*local_order + 4*section_fit + 20*track_fit + 10*support + 10*traversal + 40*foreground_loss + .1*prior + .2*smooth)
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
                            ownership_regression=ownership_regression, section_fit=section_fit, track_fit=track_fit, final_acceleration=temporal, solid_clearance=clearance, centerline_clearance=centerline_clearance, route=route, bilateral_overlap=bilateral, above=relation_loss, support=support,
-                           local_visibility=local_visibility, local_depth_order=local_order,
+                           local_visibility=local_visibility, local_depth_order=local_order, regression=regression,
                            traversal=traversal, foreground=foreground_loss, prior=prior, smooth=smooth)
 
     # Initialize bounded root offsets from source-labelled local depth order.
