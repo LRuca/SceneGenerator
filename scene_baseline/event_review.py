@@ -45,10 +45,12 @@ def review(scene_path, groups, spatial, out, width=160):
         if span and items and items[0]['kind'] == 'cage':
             item = items[0]
             rings = len(item['vertices'])//4
-            lower = int(np.floor(span[0]*(rings-1)))*4
-            upper = (int(np.ceil(span[1]*(rings-1)))+1)*4
             faces = np.asarray(item['faces'])
-            return [dict(item, faces=faces[((faces >= lower) & (faces < upper)).all(1)])]
+            low = (faces//4).min(1)/(rings-1)
+            high = (faces//4).max(1)/(rings-1)
+            included = ((high > span[0]) & (low < span[1])) | (
+                (low == high) & (low >= span[0]) & (low <= span[1]))
+            return [dict(item, faces=faces[included])]
         return items
 
     def depth(t, items):

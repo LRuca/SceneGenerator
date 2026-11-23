@@ -41,9 +41,10 @@ def lock_frames(report, entity, initial, cost, grid, active):
     protected = {
         row['frame']
         for relation in report['local_occlusion']
-        if relation.get('require_overlap') and entity in (relation['subject'], relation['object'])
+        if entity in (relation['subject'], relation['object'])
         for row in relation['after']
-        if row['rays'] and row['pair_overlap'] == row['rays'] and row['wrong_order'] == 0
+        if row['pair_overlap'] and row['wrong_order'] == 0
+        and (not relation.get('require_overlap') or row['pair_overlap'] == row['rays'])
     }
     for entry in report['passage_events']['after']:
         event = entry['event']

@@ -137,6 +137,8 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
                                 or any(type(x) not in (int, float) for x in span)
                                 or not 0 <= span[0] < span[1] <= 1):
                             raise ValueError('Local span must be a normalized interval')
+                if rel.get('nonpenetrating') and (rel['kind'] != 'occludes' or rel['basis'] != 'observed'):
+                    raise ValueError('Clearance needs a source-observed occlusion pair')
                 if rel.get('require_overlap') and not (rel['kind'] == 'occludes' and rel.get('source_regions')
                         and rel.get('subject_part') and rel.get('object_part')):
                     raise ValueError('Required overlap needs source regions and both named parts')
@@ -813,13 +815,19 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         return (error*active).sum()/active.sum().clamp_min(1)
 
     solid_pairs = set()
+    clearance_frames = {}
     for relation, gate in relations:
         if relation['kind'] != 'occludes' or relation['basis'] != 'observed':
             continue
         front, back = relation['subject'], relation['object']
         for body, solid in ((front,back),(back,front)):
-            if 'root' in freedoms.get(body, []) and not states[body]['static'] and states[solid]['static']:
-                solid_pairs.add((body,solid))
+            spline = states[body].get('spline') and relation.get('source_regions')
+            disjoint = relation.get('nonpenetrating') and 'root' in freedoms.get(body, [])
+            if (spline or disjoint) and not states[body]['static'] and states[solid]['static']:
+                pair = (body,solid)
+                solid_pairs.add(pair)
+                if disjoint and not spline:
+                    clearance_frames[pair] = clearance_frames.get(pair, torch.zeros_like(gate)) | gate
 
     def clearance_error(geometry):
         losses = []
@@ -833,6 +841,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 samples = torch.cat((points,points.mean(2,keepdim=True)),2).flatten(1,2)
             # Face, edge and center samples on each section, including segment midpoints.
             shown = states[body]['shown'] & states[solid]['shown']
+            shown = shown & clearance_frames.get((body, solid), shown)
             active = torch.cat((shown,shown[1:] & shown[:-1]))
             for j, kind in enumerate(states[solid]['kinds']):
                 if kind not in ('box','cylinder','sphere'):
