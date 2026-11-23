@@ -100,7 +100,11 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     selected=[e['id'] for e in scene['entities'] if not e['initialization'].get('spatial_hypotheses') and
               (e['initialization']['representation']=='two_hinge_human'
               or (e['motion']!='static' and e['initialization']['representation']=='box'))]
-    fit_dir = out/('fit_before_visibility' if refine_boundaries else 'fit')
+    has_bend = any('axis_bend' in entity for entity in spatial.get('entities', []))
+    if refine_boundaries:
+        fit_dir = out/'fit_before_visibility'
+    else:
+        fit_dir = out/('fit_before_bend' if has_bend else 'fit')
     coarse = out/'occupancy_fit' if interaction_hypotheses or structure_hypotheses else fit_dir
     if selected:
         fit(source,coarse,steps=FIT_STEPS,resolution=FIT_RESOLUTION,device='cuda',lr=.002,
@@ -121,7 +125,6 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         import shutil
         fit_dir.mkdir(exist_ok=True)
         shutil.copyfile(structural,fit_dir/'scene.json')
-    has_bend = any('axis_bend' in entity for entity in spatial.get('entities', []))
     if refine_boundaries:
         from scene_baseline.visibility_transition import refine as refine_visibility
         refine_visibility(fit_dir/'scene.json', spatial, out/('fit_before_bend' if has_bend else 'fit'), scan_masks=True)
@@ -130,7 +133,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         from scene_baseline.arc_box import fit_scene
         base = out/'fit_before_bend/scene.json' if refine_boundaries else fit_dir/'scene.json'
         fit_scene(base, {entity['id']: entity for entity in spatial['entities']}, out/'bend_feedback')
-        (out/'fit').mkdir(exist_ok=True)
+        (out/'fit').mkdir()
         (out/'fit/scene.json').write_bytes((out/'bend_feedback/scene.json').read_bytes())
         result['axis_bend_policy'] = 'source_axis_keys_with_same_pose_straight_review'
     if structure_hypotheses:
