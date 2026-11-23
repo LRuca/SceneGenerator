@@ -1207,6 +1207,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 tangent = [0, 1] if mesh_support else [0, 2]
                 local_track = surface_local(world, surface)[..., tangent]
                 relative_motion = local_track - local_track.mean(dim=0)
+                tangent_size = surface[:, :3, tangent].norm(dim=1)
+                if part.shape[-1] == 4:
+                    unit = part[:, :3, :3].norm(dim=1).amax(dim=-1).detach()
+                else:
+                    unit = part.std(dim=1).norm(dim=-1).detach()
+                relative_motion = relative_motion*tangent_size[:, None]/unit[:, None, None].clamp_min(scale*.01)
                 support = support + 8*relative_motion.square().mean()
             if mesh_support:
                 points = torch.cat([world, hull_vertices], dim=1)
