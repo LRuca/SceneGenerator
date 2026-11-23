@@ -415,12 +415,14 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     for eid, (phase, event) in corridor_specs.items():
         state = states[eid]
         obstacle = states[event['object']]
-        if (not state.get('spline') or state['plane_normal'] is None
+        if (freedoms.get(event['object']) or not state.get('spline') or state['plane_normal'] is None
                 or state['reference_length'] is None or not obstacle['static']
                 or 'axis_shape' not in freedoms[eid]):
             raise ValueError('A ground corridor needs an adjustable planar fixed-length sweep and a fixed obstacle')
         names = [item['id'] for item in entities[event['object']]['parts']]
         gates = event['corridor']
+        if any(gate['object_part'] not in names for gate in gates):
+            raise ValueError('Corridor references an unmodeled obstacle part')
         indices = [names.index(gate['object_part']) for gate in gates]
         transforms = (obstacle['root'][0,None] @ obstacle['local'][0,indices]).detach()
         # The corridor mode uses the horizontal disks of upright round obstacles.
@@ -446,10 +448,10 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         radius = sizes[:,0]/2
         length = state['reference_length']
         pad = max(2.5*length, float(along[-1]-along[0])*.3)
-        start, finish = float(along[0])-pad, float(along[-1])+pad
+        route_start, route_end = float(along[0])-pad, float(along[-1])+pad
         margins = radius+state['section'][1]/2
         waypoints = torch.stack((along, across+signs*1.18*margins),-1)
-        x, y, modes = route_corridor.route_polynomial(start,finish,waypoints.cpu().numpy(),
+        x, y, modes = route_corridor.seed_path(route_start,route_end,waypoints.cpu().numpy(),
                                                        float(state['section'][1]))
         x, y, modes = f(x), f(y), f(modes)
         seed_height = (state['root'][state['shown'],:3,3] @ up).median()-origin@up
@@ -476,7 +478,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             modes=modes, height=seed_height, initial_s=f(initial_s), frames=frames, pace=pace,
             shape=path_shape, lift=lift, length=body_length, radius=radius, signs=signs,
             disks=torch.stack((along,across),-1), gate_samples=torch.searchsorted(x,along),
-            active_last=int(frames[-1]), active_first=int(frames[0]))
+            )
     if not parameters:
         raise ValueError('No adjustable interaction variables')
 
@@ -946,16 +948,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         return torch.stack(losses).mean() if losses else initial[next(iter(initial))].sum()*0
 
     initial_ownership_loss = {}
-    # Source observations constrain checkpoint selection for corridor fits. Keep a baseline from
-    # the original proxy and reject a candidate that improves an abstract
-    # route term by regressing the observed track or local depth evidence.
-
-
     def objective(allmat):
         zero = next(iter(allmat.values())).sum()*0
         occupancy = zero; prior = zero; smooth = zero; relation_loss = zero; visibility = zero; depth_order = zero
         ownership_regression = zero; section_fit = zero; track_fit = zero
-        source_checks = []
+        track_source_checks = []
+        ray_source_checks = []
         temporal = zero
         for eid in sorted(adjustable):
             uv = project(vertices(allmat[eid]))
@@ -977,14 +975,18 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 seed_rings = target[:, 0].reshape(n, -1, 4, 2)
                 center_error = (rings.mean(2)-seed_rings.mean(2))/span
                 projection_error = center_error.square()
+                if eid in corridor_specs:
+                    projection_error = projection_error*.12
                 if len(s['track_frames']):
                     err = track_error(allmat[eid], s)
                     track_scale = span[s['track_frames'], 0].detach()
                     if eid in corridor_specs:
-                        # A local overwrite cannot be hidden by normalizing with a wider box.
-                        source_checks.append((err*f([W,H])).norm(dim=-1).mean()[None])
+                        track_source_checks.append((err*f([W,H])).norm(dim=-1))
+                    normalized_error = err if eid in corridor_specs else err/track_scale
+                    if eid in corridor_specs:
+                        normalized_error = normalized_error*5
                     track_fit = track_fit + torch.nn.functional.smooth_l1_loss(
-                        err/track_scale, torch.zeros_like(err), beta=.1)
+                        normalized_error, torch.zeros_like(err), beta=.1)
                 frames = s['width_frames']
                 if len(frames):
                     measured = rings[frames, s['width_stations']]
@@ -1034,7 +1036,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 broken = ~owner_hit | (other_hit & (depth > other[1]))
                 if rel.get('require_overlap'):
                     broken = broken | ~other_hit
-                source_checks.append((broken & valid).sum(-1)/valid.sum(-1).clamp_min(1))
+                ray_source_checks.append((broken & valid).sum(-1)/valid.sum(-1).clamp_min(1))
             if rel.get('require_overlap'):
                 bilateral = bilateral + (((1-alpha).square()+(1-other[0]).square())*valid).sum()/valid.sum()
             local_scale = min((float(states[eid]['section'].mean()) for eid in
@@ -1096,7 +1098,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
                            ownership_regression=ownership_regression, section_fit=section_fit, track_fit=track_fit, final_acceleration=temporal, solid_clearance=clearance, corridor=corridor, route=route, bilateral_overlap=bilateral, above=relation_loss, support=support,
                            local_visibility=local_visibility, local_depth_order=local_order,
-                           traversal=traversal, foreground=foreground_loss, prior=prior, smooth=smooth), source_checks
+                           traversal=traversal, foreground=foreground_loss, prior=prior, smooth=smooth), track_source_checks + ray_source_checks
 
     # Initialize bounded root offsets from source-labelled local depth order.
     # All projection priors and adjustment limits stay bound to the input scene.
@@ -1149,7 +1151,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             state['delta'].copy_(torch.linalg.pinv(state['basis']) @ offsets)
             state['delta'].clamp_(-.25,.25)
 
-    if route_events:
+    if route_events and not corridor_specs:
         # Spend a bounded portion of the existing solve budget getting the
         # root and axis into the observed passage before refining silhouettes.
         initial_parameters = [value.detach().clone() for value in parameters]
@@ -1182,7 +1184,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     best_key = (True, float('inf'), float('inf'))
     best_source = []
     best_path = {}
-    fit_steps = steps - (min(20, steps//5) if route_events else 0)
+    fit_steps = steps - (min(20, steps//5) if route_events and not corridor_specs else 0)
     track_checks = sum(len(states[eid]['track_frames']) > 0 for eid in corridor_specs)
     for step in range(fit_steps+1):
         optimizer.zero_grad()
@@ -1195,9 +1197,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         # Protect observed ray ownership separately from geometry losses. If no
         # checkpoint preserves all evidence, keep the smallest regression for review.
         # Track comparisons are in pixels with a one-pixel quantization tolerance.
-        violation = sum(float((value-(1. if value.ndim == 1 and i < track_checks else 0.)).clamp_min(0).sum())
-                        for i,value in enumerate(over))
-        key = (violation > 0, violation, value) if checks else (False, 0., value)
+        track_violation = sum(
+            float((item-1.).clamp_min(0).mean())/max(H,W) for item in over[:track_checks])
+        ray_violation = sum(float(item.sum()) for item in over[track_checks:])
+        violation = track_violation + ray_violation
+        key = (violation > 0, violation, value)
         if key < best_key:
             best_key = key
             best_loss = value
@@ -1261,10 +1265,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 local_rotation = f(root[:,:3,:3])
                 controls = (world-f(root[:,None,:3,3])) @ local_rotation
                 e['deformation']['section_reference'] = (up.expand(n,1,3) @ local_rotation)[:,0].cpu().tolist()
+                changes[eid]['reference_length_before'] = s['reference_length']
                 changes[eid]['max_root_displacement'] = float(
                     np.linalg.norm(root[:,:3,3]-s['root'][:,:3,3].cpu().numpy(),axis=-1).max())
                 e['deformation']['reference_length'] = float(
                     s['reference_length']*best_path[eid]['length'].clamp(-.4,.85).exp())
+                changes[eid]['reference_length_after'] = e['deformation']['reference_length']
             e['deformation'].update(controls=controls.cpu().tolist(), joint_sweep=True)
             if s['rectangular']:
                 e['deformation']['section_size'] = section.cpu().tolist()
@@ -1342,6 +1348,10 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         visibility_subjects=sorted(targets), local_occlusion=local_reports, passage_events=route_reports,
         corridors=corridor_report, source_preservation=dict(
             status=('preserved' if not best_key[0] else 'regression') if corridor_specs else 'not_applicable',
+            track_entity_order=[eid for eid in sorted(corridor_specs) if len(states[eid]['track_frames'])],
+            local_relation_order=[dict(subject=rel['subject'], object=rel['object'], frames=target[0].tolist())
+                                  for rel,_,target in local_targets if len(target[0]) and
+                                  {rel['subject'],rel['object']}.intersection(corridor_specs)],
             baseline=[item.tolist() for item in source_baseline], candidate=best_source),
         weights=dict(whole_part_relative_projection=25, source_visibility=2, ownership_regression=4,
                      ray_depth_order=10, local_source_visibility=2, local_ray_depth_order=10, passage=8, bilateral_overlap=8, swept_clearance=6, section_fit=4, foreground=40, above=10, support=10, minimum_change=.1, temporal=.2, world_acceleration=.02, corridor=24),

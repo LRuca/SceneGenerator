@@ -16,7 +16,7 @@ def obstacle_axes(assembly, axis, up):
     return forward, torch.linalg.cross(up, forward)
 
 
-def route_polynomial(start, finish, gates, size):
+def seed_path(start, finish, gates, size):
     """Place a path control at each obstacle and leave enough room to turn between them."""
     x = np.r_[start, gates[:, 0], finish]
     # These are seed waypoints. Fitting can move laterally while preserving the chosen side.
@@ -46,9 +46,9 @@ def polyline_distance_to_disks(polyline, disks):
     return (offset+weight.clamp(0,1)[...,None]*direction[:,None]).norm(dim=-1)
 
 
-def initial_progress(projected, projected_mask, arc, body_length, tracks, frames, seed_weight=.08):
+def initial_progress(projected, projected_roots, arc, body_length, tracks, frames, seed_weight=.08):
     """Pick one ordered progress sequence using source observations and a weak seed."""
-    cost = ((projected-projected_mask[:,None])**2).sum(-1)*seed_weight
+    cost = ((projected-projected_roots[:,None])**2).sum(-1)*seed_weight
     for frame, station, pixel in tracks:
         query = arc+(station-.5)*body_length
         uv = np.stack([np.interp(query, arc, projected[frame,:,i]) for i in range(2)],-1)
@@ -71,6 +71,9 @@ def initial_progress(projected, projected_mask, arc, body_length, tracks, frames
 
 def sample_progress(raw, initial, scale):
     """Monotone prediction with a trainable start and nonnegative interval speeds."""
-    advances = initial.diff().clamp_min(scale*.015)
-    return initial[0]+raw[0]*scale+torch.cat((raw.new_zeros(1),
-        (advances*raw[1:].clamp(-3,3).exp()).cumsum(0)))
+    advances = initial.diff()/scale
+    # A stalled image-space seed must be able to accelerate out of the frame.
+    minimum_seed = advances.clamp_min(.12)
+    initial_logits = minimum_seed + torch.log(-torch.expm1(-minimum_seed))
+    increments = scale*torch.nn.functional.softplus(initial_logits+2*raw[1:])
+    return initial[0]+raw[0]*scale+torch.cat((raw.new_zeros(1),increments.cumsum(0)))

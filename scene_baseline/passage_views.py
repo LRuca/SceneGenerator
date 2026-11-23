@@ -3,9 +3,10 @@ import numpy as np
 from PIL import Image, ImageDraw
 import imageio.v2 as imageio
 
-from .geometry import part_mesh, scene_parts
+from .geometry import part_mesh, render_parts, scene_parts
 from .scene import load_scene
 from .storage import new_run, reference, write_json
+from . import spline_box
 
 
 def export(scene_path, phases, out, comparison_scene=None):
@@ -40,6 +41,23 @@ def export(scene_path, phases, out, comparison_scene=None):
                 for t in range(len(bundle['rgb']))]
 
     frames = frames_for(scene)
+    marks = {eid: entity['deformation'].get('landmarks', {})
+             for entity in scene['entities'] if (eid := entity['id']) in subjects
+             and entity.get('deformation', {}).get('schema') == spline_box.SCHEMA}
+    tracks = {}
+    for t, frame in enumerate(frames):
+        for eid, vertices, _ in frame:
+            if eid in marks:
+                centers = vertices.reshape(-1,4,3).mean(1)
+                tracks.setdefault(eid, []).append((t,centers))
+    h, w = bundle['depth'].shape[1:]
+    source_width = width
+    source_height = round(h*source_width/w)
+    if source_height > height-26:
+        source_height = height-26
+        source_width = round(w*source_height/h)
+    transform = np.array([[source_width/w,0,(source_width/w-1)/2],
+                          [0,source_height/h,(source_height/h-1)/2],[0,0,1.]])
     baseline = frames_for(load_scene(comparison_scene)[0]) if comparison_scene else []
     # Use the same baseline-derived viewport in both exports.
     points = np.concatenate([vertices for frame in (baseline or frames) for _, vertices, _ in frame])
@@ -59,7 +77,7 @@ def export(scene_path, phases, out, comparison_scene=None):
         shift = np.array([width/2,(height+20)/2]) - (lo+hi)*scale/2
         layout.append((label,basis,depth,scale,shift))
 
-    def panel(frame, view):
+    def panel(t, frame, view):
         label,basis,depth,scale,shift = view
         im = Image.new('RGB',(width,height),'#19232d')
         draw = ImageDraw.Draw(im)
@@ -71,6 +89,20 @@ def export(scene_path, phases, out, comparison_scene=None):
                 polygons.append((z[face].mean(),xy[face],entity_colors.get(eid,'#829da3')))
         for _,triangle,color in sorted(polygons,key=lambda item:item[0]):
             draw.polygon([tuple(point) for point in triangle],fill=color)
+        if label.startswith('Top'):
+            for eid, history in tracks.items():
+                trail = [centers[-1] for i, centers in history if i <= t]
+                if len(trail) > 1:
+                    trail = np.asarray(trail) @ basis * scale + shift
+                    draw.line([tuple(point) for point in trail], fill='#e0b8ff',width=1)
+                for i, centers in history:
+                    if i != t:
+                        continue
+                    for name, landmark in marks[eid].items():
+                        point = centers[round(landmark['station']*(len(centers)-1))] @ basis * scale + shift
+                        px, py = point
+                        draw.ellipse((px-2,py-2,px+2,py+2),fill='white')
+                        draw.text((px+2,py+4),name,fill='white')
         draw.text((9,8),label,fill='white')
         return im
 
@@ -79,20 +111,28 @@ def export(scene_path, phases, out, comparison_scene=None):
     with imageio.get_writer(out/'views.mp4',fps=1/np.median(np.diff(times)) if len(times)>1 else 12,
                              codec='libx264',pixelformat='yuv420p',macro_block_size=1) as writer:
         for t, frame in enumerate(frames):
-            row = Image.new('RGB',(3*width,height),'#19232d')
+            row = Image.new('RGB',(4*width,height),'#19232d')
             image = Image.fromarray((bundle['rgb'][t]*255).clip(0,255).astype(np.uint8))
             image.thumbnail((width,height-26))
             row.paste(image,((width-image.width)//2,24))
             ImageDraw.Draw(row).text((9,8),f'Source | frame {t:02d}',fill='white')
-            for i,view in enumerate(layout,1):
-                row.paste(panel(frame,view),(i*width,0))
+            parts = [part for part in scene_parts(scene,t) if part['entity_id'] in ids]
+            _, labels = render_parts(parts,transform@bundle['K'][t],bundle['c2w'][t],source_height,source_width)
+            rendered = np.full((source_height,source_width,3), [25,35,45],dtype='uint8')
+            from PIL.ImageColor import getrgb
+            for j, part in enumerate(parts):
+                rendered[labels==j] = getrgb(entity_colors.get(part['entity_id'],'#829da3'))
+            row.paste(Image.fromarray(rendered),(width+(width-source_width)//2,24))
+            ImageDraw.Draw(row).text((width+9,8),'Proxy | source camera',fill='white')
+            for i,view in enumerate(layout,2):
+                row.paste(panel(t,frame,view),(i*width,0))
             writer.append_data(np.asarray(row))
             if t in focus_frames:
                 rows.append(row)
-    sheet = Image.new('RGB',(3*width,height*len(rows)))
+    sheet = Image.new('RGB',(4*width,height*len(rows)))
     for i,row in enumerate(rows):
         sheet.paste(row,(0,i*height))
     sheet.save(out/'contact.jpg',quality=90)
     write_json(out/'manifest.json',dict(scene=reference(scene_path),
         comparison_scene=reference(comparison_scene) if comparison_scene else None,
-        frames=focus_frames, provenance='Top and side are virtual views of the fitted proxy, not additional source cameras.'))
+        frames=focus_frames, panels=['source','source_camera_proxy','top','side'], provenance='Top and side are virtual views of the fitted proxy, not additional source cameras.'))
