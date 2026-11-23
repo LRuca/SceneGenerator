@@ -8,6 +8,7 @@ import copy
 import time
 import numpy as np
 import torch
+from . import passage_events
 from .storage import read_json, reference, verify, write_json, new_run
 
 SCHEMA = 'scene_baseline.interaction_hypotheses.v1'
@@ -78,6 +79,8 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
             start, end = phase['frames']
             if any(type(t) is not int for t in (start, end)) or not 0 <= start <= end < n or not phase.get('evidence'):
                 raise ValueError('Invalid observed phase')
+            passage_events.validate(phase.get('passage_events', []), start, end,
+                                    {m['entity']:m.get('adjust', []) for m in group['members']}, entity_ids)
             for rel in phase.get('relations', []):
                 if rel.get('kind') not in KINDS or rel.get('basis') not in ('observed', 'inferred', 'prompt_only') or not rel.get('evidence'):
                     raise ValueError('Relation kind, basis and evidence required')
@@ -131,6 +134,9 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
                                 or any(type(x) not in (int, float) for x in span)
                                 or not 0 <= span[0] < span[1] <= 1):
                             raise ValueError('Local span must be a normalized interval')
+                if rel.get('require_overlap') and not (rel['kind'] == 'occludes' and rel.get('source_regions')
+                        and rel.get('subject_part') and rel.get('object_part')):
+                    raise ValueError('Required overlap needs source regions and both named parts')
                 if 'source_regions' in rel:
                     regions = rel['source_regions']
                     if rel['kind'] != 'occludes' or rel['basis'] != 'observed' or not regions:
@@ -665,12 +671,15 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     def clearance_error(geometry):
         losses = []
         for body, solid in sorted(solid_pairs):
-            sweep = geometry[body][:,0].reshape(n,-1,4,3)
+            if states[body].get('spline'):
+                sweep = geometry[body][:,0].reshape(n,-1,4,3)
+                samples = torch.cat((sweep,(sweep+sweep.roll(1,2))/2,sweep.mean(2,keepdim=True)),2)
+                samples = torch.cat((samples, (samples[:,1:]+samples[:,:-1])/2),1).flatten(1,2)
+            else:
+                points = vertices(geometry[body])
+                samples = torch.cat((points,points.mean(2,keepdim=True)),2).flatten(1,2)
             # Face, edge and center samples on each section, including segment midpoints.
-            samples = torch.cat((sweep,(sweep+sweep.roll(1,2))/2,sweep.mean(2,keepdim=True)),2)
-            samples = torch.cat((samples, (samples[:,1:]+samples[:,:-1])/2),1).flatten(1,2)
             shown = states[body]['shown'] & states[solid]['shown']
-            samples = torch.cat((samples,(samples[1:]+samples[:-1])/2),0)
             active = torch.cat((shown,shown[1:] & shown[:-1]))
             for j, kind in enumerate(states[solid]['kinds']):
                 if kind not in ('box','cylinder','sphere'):
@@ -684,11 +693,95 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     depth = torch.minimum(.5-local[...,1].abs(), .5-local[...,[0,2]].norm(dim=-1))
                 else:
                     depth = .5-local.norm(dim=-1)
-                losses.append(depth.clamp_min(0).amax(1).square()*active)
+                if (body,solid) in passage_pairs:
+                    swept_depth = passage_events.swept_segment_depth(local[:-1],local[1:],kind)
+                else:
+                    midpoint = (local[:-1]+local[1:])/2
+                    if kind == 'box':
+                        swept_depth = .5-midpoint.abs().amax(-1)
+                    elif kind == 'cylinder':
+                        swept_depth = torch.minimum(.5-midpoint[...,1].abs(), .5-midpoint[...,[0,2]].norm(dim=-1))
+                    else:
+                        swept_depth = .5-midpoint.norm(dim=-1)
+                losses.append(torch.cat((depth,swept_depth)).clamp_min(0).amax(1).square()*active)
         if not losses:
             return next(iter(geometry.values())).sum()*0
         values = torch.stack(losses)
         return values.mean()+values.amax()
+
+    route_events = []
+    passage_pairs = set()
+    for group in groups:
+        for phase in group['phases']:
+            for event in phase.get('passage_events', []):
+                subject, obstacle = event['subject'], event['object']
+                if not states[obstacle]['static']:
+                    raise ValueError('Passage obstacle must be stationary')
+                def part_index(eid, name):
+                    for index, part in enumerate(entities[eid]['parts']):
+                        if part['id'] == name:
+                            return index
+                    raise ValueError(f'Unknown passage part {eid}/{name}')
+
+                index = part_index(obstacle, event['object_part'])
+                part = initial[obstacle][0,index]
+                origin = part[:3,3]
+                assembly = states[obstacle]['root'][0, :3, :3]
+                direction = assembly[:, 'xyz'.index(event['axis'][-1])]
+                direction = direction-(direction@up)*up
+                if direction.norm() < 1e-5:
+                    raise ValueError('Passage axis must lie along the support plane')
+                direction = torch.nn.functional.normalize(direction,dim=0)
+                if event['axis'].startswith('-'):
+                    direction = -direction
+                lateral = torch.linalg.cross(up, direction)
+                first, last = phase['frames']
+                near_sign = 1 if (camera_origins[first:last+1].mean(0)-origin)@lateral >= 0 else -1
+                sign = {'near':near_sign, 'far':-near_sign, 'unknown':0}[event['side']]
+                state = states[subject]
+                if states[obstacle]['kinds'][index] not in ('box','cylinder','sphere'):
+                    raise ValueError('Passage obstacle part must have a volumetric primitive')
+                radius = .5*(part[:3,:3].T @ lateral).norm()
+                if state.get('spline'):
+                    radius = radius + .5*state['section'][1]
+                locations = []
+                for item in event['crossings']:
+                    part_id = part_index(subject,item['part'])
+                    if bool(state.get('spline')) != ('station' in item):
+                        raise ValueError('Only a continuous sweep uses a normalized station')
+                    first, last = item['frames']
+                    locations.append((part_id, item.get('station'), first, last))
+                route_events.append((event, origin, direction, lateral, radius.clamp_min(1e-5), sign, locations))
+                solid_pairs.add((subject,obstacle))
+                passage_pairs.add((subject,obstacle))
+
+    def route_points(matrix, part, station):
+        if station is None:
+            return matrix[:,part,:3,3]
+        rings = matrix[:,part].reshape(n,-1,4,3).mean(2)
+        index = station*(rings.shape[1]-1)
+        lower = int(index)
+        return torch.lerp(rings[:,lower],rings[:,min(lower+1,rings.shape[1]-1)],index-lower)
+
+    def route_error(geometry, reports=None):
+        losses = []
+        for event, origin, direction, lateral, radius, sign, locations in route_events:
+            matrix = geometry[event['subject']]
+            crossings = []
+            estimates = []
+            for part, station, first, last in locations:
+                points = route_points(matrix, part, station)[first:last+1]
+                progress, side = passage_events.passage_coordinates(points, origin, direction, lateral, radius)
+                loss, when = passage_events.crossing_terms(progress, side, first, sign)
+                losses.append(loss)
+                estimates.append(when)
+                if reports is not None:
+                    crossings.append(passage_events.crossing_report(progress, side, first, sign))
+            if len(estimates)>1:
+                losses.append(torch.relu(.15-torch.stack(estimates).diff()).square().mean())
+            if reports is not None:
+                reports.append(dict(event=event, crossings=crossings))
+        return torch.stack(losses).mean() if losses else next(iter(geometry.values())).sum()*0
 
     initial_ownership_loss = {}
 
@@ -756,6 +849,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             depth_order = depth_order + ordinal_residual(owner_depth, nearest, valid, scale)
         local_visibility = zero
         local_order = zero
+        bilateral = zero
         for rel, selectors, target in local_targets:
             if not len(target[0]):
                 continue
@@ -763,6 +857,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             valid = target[-1]
             loss, _ = visible_owner_residual(alpha, depth, [other], valid, scale)
             local_visibility = local_visibility + loss
+            if rel.get('require_overlap'):
+                bilateral = bilateral + (((1-alpha).square()+(1-other[0]).square())*valid).sum()/valid.sum()
             local_scale = min((float(states[eid]['section'].mean()) for eid in
                                (rel['subject'], rel['object']) if states[eid].get('spline')), default=scale)
             local_order = local_order + ordinal_residual(depth, other[1], valid, local_scale)
@@ -813,10 +909,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             error = torch.relu(.01-gap).square()
             foreground_loss = foreground_loss + error.mean() + error.amax()
         clearance = clearance_error(allmat)
-        total = (6*clearance + .02*temporal + 25*occupancy + 2*visibility + 4*ownership_regression + 10*depth_order + 10*relation_loss
+        route = route_error(allmat)
+        total = (8*route + 8*bilateral + 6*clearance + .02*temporal + 25*occupancy + 2*visibility + 4*ownership_regression + 10*depth_order + 10*relation_loss
                  + 2*local_visibility + 10*local_order + 4*section_fit + 20*track_fit + 10*support + 10*traversal + 40*foreground_loss + .1*prior + .2*smooth)
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
-                           ownership_regression=ownership_regression, section_fit=section_fit, track_fit=track_fit, final_acceleration=temporal, solid_clearance=clearance, above=relation_loss, support=support,
+                           ownership_regression=ownership_regression, section_fit=section_fit, track_fit=track_fit, final_acceleration=temporal, solid_clearance=clearance, route=route, bilateral_overlap=bilateral, above=relation_loss, support=support,
                            local_visibility=local_visibility, local_depth_order=local_order,
                            traversal=traversal, foreground=foreground_loss, prior=prior, smooth=smooth)
 
@@ -825,7 +922,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     with torch.no_grad():
         bounds = {}
         for rel, selectors, target in local_targets:
-            frames, _, rays, valid = target
+            frames, _, _, valid = target
             if not len(frames):
                 continue
             front, back = rel['subject'], rel['object']
@@ -867,11 +964,36 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             state['delta'].copy_(torch.linalg.pinv(state['basis']) @ offsets)
             state['delta'].clamp_(-.25,.25)
 
+    if route_events:
+        # Spend a bounded portion of the existing solve budget getting the
+        # root and axis into the observed passage before refining silhouettes.
+        initial_parameters = [value.detach().clone() for value in parameters]
+        initializer = torch.optim.Adam(parameters, lr=.01)
+        with torch.no_grad():
+            seed_score = float(objective(matrices())[0])
+        for _ in range(min(20, steps//5)):
+            initializer.zero_grad()
+            geometry = matrices()
+            cost = route_error(geometry) + clearance_error(geometry)
+            cost.backward()
+            initializer.step()
+            with torch.no_grad():
+                for state in states.values():
+                    state['delta'].clamp_(-.25,.25)
+                    state['log_scale'].clamp_(-.7,.35)
+                    if state.get('spline'):
+                        state['axial_depth'].clamp_(-2.,2.)
+                        state['section_change'].clamp_(-.5,.7)
+        with torch.no_grad():
+            if float(objective(matrices())[0]) > seed_score:
+                for value, original in zip(parameters,initial_parameters):
+                    value.copy_(original)
     optimizer = torch.optim.Adam(parameters, lr=.01)
     parameter_names = ('delta','extent','log_scale')
     spline_names = ('axial_depth','section_change')
     history = []; best = None; best_loss = float('inf')
-    for step in range(steps+1):
+    fit_steps = steps - (min(20, steps//5) if route_events else 0)
+    for step in range(fit_steps+1):
         optimizer.zero_grad()
         allmat = matrices();loss, pieces = objective(allmat)
         if not torch.isfinite(loss):
@@ -881,9 +1003,9 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             best_loss = value;best = {eid: {name: s[name].detach().clone()
                              for name in parameter_names + (spline_names if s.get('spline') else ())}
                                            for eid, s in states.items()}
-        if step % 20 == 0 or step == steps:
+        if step % 20 == 0 or step == fit_steps:
             history.append(dict(step=step, loss=value, **{k:float(v.detach()) for k,v in pieces.items()}))
-        if step == steps:
+        if step == fit_steps:
             break
         loss.backward();optimizer.step()
         with torch.no_grad():
@@ -954,6 +1076,9 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     name: (track_error(value[eid], state)*f([W, H])).norm(dim=1).mean().item()
                     for name, value in [('before', initial), ('after', fitted)]
                 }
+        route_reports = {'before': [], 'after': []}
+        route_error(initial, route_reports['before'])
+        route_error(fitted, route_reports['after'])
         local_reports = []
         for rel, selectors, target in local_targets:
             frames, _, _, valid = target
@@ -992,7 +1117,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     write_json(p/'report.json', dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
         producer=reference(__file__), output_scene=reference(p/'scene.json'), steps=steps, seconds=time.monotonic()-start,
         history=history, changes=changes, best_loss=best_loss, passages=passage_reports, foreground=foreground_reports,
-        visibility_subjects=sorted(targets), local_occlusion=local_reports,
+        visibility_subjects=sorted(targets), local_occlusion=local_reports, passage_events=route_reports,
         weights=dict(whole_part_relative_projection=25, source_visibility=2, ownership_regression=4,
                      ray_depth_order=10, local_source_visibility=2, local_ray_depth_order=10, section_fit=4, foreground=40, above=10, support=10, minimum_change=.1, temporal=.2),
         scope='Agent relations remain hypotheses; fixed visible source pixels; part-relative projection prior preserves small/distant objects; no contact/ownership event inferred from omitted arms',
