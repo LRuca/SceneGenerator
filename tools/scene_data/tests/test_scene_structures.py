@@ -255,6 +255,32 @@ class StructureGeometryTests(unittest.TestCase):
         self.assertGreater(heights[0], heights[-1])  # the far end is shorter in the image
         self.assertTrue(all(w > 0 for w in widths))
 
+    def test_snap_members_moves_onto_seen_ridges(self):
+        h, w = 100, 200
+        image = np.full((h, w, 3), 200, np.uint8)
+        truth = [.12, .40, .68, .93]  # true members: shifted, rescaled and uneven vs the layout
+        for u in truth:
+            x = int(20 + u * 160)
+            image[10:90, x - 1:x + 2] = 20
+        corners = {0: {(-.5, .5, .5): [.1, .1], (.5, .5, .5): [.9, .1], (-.5, -.5, .5): [.1, .9],
+                       (.5, -.5, .5): [.9, .9]}}
+        parts = [dict(id=f"c{i}", center=[c, 0, 0]) for i, c in enumerate(np.linspace(-.45, .45, 4))]
+        got = ch.snap_members(corners, parts, .02, lambda t: image)[0]
+        self.assertTrue(np.allclose(got, truth, atol=.02), got)
+
+    def test_strip_fill_reads_occlusion_from_silhouette(self):
+        region = np.zeros((40, 40), bool)
+        region[5:35, 18:22] = True
+        cut = np.zeros((40, 40), bool)
+        cut[10:30, 8:18] = cut[10:30, 22:32] = True  # a nearer pole splits the silhouette
+        self.assertLess(ch.strip_fill(region, cut), ch.STRIP_HOLLOW)
+        whole = cut.copy()
+        whole[10:30, 18:22] = True  # the body covers the pole
+        self.assertGreater(ch.strip_fill(region, whole), ch.STRIP_FILLED)
+        side = np.zeros((40, 40), bool)
+        side[10:30, 25:35] = True  # only beside the strip: no evidence
+        self.assertIsNone(ch.strip_fill(region, side))
+
     def test_lift_box_reaches_past_cut_border(self):
         from scene_baseline.temporal_occupancy import lift_box
         n, h, w = 3, 40, 60

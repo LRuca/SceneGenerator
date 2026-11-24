@@ -433,7 +433,7 @@ def human_spatial(entity, rows, masks, seen, shown, h, w, report):
     return item
 
 
-def background_structures(rows, plan, taken, h, w, occupied=None):
+def background_structures(rows, plan, taken, h, w, occupied=None, image=None):
     """Walls from VLM overview regions; static objects as upright boxes from VLM corner points."""
     walls, shapes, report = [], [], {}
     for spec in plan.get("structures", []):
@@ -475,6 +475,7 @@ def background_structures(rows, plan, taken, h, w, occupied=None):
         # A corner placed on the image border is where the object leaves the frame, not its
         # end: drop such cut points when enough true corners remain (the box extends past).
         edge = lambda v: any(abs(c) < BORDER_CUT or abs(c - 1) < BORDER_CUT for c in v)
+        marked = {t: dict(p) for t, p in corners.items()}
         kept = {t: {k: v for k, v in p.items() if not edge(v)} for t, p in corners.items()}
         if sum(len(v) for v in kept.values()) >= 4 and any(len(v) >= 3 for v in kept.values()):
             dropped = sum(len(v) for v in corners.values()) - sum(len(v) for v in kept.values())
@@ -507,7 +508,9 @@ def background_structures(rows, plan, taken, h, w, occupied=None):
             # A row of separate members (posts, poles, pillars) spaced along the long axis;
             # the gaps stay empty instead of one solid block.
             count, kind = repeat["count"], repeat["part"]
-            width = float(np.clip(depth / length, .01, .8 / count))
+            # Members are thin against their spacing (manual slalom: 1.5% of the row each);
+            # the planner's depth is the row's, not a member's, so it only caps the width.
+            width = float(np.clip(min(depth / length, .15 / count), .005, .8 / count))
             centers = np.linspace(-.5 + width / 2, .5 - width / 2, count)
             parts = [dict(id=f"{kind}_{i}", kind=kind, center=[round(float(c), 4), 0, 0], size=[round(width, 4), 1, 1])
                      for i, c in enumerate(centers)]
@@ -521,45 +524,137 @@ def background_structures(rows, plan, taken, h, w, occupied=None):
                      depth_anchor=dict(frame=int(best), uv=[round(float(c), 4) for c in anchor]))
         # Image hulls of the corner points stand in for the missing mask in the depth-order test.
         # A repeated row is mostly gaps, so its hull is not its silhouette: no hull ordering.
-        shape["_strips"] = member_strips(corners, parts, width) if repeat else {}
+        # Image strips are clipped to the frame anyway, so border points still bound them.
+        if repeat and image is not None:
+            # The planner's even spacing and the VLM row ends are rough: snap the members to the
+            # thin ridges actually seen along the row, then share their median row fractions.
+            snapped = snap_members(marked, parts, width, image, occupied)
+            if snapped:
+                for i, part in enumerate(parts):
+                    part["center"][0] = round(float(np.median([u[i] for u in snapped.values()])) - .5, 4)
+                report_snap = {t: np.round(u, 3).tolist() for t, u in snapped.items()}
+            else:
+                report_snap = {}
+        else:
+            snapped, report_snap = {}, {}
+        shape["_strips"] = member_strips(marked, parts, width, snapped) if repeat else {}
         shape["_regions"] = {} if repeat else {
             t: np.clip(cv2.convexHull(np.float32(list(p.values()))).reshape(-1, 2), 0, 1)
             for t, p in corners.items() if len(p) >= 3}
         shapes.append(shape)
         report[name] = dict(kind="object", corner_frames=sorted(corners), corners=total, border_cut_corners=dropped)
+        if repeat:
+            report[name]["member_snap"] = report_snap
     return walls, shapes, report
 
 
 BORDER_CUT = .015
 
 
-def member_strips(corners, parts, width):
-    """Image strips of repeated members per overview: the members sit at fixed fractions of
-    the row's long axis, between the image positions of the row's two ends."""
+def row_face(points):
+    """Homography from (along-row, up) fractions of the row's front face to image uv, or None."""
+    ends = {}
+    for sx in (-.5, .5):
+        for sy in (-.5, .5):
+            found = [v for k, v in points.items() if k[0] == sx and k[1] == sy]
+            if found:
+                ends[(sx, sy)] = np.mean(found, axis=0)
+    if not all((sx, sy) in ends or (sx, -sy) in ends for sx in (-.5, .5) for sy in (-.5, .5)):
+        return None
+    if not any((sx, .5) in ends and (sx, -.5) in ends for sx in (-.5, .5)):
+        return None
+
+    def end(sx, sy):
+        if (sx, sy) in ends:
+            return ends[(sx, sy)]
+        # An unmarked end is outside the image: continue the member along the direction
+        # seen at the row's other end until it has left the frame.
+        other = next(o for o in (-.5, .5) if (o, .5) in ends and (o, -.5) in ends)
+        step = ends[(other, sy)] - ends[(other, -sy)]
+        start = ends[(sx, -sy)]
+        for scale in np.linspace(.5, 6, 23):
+            point = start + step * scale
+            if not (0 <= point[0] <= 1 and 0 <= point[1] <= 1):
+                return point
+        return start + step * 6
+    # The row's face is a planar rectangle: a homography maps (along-row, up) fractions
+    # to the image, so perspective foreshortening of the spacing is kept.
+    source = np.float32([[0, 0], [1, 0], [1, 1], [0, 1]])
+    target = np.float32([end(-.5, .5), end(.5, .5), end(.5, -.5), end(-.5, -.5)])
+    if abs(cv2.contourArea(target)) < 1e-5:
+        return None
+    return cv2.getPerspectiveTransform(source, target)
+
+
+def snap_members(corners, parts, width, image, occupied=None, columns=600, rows=80):
+    """Row fractions of the members per overview frame, moved onto the thin ridges of the image.
+
+    The row face is rectified; each column scores how much it differs from both columns one
+    member width away (a thin upright standing out from what is behind it), ignoring entity
+    pixels and pixels off the image. A shift and scale of the even layout is searched first,
+    then each member moves locally to its strongest ridge."""
+    out = {}
+    expected = np.array([p["center"][0] + .5 for p in parts])
+    spacing = np.median(np.diff(expected)) if len(expected) > 1 else .5
+    for t, points in corners.items():
+        H = row_face(points)
+        if H is None:
+            continue
+        frame = np.asarray(image(t), np.float32)
+        h, w = frame.shape[:2]
+        S = np.diag([w, h, 1.]) @ H @ np.diag([1. / columns, 1. / rows, 1.])
+        flat = cv2.warpPerspective(frame, S, (columns, rows), flags=cv2.WARP_INVERSE_MAP | cv2.INTER_LINEAR)
+        valid = np.ones((h, w), np.uint8)
+        if occupied is not None:
+            valid[occupied[t]] = 0
+        valid = cv2.warpPerspective(valid, S, (columns, rows), flags=cv2.WARP_INVERSE_MAP | cv2.INTER_NEAREST) > 0
+        d = max(2, int(round(width * columns)))
+        if 2 * d >= columns:
+            continue
+        mid = flat[:, d:-d]
+        diff = np.minimum(np.abs(mid - flat[:, :-2 * d]).sum(-1), np.abs(mid - flat[:, 2 * d:]).sum(-1))
+        ok = valid[:, d:-d] & valid[:, :-2 * d] & valid[:, 2 * d:]
+        count = ok.sum(0)
+        score = np.where(count >= rows * .2, (diff * ok).sum(0) / np.maximum(count, 1), 0.)
+        score = np.pad(score, d)
+        score = np.convolve(score, np.ones(d) / d, mode="same")
+        if not score.any():
+            continue
+        lookup = lambda u: score[np.clip(np.round(u * columns).astype(int), 0, columns - 1)]
+        best, fit = -1., None
+        for scale in np.linspace(.85, 1.15, 13):
+            for shift in np.linspace(-.6, .6, 49) * spacing:
+                u = .5 + (expected - .5) * scale + shift
+                value = lookup(u).sum()
+                if value > best:
+                    best, fit = value, u
+        snapped = []
+        for u in fit:
+            window = np.arange(max(0, int((u - .25 * spacing) * columns)), min(columns, int((u + .25 * spacing) * columns) + 1))
+            snapped.append((window[np.argmax(score[window])] + .5) / columns if len(window) else u)
+        snapped = np.array(snapped)
+        if np.all(np.diff(snapped) > 0) and lookup(snapped).mean() > SNAP_CONTRAST * np.median(score[score > 0]):
+            out[t] = snapped
+    return out
+
+
+SNAP_CONTRAST = 1.2
+
+
+def member_strips(corners, parts, width, positions=None):
+    """Image strips of repeated members per overview: the members sit at row fractions (snapped
+    per frame when available, else the parts' layout) of the row's front face."""
     strips = {}
     for t, points in corners.items():
-        ends = {}
-        for sx in (-.5, .5):
-            for sy in (-.5, .5):
-                found = [v for k, v in points.items() if k[0] == sx and k[1] == sy]
-                if found:
-                    ends[(sx, sy)] = np.mean(found, axis=0)
-        if not all((sx, sy) in ends or (sx, -sy) in ends for sx in (-.5, .5) for sy in (-.5, .5)):
+        H = row_face(points)
+        if H is None:
             continue
-        def end(sx, sy):
-            if (sx, sy) in ends:
-                return ends[(sx, sy)]
-            return ends[(sx, -sy)]  # one vertical end missing: the member spans to the other
-        # The row's face is a planar rectangle: a homography maps (along-row, up) fractions
-        # to the image, so perspective foreshortening of the spacing is kept.
-        source = np.float32([[0, 0], [1, 0], [1, 1], [0, 1]])
-        target = np.float32([end(-.5, .5), end(.5, .5), end(.5, -.5), end(-.5, -.5)])
-        if abs(cv2.contourArea(target)) < 1e-5:
-            continue
-        H = cv2.getPerspectiveTransform(source, target)
+        fractions = positions.get(t) if positions else None
+        if fractions is None:
+            fractions = [part["center"][0] + .5 for part in parts]
         rows = []
-        for part in parts:
-            c, half = part["center"][0] + .5, width / 2
+        for part, c in zip(parts, fractions):
+            half = width / 2
             quad = cv2.perspectiveTransform(np.float32([[[c - half, 0], [c + half, 0], [c + half, 1], [c - half, 1]]]),
                                             H)[0].astype(float)
             span = abs(quad[1, 0] - quad[0, 0])
@@ -609,6 +704,24 @@ def boundary_order(front, back, depth, kernel):
         return None
     gap = (db - df) / max(df, db)
     return 1 if gap > ORDER_DEPTH else -1 if gap < -ORDER_DEPTH else 0
+
+
+STRIP_HOLLOW, STRIP_FILLED, STRIP_ROWS = .35, .75, 3
+
+
+def strip_fill(region, mask):
+    """Mean fill of the mask inside a member strip on rows where the mask flanks the strip on both sides."""
+    rows = np.flatnonzero(region.any(1) & mask.any(1))
+    fills = []
+    for y in rows:
+        xs = np.flatnonzero(region[y])
+        x0, x1 = xs[0], xs[-1]
+        reach = max(3, x1 - x0 + 1)
+        left = mask[y, max(0, x0 - reach):x0].any()
+        right = mask[y, x1 + 1:x1 + 1 + reach].any()
+        if left and right:
+            fills.append(mask[y, x0:x1 + 1].mean())
+    return float(np.mean(fills)) if len(fills) >= STRIP_ROWS else None
 
 
 def cluster(frames, pad):
@@ -664,12 +777,19 @@ def depth_order(masks, depth, walls, shape_regions, h, w, n, strips=None):
                     overlap = masks[e][t] & region
                     if region.sum() < ORDER_MIN_PIXELS:
                         continue
-                    # The SAM mask stops where a nearer member crosses it: the strip cuts
-                    # the silhouette (mask on both sides, little inside) and is nearer.
-                    order = boundary_order(region & ~masks[e][t], masks[e][t] & ~region, depth[t], kernel)
-                    if order == 1 and overlap.sum() < .3 * region.sum():
+                    # Silhouette form decides first (VGGT depth cannot resolve thin members):
+                    # mask on both sides of the strip but hollow inside -> the member is nearer;
+                    # mask filled across the strip -> the entity is nearer. Depth is the fallback.
+                    fill = strip_fill(region, masks[e][t])
+                    if fill is None:
+                        order = boundary_order(region & ~masks[e][t], masks[e][t] & ~region, depth[t], kernel)
+                        if order == 1 and overlap.sum() < .3 * region.sum():
+                            fill = 0.
+                        elif order == -1:
+                            fill = 1.
+                    if fill is not None and fill < STRIP_HOLLOW:
                         found[(shape, e)].setdefault(t, member["polygon"])
-                    elif order == -1 or overlap.sum() >= .5 * region.sum():
+                    elif fill is not None and fill > STRIP_FILLED:
                         polygon = polygon_of(masks[e][t], h, w)
                         if polygon:
                             found[(e, shape)].setdefault(t, polygon)
@@ -1004,8 +1124,10 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     all_rows = [r for values in rows.values() for r in values]
     layout = support_layout(all_rows, plan, set(modeled), h, w)
     occupied = np.any(list(all_masks.values()), axis=0) if all_masks else None
+    image = lambda t: cv2.warpPerspective(np.rint(np.clip(rgb[int(bundle["frame_indices"][t])], 0, 1) * 255).astype(np.uint8),
+                                          np.asarray(bundle["original_to_model"][t], float), (w, h))
     walls, shapes, background = background_structures(rows, plan, set(modeled) | {p["id"] for p in layout}, h, w,
-                                                      occupied)
+                                                      occupied, image)
     report["structures"] = background
     shape_regions = {s["entity"]: s.pop("_regions") for s in shapes}
     strips = {s["entity"]: s.pop("_strips") for s in shapes}
