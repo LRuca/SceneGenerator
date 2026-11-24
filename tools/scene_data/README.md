@@ -47,3 +47,22 @@ uses the agent review path. Those fixed-case metric failures remain
 diagnostic evidence; they are not automatic rejection decisions in the new flow.
 The numeric constraint expansion drafted after068 was withdrawn from execution.
 No new training sample is accepted.
+
+### Automatic image annotations
+
+After the masks stage, run `runner.py --stage annotate` with the same recipe
+and output directory. The stage sends images directly to Venus with
+`gpt-6.2-astra` using `OPENAI_API_KEY`. The geometry environment needs
+the OpenAI Python SDK, plus network access to the Venus endpoint.
+
+For an existing source run, use `python -m tools.scene_data.annotate
+--source-run RUN --out NEW_DIRECTORY --live` from the repository root, with
+`SCENEGEN_ROOT` set to the workspace root. Omit `--live` to inspect the
+sampled crops and full frames before a request. `--entity` can select one
+or several SAM query IDs, and `--max-frames` controls the per-candidate
+view budget.
+
+The stage saves the input images and transforms, raw completion, normalized
+observations and a review sheet. A landmark's search box and estimated point,
+a contact point and a support polygon retain their original source and
+geometry coordinates. These are VLM annotations for later geometric review.

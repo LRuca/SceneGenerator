@@ -72,7 +72,7 @@ def plan(recipe,run_dir,agent_review=False,spatial_hypotheses=None):
  return d
 
 def main():
- ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');reuse=ap.add_mutually_exclusive_group();reuse.add_argument('--reuse-observations',action='store_true');reuse.add_argument('--reuse-geometry',action='store_true');ap.add_argument('--stage',choices=['source','geometry','masks','model','package'],required=True)
+ ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');reuse=ap.add_mutually_exclusive_group();reuse.add_argument('--reuse-observations',action='store_true');reuse.add_argument('--reuse-geometry',action='store_true');ap.add_argument('--stage',choices=['source','geometry','masks','annotate','model','package'],required=True)
  ap.add_argument('--review-policy',choices=['agent','metric_legacy'],default='agent');ap.add_argument('--revision-parent');ap.add_argument('--spatial-hypotheses');ap.add_argument('--interaction-hypotheses');ap.add_argument('--structure-hypotheses');a=ap.parse_args()
  if a.spatial_hypotheses and a.review_policy!='agent':ap.error('Spatial hypotheses require agent review')
  if a.interaction_hypotheses and a.review_policy!='agent':ap.error('Interaction hypotheses require agent review')
@@ -113,6 +113,12 @@ def main():
  except subprocess.CalledProcessError:commit=None;delta=b''
  write(executions/(a.stage+'_'+uuid.uuid4().hex+'.json'),{'stage':a.stage,'code_commit':commit,'tracked_diff_sha256':hashlib.sha256(delta).hexdigest(),'dirty_tracked_code':bool(delta),'code_snapshot':ref(snapshot_path) if snapshot_path else None,'runner':ref(__file__),'recipe':ref(record)})
  run_dir=out/(recipe['id']+'_n50')
+ if a.stage=='annotate':
+  env = dict(os.environ, SCENEGEN_ROOT=str(GAFU))
+  subprocess.run([str(GF), '-m', 'tools.scene_data.annotate', '--source-run', str(run_dir),
+                  '--out', str(out/'annotations'), '--live'],
+                 cwd=ROOT.parents[1], env=env, check=True)
+  return
  from observation_evidence import canonical_fallbacks
  fallback=canonical_fallbacks(recipe)
  observations=[{**e,'fallback_queries':fallback.get(e['id'],[])} for e in recipe['observations']]
