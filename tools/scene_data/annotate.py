@@ -19,8 +19,12 @@ description and SAM queries are context. Use visible image evidence. Confirm the
 candidate ID separately for each entity. The outlines in overview images enclose SAM candidates; the labeled crops show the unmodified pixels.
 
 Return one JSON object with keys selections and observations.
-selections: [{"entity_id":"...","candidate_id":"..." or null,
+selections: [{"entity_id":"...","candidate_id":"..." or ["...", ...] or null,
               "image_ids":["..."],"reason":"..."}].
+SAM may split one physical entity into several candidate tracks over time, possibly
+listed under another entity's query. Then give every candidate ID that follows this
+same entity as a list, with crops of each in image_ids. A candidate belongs to at
+most one entity.
 observations: [{"entity_id":"...","part_id":"...","image_id":"...",
                 "kind":"landmark"|"contact"|"support"|"extent",
                 "visibility":"visible"|"partial"|"unknown",
@@ -208,11 +212,14 @@ def normalize_observation(row, images, selected):
     if not isinstance(part, str) or not part.strip():
         raise ValueError("Missing part ID")
     view = images[image_id]
-    candidate = selected.get(entity)
-    if not candidate:
+    chosen = selected.get(entity)
+    if not chosen:
         raise ValueError("No confirmed candidate for entity")
-    if view["candidate_id"] is not None and (view["entity_id"], view["candidate_id"]) != (entity, candidate):
-        raise ValueError("Crop does not belong to the confirmed candidate")
+    candidate = chosen[0]
+    if view["candidate_id"] is not None:
+        if view["candidate_id"] not in chosen:
+            raise ValueError("Crop does not belong to the confirmed candidate")
+        candidate = view["candidate_id"]
     kind, visibility = row["kind"], row["visibility"]
     if kind not in ("landmark", "contact", "support", "extent") or visibility not in ("visible", "partial", "unknown"):
         raise ValueError("Unknown observation kind or visibility")
@@ -262,6 +269,8 @@ def normalize(doc, packet):
     reports = {row["entity_id"]: row for row in packet["observations"]}
     images = packet["images"]
     selections, rejected, rows = {}, [], []
+    owners = {c: item["entity_id"] for item in packet["observations"] for c in item["candidate_ids"]}
+    claimed = set()
     for row in doc["selections"]:
         try:
             entity, candidate = row["entity_id"], row["candidate_id"]
@@ -273,14 +282,21 @@ def normalize(doc, packet):
             if not isinstance(refs, list) or any(i not in images for i in refs):
                 raise ValueError("Unknown evidence image")
             if candidate is not None:
-                if candidate not in report["candidate_ids"] or not any(
-                    (images[i]["entity_id"], images[i]["candidate_id"]) == (entity, candidate) for i in refs
-                ):
-                    raise ValueError("Candidate selection lacks matching image evidence")
+                listed = candidate if isinstance(candidate, list) else [candidate]
+                if not listed or len(set(listed)) != len(listed) or claimed & set(listed):
+                    raise ValueError("Candidate list empty, repeated or already claimed")
+                for item in listed:
+                    if item not in owners or not any(images[i]["candidate_id"] == item for i in refs):
+                        raise ValueError("Candidate selection lacks matching image evidence")
+                if listed[0] not in report["candidate_ids"] and len(listed) == 1:
+                    raise ValueError("A single candidate must come from the entity's own query")
+                claimed.update(listed)
+                row = dict(row, candidate_id=listed[0], candidate_ids=listed)
             selections[entity] = row
         except (KeyError, TypeError, ValueError) as exc:
             rejected.append(dict(kind="selection", record=row, reason=str(exc)))
-    selected = {entity: row["candidate_id"] for entity, row in selections.items()}
+    selected = {entity: row.get("candidate_ids") or ([row["candidate_id"]] if row["candidate_id"] else [])
+                for entity, row in selections.items()}
     seen = set()
     for row in doc["observations"]:
         try:

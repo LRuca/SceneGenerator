@@ -28,3 +28,23 @@ class AnnotationTests(unittest.TestCase):
         self.assertEqual(result["unresolved_entities"], [])
         self.assertEqual(result["observations"][0]["visibility"], "unknown")
         self.assertNotIn("geometry_point", result["observations"][0])
+
+    def test_split_tracks_select_a_list_and_each_candidate_once(self):
+        view = {"candidate_id": "rider:1", "entity_id": "rider", "source_frame": 9,
+                "geometry_frame": 4, "time_s": 0.75}
+        packet = {"observations": [{"entity_id": "rider", "candidate_ids": ["rider:0", "rider:1"]},
+                                   {"entity_id": "person", "candidate_ids": ["person:0", "person:1"]}],
+                  "images": {"r1": view, "p1": dict(view, entity_id="person", candidate_id="person:1"),
+                             "p0": dict(view, entity_id="person", candidate_id="person:0")}}
+        contact = {"entity_id": "rider", "part_id": "tire", "kind": "contact",
+                   "visibility": "unknown", "image_id": "p1"}
+        doc = {"selections": [{"entity_id": "rider", "candidate_id": ["rider:1", "person:1"],
+                               "reason": "same rider", "image_ids": ["r1", "p1"]},
+                              {"entity_id": "person", "candidate_id": "person:1",
+                               "reason": "claimed twice", "image_ids": ["p1"]}],
+               "observations": [contact]}
+        result = normalize(doc, packet)
+        self.assertEqual(result["selections"][0]["candidate_ids"], ["rider:1", "person:1"])
+        self.assertEqual(result["observations"][0]["candidate_id"], "person:1")
+        self.assertEqual([r["kind"] for r in result["rejected"]], ["selection"])
+        self.assertEqual(result["unresolved_entities"], ["person"])

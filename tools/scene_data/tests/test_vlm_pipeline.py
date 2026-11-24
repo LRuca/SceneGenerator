@@ -150,6 +150,35 @@ class CompileTests(unittest.TestCase):
             selection = json.loads((out / "candidate_selection.json").read_text())
             self.assertEqual(selection["selections"], {"car": "c1"})
 
+    def test_split_tracks_are_merged_across_queries(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            run, bundle = synthetic_run(root)
+            other = np.zeros((1, N, H, W), np.uint8)
+            other[0, 20:27, 20:40, 30:70] = 1  # the same car, found by another query
+            (run / "sam/person").mkdir(parents=True)
+            np.savez(run / "sam/person/masks.npz", masks=other, ids=np.array(["person:candidate_0"]))
+            write_json(run / "sam/person/manifest.json", dict(entity="person", candidate_ids=["person:candidate_0"],
+                                                              data=reference(run / "sam/person/masks.npz")))
+            doc = observations()
+            doc["selections"] = [dict(entity_id="car", candidate_id="c1",
+                                      candidate_ids=["c1", "person:candidate_0"])]
+            write_json(root / "annotations.json", doc)
+            plan = plan_scene.normalize(plan_doc(), PROMPT, [0, 8, 16], N)
+            write_json(root / "plan.json", plan)
+            metadata = dict(case="case", seed=0, model="m", prompt=PROMPT, frames=N, fps=12.0)
+            write_json(root / "recipe.json", plan_scene.build_recipe(plan, metadata))
+            with patch.object(ch, "load_bundle", return_value=({"source_rgb": reference(run / "rgb.npy")}, bundle)):
+                out, report = ch.compile_run(run, root / "annotations.json", root / "plan.json",
+                                             root / "recipe.json", root / "compiled")
+            spatial = json.loads((out / "spatial_hypotheses.json").read_text())
+            self.assertEqual(spatial["entities"][0].get("unseen_intervals", []), [])
+            chosen = json.loads((out / "candidate_selection.json").read_text())["selections"]["car"]
+            self.assertEqual(chosen["candidate"], "car:merged")
+            merged = json.loads(Path(chosen["manifest"]["path"]).read_text())
+            self.assertEqual(merged["candidates"], ["c1", "person:candidate_0"])
+            self.assertEqual(sum(merged["visibility"]), N - 1)
+
 
 def packet(root, available=True, attempt=0):
     evidence = {}
@@ -204,6 +233,29 @@ class BindingTests(unittest.TestCase):
                 binding(run, "car")
             write_json(run.parent / "candidate_selection.json", dict(selections={"car": "b"}))
             self.assertEqual(binding(run, "car")["candidate"], "b")
+
+    def test_merged_selection_binds_recorded_union(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from runner import binding
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder) / "out" / "case_n50"
+            (run / "geometry").mkdir(parents=True)
+            write_json(run / "geometry/manifest.json", dict(id=1))
+            (run / "sam/car").mkdir(parents=True)
+            write_json(run / "sam/car/manifest.json", dict(candidate_ids=["a", "b"], visible_frames=[3, 30], data={}))
+            merged = Path(folder) / "merged"
+            merged.mkdir()
+            np.savez(merged / "masks.npz", masks=np.ones((1, 12, 2, 2), bool), ids=np.array(["car:merged"]))
+            write_json(merged / "manifest.json", dict(geometry_manifest=reference(run / "geometry/manifest.json"),
+                                                     data=reference(merged / "masks.npz"), visibility=[True] * 12))
+            chosen = dict(manifest=reference(merged / "manifest.json"), data=reference(merged / "masks.npz"),
+                          candidate="car:merged")
+            write_json(run.parent / "candidate_selection.json", dict(selections={"car": chosen}))
+            self.assertEqual(binding(run, "car")["candidate"], "car:merged")
+            (run / "geometry/manifest.json").write_text(json.dumps(dict(id=2)))
+            with self.assertRaises(ValueError):
+                binding(run, "car")
 
 
 class PickFramesTests(unittest.TestCase):

@@ -248,6 +248,47 @@ def relations_for(entity, category, rows, signs, shown, surfaces, n_geometry, ke
     return phases, terrain
 
 
+def label(candidates):
+    return " + ".join(candidates)
+
+
+def owner_of(run, entity, candidate):
+    own = read_json(run / "sam" / entity / "manifest.json")
+    return entity if candidate in own["candidate_ids"] else candidate.rsplit(":", 1)[0]
+
+
+def selected_masks(run, entity, candidates, shape):
+    """Union of the chosen SAM tracks, which may come from several entity queries."""
+    union = np.zeros(shape, bool)
+    for candidate in candidates:
+        owner = owner_of(run, entity, candidate)
+        sam = read_json(run / "sam" / owner / "manifest.json")
+        with np.load(verify(sam["data"]), allow_pickle=False) as archive:
+            ids = archive["ids"].tolist()
+            if candidate not in ids:
+                raise ValueError(f"{candidate} is not in the SAM manifest of {owner}")
+            raw = archive["masks"][ids.index(candidate)]
+        if raw.shape != shape:
+            raise ValueError(f"SAM masks of {candidate} do not match the geometry grid")
+        union |= raw > (.5 if raw.dtype.kind == "f" else 0)
+    return union
+
+
+def merge_candidates(run, entity, candidates, masks, geometry, out):
+    folder = out / "merged" / entity
+    folder.mkdir(parents=True, exist_ok=False)
+    merged_id = f"{entity}:merged"
+    np.savez_compressed(folder / "masks.npz", masks=masks[None], ids=np.array([merged_id]))
+    sources = sorted({owner_of(run, entity, c) for c in candidates})
+    write_json(folder / "manifest.json", dict(
+        schema="scene_data.merged_observation.v1", entity=entity, candidates=candidates,
+        sources=[reference(run / "sam" / s / "manifest.json") for s in sources],
+        geometry_manifest=geometry, data=reference(folder / "masks.npz"),
+        visibility=masks.any(axis=(1, 2)).tolist(), operation="union"))
+    return dict(manifest=reference(folder / "manifest.json"), data=reference(folder / "masks.npz"),
+                candidate=merged_id)
+
+
 def compile_run(run, annotations_path, plan_path, recipe_path, out):
     annotations, plan, recipe = read_json(annotations_path), read_json(plan_path), read_json(recipe_path)
     metadata = read_json(run / "run.json")
@@ -259,29 +300,25 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out):
     video = run / "rgb.mp4"
     modeled = [e["id"] for e in recipe["scene_plan"]["entities"]]
     categories = {e["id"]: e.get("category", "generic") for e in plan["entities"]}
-    selections = {row["entity_id"]: row["candidate_id"] for row in annotations["selections"]
-                  if row.get("candidate_id") is not None}
+    selections = {row["entity_id"]: row.get("candidate_ids") or [row["candidate_id"]]
+                  for row in annotations["selections"] if row.get("candidate_id") is not None}
     rows = defaultdict(list)
     for row in annotations["observations"]:
         rows[row["entity_id"]].append(row)
     report = dict(entities={}, skipped={})
-    spatial, rigid, signs_by = [], {}, {}
+    spatial, rigid, signs_by, bound = [], {}, {}, {}
     for entity in modeled:
         if entity not in selections:
             report["skipped"][entity] = "no confirmed SAM candidate"
             continue
-        sam = read_json(run / "sam" / entity / "manifest.json")
-        with np.load(verify(sam["data"]), allow_pickle=False) as archive:
-            ids = archive["ids"].tolist()
-            raw = archive["masks"][ids.index(selections[entity])]
-        masks = raw > (.5 if raw.dtype.kind == "f" else 0)
-        if masks.shape != (n, h, w):
-            raise ValueError(f"SAM masks of {entity} do not match the geometry grid")
+        masks = selected_masks(run, entity, selections[entity], (n, h, w))
+        if len(selections[entity]) > 1:
+            bound[entity] = masks
         seen, shown = visibility(masks)
         if not seen.any():
             report["skipped"][entity] = "selected candidate has no visible mask"
             continue
-        entity_report = dict(candidate=selections[entity], category=categories.get(entity, "generic"),
+        entity_report = dict(candidate=label(selections[entity]), category=categories.get(entity, "generic"),
                              observed_frames=int(seen.sum()))
         extents = {r["geometry_frame"]: r["geometry_box_xyxy"] for r in rows[entity]
                    if r["kind"] == "extent" and "geometry_box_xyxy" in r}
@@ -290,7 +327,7 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out):
         keys = []
         for t in frames:
             box = edges_box(masks[t], h, w)
-            note = f"Confirmed SAM candidate {selections[entity]} mask on geometry frame {t}"
+            note = f"Confirmed SAM candidate {label(selections[entity])} mask on geometry frame {t}"
             if t in extents:
                 x0, y0 = center_uv(extents[t][:2], h, w)
                 x1, y1 = center_uv(extents[t][2:], h, w)
@@ -317,6 +354,7 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out):
     common = dict(geometry=geometry, reviewer=REVIEWER, analysis=plan["analysis"],
                   coordinate_space="normalized_image_edges", image_hw=[int(h), int(w)])
     out = new_run(out)
+    bound = {e: merge_candidates(run, e, selections[e], masks, geometry, out) for e, masks in bound.items()}
     written = {}
     spatial_doc = dict(schema="scene_baseline.spatial_hypotheses.v1", source_video_sha256=sha256(video),
                        entities=spatial, **common)
@@ -363,7 +401,7 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out):
         written["interaction"] = "interaction_hypotheses.json"
     write_json(out / "candidate_selection.json",
                dict(schema="scene_data.candidate_selection.v1",
-                    selections={e: selections[e] for e in modeled if e in selections},
+                    selections={e: bound.get(e, selections[e][0]) for e in modeled if e in selections},
                     annotations=reference(annotations_path)))
     written["candidate_selection"] = "candidate_selection.json"
     report.update(schema="scene_data.compile_report.v1", written=written, layout=surfaces,

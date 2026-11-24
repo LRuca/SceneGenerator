@@ -27,6 +27,14 @@ def binding(run_dir,entity,min_visible_frames=10):
  # one, identity is never guessed.
  selection=Path(run_dir).parent/'candidate_selection.json'
  chosen=json.loads(selection.read_text())['selections'].get(entity) if selection.is_file() else None
+ if isinstance(chosen,dict):
+  # Several SAM tracks of one physical entity, merged by the compiler into one
+  # recorded mask identity; the merged artifact must belong to this source run.
+  merged=json.loads(Path(chosen['manifest']['path']).read_text())
+  if merged.get('geometry_manifest')!=ref(run_dir/'geometry/manifest.json'):raise ValueError(f'Merged observation for {entity} belongs to another geometry')
+  if ref(chosen['manifest']['path'])!=chosen['manifest'] or merged['data']!=chosen['data']:raise ValueError(f'Merged observation for {entity} changed')
+  if sum(merged['visibility'])<min_visible_frames:raise ValueError(f'No usable observed trajectory for {entity}; required frames: {min_visible_frames}')
+  return {'manifest':chosen['manifest'],'data':chosen['data'],'candidate':chosen['candidate']}
  if chosen is not None:
   if chosen not in ids:raise ValueError(f'Selected candidate for {entity} is not in its SAM manifest')
   index=ids.index(chosen)
