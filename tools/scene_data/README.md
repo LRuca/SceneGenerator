@@ -5,7 +5,7 @@ coarse proposal, source/proxy visual and temporal evidence, and an agent's
 accept/revise/skip decision. Numeric diagnostics do not veto candidates or
 packaging. At most one same-source repair is allowed by default. Historical
 metric gates remain available only through `--review-policy metric_legacy`.
-The review packet/recorder is an agent handoff, not an autonomous VLM service.
+The review packet/recorder is an agent handoff; `run_auto` (below) wires it to a Venus VLM end to end.
 
 This directory records the generic pipeline, recipes, acceptance contracts and
 reproducible tests. Runtime outputs, media, checkpoints, caches and credentials
@@ -66,3 +66,48 @@ The stage saves the input images and transforms, raw completion, normalized
 observations and a review sheet. A landmark's search box and estimated point,
 a contact point and a support polygon retain their original source and
 geometry coordinates. These are VLM annotations for later geometric review.
+
+### Fully automatic VLM chain (`run_auto`)
+
+`python -m tools.scene_data.run_auto --source-run SOURCE_RUN --out NEW_DIR`
+runs one source clip end to end with no hand-written recipe, frame IDs or
+pixel coordinates. Each VLM call goes to Venus (`gpt-6.2-astra`) through
+`vlm_client.py`.
+
+1. `plan_scene` (VLM①) reads sampled source frames and returns entities
+   (id, category vehicle/bicycle_rider/person/generic, a short SAM query, a
+   query frame), support surfaces and a control prompt. It also adds generic
+   `fallback_queries`, which are used only when the main query finds no SAM
+   candidate.
+2. `observe` runs the runner `source`/`geometry`/`masks` stages (VGGT +
+   SAM3) through `run_pipeline --until masks`.
+3. `annotate` (VLM②) picks the SAM candidate(s) of each entity. It may
+   return a list when SAM split one object into several tracks. It then
+   marks landmarks, contacts and support polygons on crops and full frames.
+   View centres span both ends of each track. The first and last frames are
+   always included as full-frame overviews for support polygons.
+4. `compile_hypotheses` turns the annotations into spatial, structure,
+   interaction and candidate-selection hypotheses. These cover visibility
+   spans, rigid-pose keys from `proxy_templates`, support layout and
+   `supported_by` phases. Merged candidates are written as a union mask under
+   `compile_rN/merged/<entity>/` and bound by sha.
+5. `run_pipeline --resume` fits the model.
+6. `review_scene` (VLM③) compares source and proxy stills and the comparison
+   video. It returns accept, revise or skip. A revise sends its feedback back
+   to VLM② for round 1, which happens at most once. Accept snapshots the
+   model and runs `runner --stage package`.
+
+Everything is written to `auto_report.json`: stages, seconds, VLM tokens,
+code commit and `human_interventions=0`.
+
+Required environment: `SCENEGEN_ROOT`, `OPENAI_API_KEY` (pass it through
+stdin or the environment, never a file), `HTTP(S)_PROXY` to reach Venus,
+`SCENEGEN_GF_SOURCE` (GeometryForcing checkout) and `SCENEGEN_VGGT_WEIGHTS`
+(VGGT-1B). The geometry stages run without the key or proxy. On wkx-8 the
+wrapper is `$GAFU/conda/cache/scene-vlm-tmp/auto.sh SOURCE_RUN NAME`; set
+`GPU=` to pick devices.
+
+Known limits: a revise can only re-annotate; it cannot change the fit.
+person/generic have no rigid pose and no interaction. No `occludes` relation
+is produced. Background structures other than support terrain are not
+modelled. Templates cover vehicles and bicycles only.

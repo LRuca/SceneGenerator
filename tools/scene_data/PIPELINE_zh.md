@@ -255,3 +255,41 @@ python tools/scene_data/audit_conditioning_lineage.py --package PACKAGE --render
 单独修根又会破坏旧角度的遮挡。新联立校准经固定接地包围边界的解析证明后可
 同时优化根/关节，但红箱与公文包仍被逐帧局部排他检查拒绝。规则和校准均未
 成为默认流程；不能以普通平均指标通过覆盖这些失败。见reviews/joint_calibration_067。
+
+## B120：VLM 全自动串联（run_auto）
+
+入口是 `python -m tools.scene_data.run_auto --source-run SRC --out DIR`。整条链路不需要人工 recipe、帧号或像素坐标，依次经过以下阶段：
+
+1. plan（VLM①）：给出实体、类别、SAM query、support 表面和控制 prompt。
+2. observe：VGGT 和 SAM3。
+3. annotate（VLM②）：选择候选，可多选后合并；标注地标、接触点和 support 多边形。
+4. compile：编译 spatial、structure、interaction 和 candidate_selection 四类假设。
+5. fit：拟合模型。
+6. review（VLM③）：判定 accept、revise 或 skip。判为 revise 时，反馈交回 VLM② 重标，最多 1 次。
+7. accept 之后执行 package。
+
+auto_report 会记录各阶段耗时、token、commit，以及 `human_interventions=0`。
+
+**环境要求**
+- `SCENEGEN_ROOT`
+- `OPENAI_API_KEY`：只从 stdin 或环境变量读取，不得落盘
+- 代理
+- `SCENEGEN_GF_SOURCE`
+- `SCENEGEN_VGGT_WEIGHTS`
+
+几何阶段不会继承 key 和代理。
+
+**实测缺陷及修复**
+- plan 生成的 query 过长时 SAM 检不出候选：加入 fallback query。
+- 标注视图只覆盖轨迹中段，首尾靠外推：视图中心改为覆盖首尾。
+- SAM 把一个对象切成多段：VLM② 改为多选，再合并成 union 掩码。
+- `rigid_pose` 中 `unkeyed_visible_spans` 为 int64，JSON 写不出：改为 int。
+- 道路 support 只覆盖中段帧：首帧和末帧的全帧视图一律加入，多边形要求画到图像边界。
+
+**边界**
+- revise 只能重标，不能修改拟合方式。
+- person/generic 没有刚体位姿和交互。
+- 不产出 occludes 关系。
+- 除 support 地形外不建模其他背景结构（环岛 case 的 review 指出了这一缺失）。
+- 只有车辆和自行车模板。
+- 详细数据见研究记录 `reviews/batch_120_vlm_e2e/`。
