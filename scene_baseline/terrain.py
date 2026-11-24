@@ -121,7 +121,7 @@ def fit_support_heights(vertices, faces, anchors, weights, typical_step=None):
     height = np.sum(barycentric*triangles[facet, :, 2], axis=1)
     edges = np.unique(np.sort(faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1), axis=0)
     if typical_step is None:
-        typical_step = np.median(np.linalg.norm(np.diff(vertices[edges, :2], axis=1), axis=-1))
+        typical_step = np.median(np.linalg.norm(vertices[edges[:, 0], :2]-vertices[edges[:, 1], :2], axis=-1))
     # An unsupported footprint or an incompatible height remains an open
     # geometric question. Never extend the mesh onto those points.
     gap = anchors[:, 2] - height
@@ -158,14 +158,16 @@ def observed_supports(scene, groups):
                 subject = entities[rel['subject']]
                 support = entities[rel['object']]
                 target = next((part for part in support['parts'] if part['id'] == rel['object_part']), None)
-                if not target or target['kind'] != 'terrain' or subject['motion'] != 'rigid':
+                if (not target or target['kind'] != 'terrain' or subject['motion'] != 'rigid'
+                        or not subject['initialization'].get('spatial_lift', {}).get('rigid_pose')):
                     continue
                 part = next(part for part in subject['parts'] if part['id'] == rel['subject_part'])
                 matrix = np.asarray(part['canonical_to_entity'])
                 local = np.asarray(rel.get('subject_anchors', [rel.get('subject_anchor')]))
                 local = local @ matrix[:3, :3].T + matrix[:3, 3]
                 frame_indices = np.asarray(rel['evidence_frames'])
-                frame_indices = frame_indices[np.asarray(subject['renderable'])[frame_indices]]
+                visible = np.asarray(subject['renderable']) & np.asarray(support['renderable'])
+                frame_indices = frame_indices[visible[frame_indices]]
                 if not len(frame_indices):
                     continue
                 poses = np.asarray(subject['entity_to_world'])[frame_indices]

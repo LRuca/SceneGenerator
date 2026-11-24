@@ -281,6 +281,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     scale = float(np.median(a['depth']))
     entities = {e['id']: e for e in scene['entities']}
     freedoms = {m['entity']: m.get('adjust', []) for g in groups for m in g['members']}
+    terrain_entities = {e['id'] for e in entities.values() if any(p['kind'] == 'terrain' for p in e['parts'])}
     terrain_supports = {
         rel['subject'] for group in groups for phase in group['phases'] for rel in phase['relations']
         if rel['kind'] == 'supported_by' and any(
@@ -288,9 +289,13 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             for part in entities[rel['object']]['parts'])
     }
     # A terrain approximation cannot overrule an independently established rigid pose.
-    for eid in terrain_supports:
-        if entities[eid]['motion'] == 'rigid':
-            freedoms[eid] = []
+    protected_terrain_subjects = {
+        eid for eid in terrain_supports
+        if entities[eid]['motion'] == 'rigid' and
+        entities[eid]['initialization'].get('spatial_lift', {}).get('rigid_pose')
+    }
+    for eid in protected_terrain_subjects:
+        freedoms[eid] = []
     corridor_specs = {}
     for group in groups:
         for phase in group['phases']:
@@ -532,11 +537,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             nearby_radii=extra_sizes[:,0]/2, nearby_ids=[names[i] for i, keep in
                 zip(extras, (upright & round_section).tolist()) if keep])
     if not parameters:
-        if not terrain_supports:
+        if not protected_terrain_subjects:
             raise ValueError('No adjustable interaction variables')
         write_json(p/'scene.json', scene)
         write_json(p/'report.json', dict(hypotheses=reference(interaction_path),
-                   protected_terrain_subjects=sorted(terrain_supports), steps=0, automatic_acceptance=False))
+                   protected_terrain_subjects=sorted(protected_terrain_subjects), steps=0, automatic_acceptance=False))
         return p/'scene.json'
 
     def corridor_controls(state):
@@ -644,7 +649,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             gate = torch.zeros(n, dtype=torch.bool, device=device);gate[phase['frames'][0]:phase['frames'][1]+1] = True
             for rel in phase['relations']:
                 if rel['kind'] == 'supported_by':
-                    if not freedoms.get(rel['subject']) and rel['subject'] in terrain_supports:
+                    if rel['subject'] in protected_terrain_subjects and rel['object'] in terrain_entities:
                         continue
                     subject, obj = rel['subject'], rel['object']
                     source_parts = [part['id'] for part in entities[subject]['parts']]

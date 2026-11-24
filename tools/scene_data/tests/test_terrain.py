@@ -35,3 +35,16 @@ class TerrainTest(unittest.TestCase):
         np.testing.assert_allclose(overflow, 0, atol=1e-8)
         _, outside = surface_contact(torch.tensor([[8.,0.,0.]], dtype=torch.float64), mesh)
         self.assertGreater(outside.item(), 1.)
+
+    def test_contact_adjustment_keeps_terrain_footprint_and_ignores_outside_contact(self):
+        from scene_baseline.terrain import fit_support_heights
+
+        vertices = np.array([[0.,0.,0.], [1.,0.,0.], [0.,1.,0.], [1.,1.,0.]])
+        faces = np.array([[0,1,2], [1,3,2]])
+        anchors = np.array([[.3,.3,.16], [6.,6.,.25]])
+        fitted, report = fit_support_heights(vertices, faces, anchors, np.ones(len(anchors)))
+        np.testing.assert_array_equal(fitted[:, :2], vertices[:, :2])
+        np.testing.assert_array_equal(vertices[:, 2], 0.)
+        self.assertEqual(report['within_footprint'], 1)
+        self.assertEqual(report['used'], 1)
+        self.assertLess(report['median_abs_height_gap_after'], .08)

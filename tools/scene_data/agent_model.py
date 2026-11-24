@@ -111,11 +111,14 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     legacy_bends = {eid: entity for eid, entity in bend_entities.items() if eid not in joint_bends}
     has_bend = bool(legacy_bends)
     has_corridor = any(event.get('corridor') for _, event in passage_phases)
+    terrain_ids = {spec['id'] for spec in structure.get('layout', [])
+                   if spec.get('surface_model') == 'terrain'} if structure_hypotheses else set()
+    terrain_refitted = any(rel['kind'] == 'supported_by' and rel['object'] in terrain_ids
+                          for group in groups for phase in group['phases'] for rel in phase['relations'])
+    pose_dir = out/('fit_before_support_surface' if terrain_refitted else 'fit')
+    visible_dir = out/'fit_before_bend' if has_bend else pose_dir
+    fit_dir = out/'fit_before_visibility' if refine_boundaries else visible_dir
     retiming_report = None
-    if refine_boundaries:
-        fit_dir = out/'fit_before_visibility'
-    else:
-        fit_dir = out/('fit_before_bend' if has_bend else 'fit')
     coarse = out/'occupancy_fit' if interaction_hypotheses or structure_hypotheses else fit_dir
     if selected:
         fit(source,coarse,steps=FIT_STEPS,resolution=FIT_RESOLUTION,device='cuda',lr=.002,
@@ -134,10 +137,6 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if passage_phases:
         from scene_baseline.passage_views import export as export_passage_views
         export_passage_views(structural, passage_phases, out/'passage_initial')
-    terrain_refitted = bool(structure_hypotheses and not has_bend and any(
-        spec.get('surface_model') == 'terrain' for spec in structure.get('layout', [])) and groups)
-    if terrain_refitted and not refine_boundaries:
-        fit_dir = out/'fit_before_support_surface'
     if interaction_hypotheses:
         from scene_baseline.interaction_refinement import refine
         if has_corridor:
@@ -145,7 +144,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         fitted_scene = refine(structural,saved_interactions,out/'recipe.json',run_dir/'rgb.mp4',fit_dir,steps=FIT_STEPS)
         if has_corridor:
             from scene_baseline.corridor_retiming import refine as refine_timing
-            retimed_dir = out/'fit_before_visibility' if refine_boundaries else out/('fit_before_bend' if has_bend else 'fit')
+            retimed_dir = out/'fit_before_visibility' if refine_boundaries else visible_dir
             refine_timing(fitted_scene, fit_dir/'report.json', retimed_dir)
             retiming_report = retimed_dir/'report.json'
         result['interaction_policy']='prompt_assessed_source_positive_group_refinement_v1'
@@ -156,24 +155,23 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if refine_boundaries:
         from scene_baseline.visibility_transition import refine as refine_visibility
         visibility_input = retiming_report.with_name('scene.json') if retiming_report else fit_dir/'scene.json'
-        visibility_out = 'fit_before_bend' if has_bend else 'fit_before_support_surface' if terrain_refitted else 'fit'
-        refine_visibility(visibility_input, spatial, out/visibility_out, scan_masks=True)
+        refine_visibility(visibility_input, spatial, visible_dir, scan_masks=True)
         result['visibility_policy'] = 'source_bound_local_geometry_transitions'
-    if terrain_refitted and not has_bend:
-        from scene_baseline.terrain import refine_support_surfaces
-        visibility_scene = out/'fit_before_support_surface/scene.json' if refine_boundaries else fit_dir/'scene.json'
-        if not visibility_scene.parent == out/'fit':
-            refine_support_surfaces(visibility_scene, groups, out/'fit')
-            if refine_boundaries:
-                import shutil
-                shutil.copyfile(visibility_scene.with_name('visibility_report.json'), out/'fit/visibility_report.json')
     if has_bend:
+        from shutil import copyfile
         from scene_baseline.arc_box import fit_scene
-        base = out/'fit_before_bend/scene.json' if refine_boundaries else fit_dir/'scene.json'
-        fit_scene(base, legacy_bends, out/'bend_feedback')
-        (out/'fit').mkdir()
-        (out/'fit/scene.json').write_bytes((out/'bend_feedback/scene.json').read_bytes())
+        bend_input = visible_dir if refine_boundaries else retiming_report.parent if retiming_report else fit_dir
+        fit_scene(bend_input/'scene.json', legacy_bends, out/'bend_feedback')
+        pose_dir.mkdir()
+        copyfile(out/'bend_feedback/scene.json', pose_dir/'scene.json')
         result['axis_bend_policy'] = 'source_bound_curve_with_same_pose_straight_review'
+    if terrain_refitted:
+        from shutil import copyfile
+        from scene_baseline.terrain import refine_support_surfaces
+        refine_support_surfaces(pose_dir/'scene.json', groups, out/'fit')
+        visibility_report = visible_dir/'visibility_report.json'
+        if visibility_report.is_file():
+            copyfile(visibility_report, out/'fit/visibility_report.json')
     if joint_bends:
         from scene_baseline.arc_box import fit_scene
         output = out/('joint_bend_feedback' if legacy_bends else 'bend_feedback')
@@ -201,6 +199,8 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         result['diagnostics']['interaction'] = ref(interaction_report)
     if (out/'final_events.json').is_file():
         result['diagnostics']['final_events'] = ref(out/'final_events.json')
+    if terrain_refitted:
+        result['diagnostics']['support_surfaces'] = ref(out/'fit/support_surface_report.json')
     if retiming_report:
         result['diagnostics']['corridor_retiming'] = ref(retiming_report)
     finish()

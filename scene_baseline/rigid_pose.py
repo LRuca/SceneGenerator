@@ -12,6 +12,8 @@ from .temporal_occupancy import _sparsity, project, visible_spans
 def validate_pose(spec, shown):
     if 'front_axis' in spec and spec['front_axis'] not in ('+x', '-x', '+y', '-y', '+z', '-z'):
         raise ValueError('Rigid front axis must be a signed local axis')
+    if 'upright' in spec and type(spec['upright']) is not bool:
+        raise ValueError('Upright guidance must be a boolean')
     if spec.get('occupancy', 'completed') not in ('completed', 'fully_visible'):
         raise ValueError('Rigid occupancy must be completed or fully_visible')
     keys = spec.get('keys', [])
@@ -84,11 +86,12 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
             np.ascontiguousarray(points * size0, dtype=float), np.ascontiguousarray(uv),
             a['K'][t].astype(float), None, flags=cv2.SOLVEPNP_SQPNP)[:3]
         options = [(centers[t], rotation)]
-        for vector, offset in zip(vectors or (), offsets or ()):
+        for vector, offset in zip(vectors, offsets):
             root = a['c2w'][t, :3, :3] @ offset.ravel() + a['c2w'][t, :3, 3]
             basis = a['c2w'][t, :3, :3] @ Rotation.from_rotvec(vector.ravel()).as_matrix()
-            options.append((root, basis))
-        if spec.get('upright') and np.linalg.matrix_rank(points-points.mean(0)) == 2:
+            if np.isfinite(root).all() and np.isfinite(basis).all():
+                options.append((root, basis))
+        if np.linalg.matrix_rank(points-points.mean(0)) == 2:
             _, vectors, offsets = cv2.solvePnPGeneric(
                 np.ascontiguousarray(points * size0, dtype=float), np.ascontiguousarray(uv),
                 a['K'][t].astype(float), None, flags=cv2.SOLVEPNP_IPPE)[:3]
