@@ -289,10 +289,10 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             for part in entities[rel['object']]['parts'])
     }
     # A terrain approximation cannot overrule an independently established rigid pose.
+    from .terrain import has_independent_rigid_pose
     protected_terrain_subjects = {
         eid for eid in terrain_supports
-        if entities[eid]['motion'] == 'rigid' and
-        entities[eid]['initialization'].get('spatial_lift', {}).get('rigid_pose')
+        if has_independent_rigid_pose(entities[eid])
     }
     for eid in protected_terrain_subjects:
         freedoms[eid] = []

@@ -48,3 +48,35 @@ class TerrainTest(unittest.TestCase):
         self.assertEqual(report['within_footprint'], 1)
         self.assertEqual(report['used'], 1)
         self.assertLess(report['median_abs_height_gap_after'], .08)
+
+    def test_local_contact_field_preserves_distant_surface_and_footprint(self):
+        from scipy.spatial import Delaunay
+        from scene_baseline.terrain import fit_support_heights
+
+        xy = np.array(np.meshgrid(np.linspace(0, 2, 17), np.linspace(0, 2, 17))).reshape(2, -1).T
+        vertices = np.c_[xy, .1 * xy[:, 0]]
+        faces = Delaunay(xy).simplices
+        anchors = np.array([[.5, .5, .11], [4., 4., .25]])
+        fitted, report = fit_support_heights(vertices, faces, anchors, np.ones(2), smooth_radius=.35)
+        np.testing.assert_array_equal(fitted[:, :2], vertices[:, :2])
+        remote = np.linalg.norm(xy - anchors[0, :2], axis=1) >= .35
+        np.testing.assert_array_equal(fitted[remote], vertices[remote])
+        self.assertEqual(report['used'], 1)
+        self.assertLess(report['median_abs_height_gap_after'], .004)
+
+    def test_object_sfm_pose_contributes_observed_contacts_only(self):
+        from scene_baseline.terrain import observed_supports
+
+        shape = np.eye(4).tolist()
+        actor = dict(id='actor', motion='rigid', entity_to_world=[shape, shape],
+                     renderable=[True, True], parts=[dict(id='foot', canonical_to_entity=shape)],
+                     initialization=dict(rigid_pose_source='object_sfm'))
+        surface = dict(id='support', entity_to_world=[shape], renderable=[True, True],
+                       parts=[dict(id='surface', kind='terrain')])
+        contact = dict(kind='supported_by', subject='actor', object='support',
+                       subject_part='foot', object_part='surface', subject_anchor=[0, -.5, 0])
+        groups = [dict(phases=[dict(relations=[
+            dict(contact, evidence_frames=[0], basis='observed'),
+            dict(contact, evidence_frames=[1], basis='inferred')])])]
+        samples = observed_supports(dict(entities=[actor, surface]), groups)
+        np.testing.assert_allclose(np.concatenate(samples['support', 'surface']), [[0, -.5, 0]])

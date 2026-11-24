@@ -59,7 +59,9 @@ def validate(doc, geometry, source_video, shape, entity_ids):
             raise ValueError('Terrain requires a solid ground or background surface with visible regions')
         if mode == 'perspective' and (plane.get('components') or plane.get('openings')):
             raise ValueError('Physical components and openings require a solid layout')
-        for region in plane['regions']:
+        if plane.get('detail_regions') and surface_model != 'terrain':
+            raise ValueError('Local surface detail requires terrain')
+        for region in [*plane['regions'], *plane.get('detail_regions', [])]:
             polygon = np.asarray(region['polygon'], float)
             if type(region['frame']) is not int or not 0 <= region['frame'] < n or polygon.ndim != 2 or polygon.shape[1] != 2 or len(polygon) < 3 or not np.isfinite(polygon).all():
                 raise ValueError('Invalid layout image polygon')
@@ -390,25 +392,27 @@ def plane_bounds(regions, a, center, basis):
 
 def layout_surface(spec, a, excluded, up, binding, vertical=None):
     n, h, w = a['depth'].shape
-    points, samples = [], []
-    for region in spec['regions']:
-        t = region['frame']
-        mask = polygon_mask(region['polygon'], h, w) & ~excluded[t]
-        yy, xx = np.nonzero(mask)
-        if not len(xx):
-            continue
-        index = np.linspace(0, len(xx)-1, min(1600, len(xx))).round().astype(int)
-        uv = np.c_[xx[index], yy[index]]
-        points.append(lift(uv, a['depth'][t, yy[index], xx[index]], a, t))
-        samples.append(dict(frame=t, pixels=int(mask.sum())))
+    points, detail, samples = [], [], []
+    for regions, destination in ((spec['regions'], points), (spec.get('detail_regions', []), detail)):
+        for region in regions:
+            t = region['frame']
+            mask = polygon_mask(region['polygon'], h, w) & ~excluded[t]
+            yy, xx = np.nonzero(mask)
+            if not len(xx):
+                continue
+            index = np.linspace(0, len(xx)-1, min(1600, len(xx))).round().astype(int)
+            uv = np.c_[xx[index], yy[index]]
+            cloud = lift(uv, a['depth'][t, yy[index], xx[index]], a, t)
+            destination.append(cloud[np.isfinite(cloud).all(axis=1)])
+            samples.append(dict(frame=t, pixels=int(mask.sum()), detail=destination is detail))
     if not points:
         raise ValueError('No unoccluded layout evidence: '+spec['id'])
     role = spec['role']
     if spec.get('surface_model') == 'terrain':
         from .terrain import fit_mesh
         cloud = np.concatenate(points)
-        cloud = cloud[np.isfinite(cloud).all(axis=1)]
-        pose, vertices, faces = fit_mesh(cloud, up, a['c2w'][0, :3, 0])
+        detailed = np.concatenate(detail) if detail else None
+        pose, vertices, faces = fit_mesh(cloud, up, a['c2w'][0, :3, 0], detail=detailed)
         entity = dict(id=spec['id'], label=spec.get('label', role), motion='static',
             parts=[dict(id='surface', kind='terrain', role=role, canonical_to_entity=np.eye(4).tolist(),
                         vertices=vertices.tolist(), faces=faces.tolist())],
@@ -417,6 +421,9 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
             semantic_style=dict(role=spec.get('semantic_role', 'background'), material=spec.get('material', 'neutral')),
             initialization=dict(representation='layout_terrain', structure_hypotheses=binding,
                                 evidence=spec['evidence'], role=role))
+        if detail:
+            span = np.percentile(vertices[:, :2], 97, axis=0) - np.percentile(vertices[:, :2], 3, axis=0)
+            entity['parts'][0]['support_radius'] = float(np.linalg.norm(span) / 15)
         return entity, up, dict(entity=spec['id'], role=role, surface_model='terrain',
                                regions=samples, vertices=len(vertices), triangles=len(faces),
                                height_span=float(np.ptp(vertices[:, 2])))

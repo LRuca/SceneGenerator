@@ -3,10 +3,12 @@ import numpy as np
 from scipy.spatial import Delaunay, cKDTree
 
 
-def fit_mesh(points, up, right):
+def fit_mesh(points, up, right, *, detail=None):
     """Fuse visible samples in a gravity-aligned frame into a coarse height mesh."""
     if len(points) < 3:
         raise ValueError('Terrain needs at least three finite depth samples')
+    if detail is not None and len(detail):
+        points = np.concatenate([points, detail])
     origin = np.median(points, axis=0)
     right = right - (right @ up)*up
     right /= np.linalg.norm(right)
@@ -21,6 +23,7 @@ def fit_mesh(points, up, right):
     occupied, ids = np.unique(cells, axis=0, return_inverse=True)
     vertices = []
     occupancy = {tuple(cell) for cell in occupied}
+    detail_tree = cKDTree((detail-origin) @ basis[:, :2]) if detail is not None and len(detail) else None
     for i, cell in enumerate(occupied):
         samples = local[ids == i]
         vertices.append(np.median(samples, axis=0))
@@ -32,22 +35,36 @@ def fit_mesh(points, up, right):
             coordinate = samples[:, :2] @ direction
             edge = samples[coordinate >= np.quantile(coordinate, .88)]
             vertices.append(np.median(edge, axis=0))
+    if detail_tree is not None:
+        fine = step/3
+        fine_cells = np.floor(horizontal/fine).astype(int)
+        near_detail = detail_tree.query(horizontal)[0] <= fine
+        cells = fine_cells[near_detail]
+        samples = local[near_detail]
+        _, inverse = np.unique(cells, axis=0, return_inverse=True)
+        order = np.argsort(inverse)
+        for group in np.split(order, np.flatnonzero(np.diff(inverse[order])) + 1):
+            if len(group):
+                vertices.append(np.median(samples[group], axis=0))
     vertices = np.unique(np.array(vertices), axis=0)
     # Estimate local slope from the pooled cloud, downweighting height outliers.
     tree = cKDTree(horizontal)
     for i, point in enumerate(vertices):
-        nearby = tree.query_ball_point(point[:2], step*1.55)
+        bandwidth = step
+        if detail_tree is not None and detail_tree.query(point[:2])[0] < step/2:
+            bandwidth /= 3
+        nearby = tree.query_ball_point(point[:2], bandwidth*1.55)
         if len(nearby) < 8:
             continue
         delta = horizontal[nearby] - point[:2]
-        design = np.c_[np.ones(len(delta)), delta/step]
+        design = np.c_[np.ones(len(delta)), delta/bandwidth]
         heights = local[nearby, 2]
-        weights = np.exp(-np.square(delta/step).sum(axis=1))
+        weights = np.exp(-np.square(delta/bandwidth).sum(axis=1))
         for _ in range(3):
             root = np.sqrt(weights)
             coeff = np.linalg.lstsq(design*root[:, None], heights*root, rcond=None)[0]
             deviation = np.abs(heights - design@coeff)
-            weights *= np.minimum(1., (np.median(deviation)*1.5+step*.015)/np.maximum(deviation, 1e-9))
+            weights *= np.minimum(1., (np.median(deviation)*1.5+bandwidth*.015)/np.maximum(deviation, 1e-9))
         vertices[i, 2] = coeff[0]
     if len(vertices) < 3 or np.linalg.matrix_rank(vertices[:, :2] - vertices[0, :2]) < 2:
         raise ValueError('Terrain needs depth coverage across a two-dimensional footprint')
@@ -103,47 +120,74 @@ def surface_contact(local, triangles):
     return gap, overflow
 
 
-def fit_support_heights(vertices, faces, anchors, weights, typical_step=None):
-    """Adjust one static height field using contacts from an independently fitted pose."""
+def fit_support_heights(vertices, faces, anchors, weights, typical_step=None, *, smooth_radius=None):
+    """Fit contact heights with a displacement field on the existing footprint."""
     from scipy.optimize import least_squares
+    from scipy.sparse import coo_matrix, eye, vstack
 
     triangles = vertices[faces]
-    delta = anchors[:, None, :2] - triangles[None, :, 0, :2]
+    offset = anchors[:, None, :2] - triangles[None, :, 0, :2]
     edge = triangles[:, 1:, :2] - triangles[:, :1, :2]
     axes = np.linalg.inv(edge.transpose(0, 2, 1))
-    xy = np.einsum('fij,afj->afi', axes, delta)
+    xy = np.einsum('fij,afj->afi', axes, offset)
     uvw = np.concatenate([1-xy.sum(-1, keepdims=True), xy], axis=-1)
-    score = uvw.min(-1)
-    facet = score.argmax(-1)
+    scores = uvw.min(-1)
+    facet = scores.argmax(-1)
     rows = np.arange(len(anchors))
-    inside = score[rows, facet] >= -1e-6
+    inside = scores[rows, facet] >= -1e-6
     barycentric = uvw[rows, facet]
-    height = np.sum(barycentric*triangles[facet, :, 2], axis=1)
+    gap = anchors[:, 2] - np.sum(barycentric*triangles[facet, :, 2], axis=1)
     edges = np.unique(np.sort(faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1), axis=0)
     if typical_step is None:
         typical_step = np.median(np.linalg.norm(vertices[edges[:, 0], :2]-vertices[edges[:, 1], :2], axis=-1))
-    # An unsupported footprint or an incompatible height remains an open
-    # geometric question. Never extend the mesh onto those points.
-    gap = anchors[:, 2] - height
-    accepted = inside & (np.abs(gap) <= typical_step * 1.5)
+    tolerance = typical_step if smooth_radius is None else smooth_radius
+    accepted = inside & (np.abs(gap) <= tolerance * 1.5)
     report = dict(contacts=len(anchors), within_footprint=int(inside.sum()), used=int(accepted.sum()))
     if not accepted.any():
         return vertices.copy(), report
-    contacts = np.zeros((accepted.sum(), len(vertices)))
-    contacts[np.arange(len(contacts))[:, None], faces[facet[accepted]]] = barycentric[accepted]
-    ridge = np.zeros((len(edges), len(vertices)))
-    ridge[np.arange(len(edges))[:, None], edges] = [-1, 1]
-    rows = np.r_[contacts*weights[accepted, None], ridge*.42, np.eye(len(vertices))*.24]
-    target = np.r_[gap[accepted]*weights[accepted], np.zeros(len(edges)+len(vertices))]
-    delta = least_squares(lambda v: rows@v-target, np.zeros(len(vertices)), jac=lambda _: rows,
-                          loss='soft_l1', f_scale=typical_step*.18,
-                          bounds=(-.6*typical_step,.6*typical_step), max_nfev=18).x
+    contacts = coo_matrix((barycentric[accepted].ravel(),
+                          (np.repeat(np.arange(accepted.sum()), 3), faces[facet[accepted]].ravel())),
+                         shape=(accepted.sum(), len(vertices))).tocsr()
+    contact_weight = weights[accepted]
+    if smooth_radius is None:
+        ridge = coo_matrix((np.tile([-.42, .42], len(edges)),
+                            (np.repeat(np.arange(len(edges)), 2), edges.ravel())),
+                           shape=(len(edges), len(vertices)))
+        system = vstack([contacts.multiply(contact_weight[:, None]), ridge, eye(len(vertices))*.24], format='csr')
+        target = np.r_[gap[accepted]*contact_weight, np.zeros(len(edges)+len(vertices))]
+        delta = least_squares(lambda v: system@v-target, np.zeros(len(vertices)), jac=lambda _: system.copy(),
+                              loss='soft_l1', f_scale=typical_step*.18,
+                              bounds=(-.6*typical_step,.6*typical_step), max_nfev=25).x
+    else:
+        # Bound displacement independently of tessellation. A compact basis gives
+        # nearby contacts a shared adjustment and limits its effect on other areas.
+        centers = anchors[accepted, :2]
+        distance = np.linalg.norm(vertices[:, None, :2] - centers[None], axis=-1)
+        fraction = np.clip(distance/smooth_radius, 0., 1.)
+        field = (1-fraction)**4 * (1+4*fraction)
+        field /= np.maximum(1., field.sum(axis=1, keepdims=True))
+        projected = (contacts @ field)*contact_weight[:, None]
+        damping = np.eye(len(centers))*.10
+        system = np.concatenate([projected, damping])
+        target = np.r_[gap[accepted]*contact_weight, np.zeros(len(centers))]
+        fit = least_squares(lambda c: system@c-target, np.zeros(len(centers)), jac=lambda _: system.copy(),
+                            loss='soft_l1', f_scale=smooth_radius*.20,
+                            bounds=(-.65*smooth_radius,.65*smooth_radius))
+        delta = field@fit.x
     result = vertices.copy()
     result[:, 2] += delta
+    residual = gap[inside] - np.sum(barycentric[inside]*delta[faces[facet[inside]]], axis=1)
     report.update(median_abs_height_gap_before=float(np.median(np.abs(gap[inside]))),
-                  median_abs_height_gap_after=float(np.median(np.abs(gap[inside] -
-                      np.sum(barycentric[inside]*delta[faces[facet[inside]]], axis=1)))))
+                  median_abs_height_gap_after=float(np.median(np.abs(residual))),
+                  max_height_adjustment=float(np.max(np.abs(delta))))
     return result, report
+
+
+def has_independent_rigid_pose(entity):
+    initialization = entity.get('initialization', {})
+    return entity['motion'] == 'rigid' and (
+        initialization.get('rigid_pose_source') == 'object_sfm'
+        or bool(initialization.get('spatial_lift', {}).get('rigid_pose')))
 
 
 def observed_supports(scene, groups):
@@ -158,8 +202,7 @@ def observed_supports(scene, groups):
                 subject = entities[rel['subject']]
                 support = entities[rel['object']]
                 target = next((part for part in support['parts'] if part['id'] == rel['object_part']), None)
-                if (not target or target['kind'] != 'terrain' or subject['motion'] != 'rigid'
-                        or not subject['initialization'].get('spatial_lift', {}).get('rigid_pose')):
+                if not target or target['kind'] != 'terrain' or not has_independent_rigid_pose(subject):
                     continue
                 part = next(part for part in subject['parts'] if part['id'] == rel['subject_part'])
                 matrix = np.asarray(part['canonical_to_entity'])
@@ -192,7 +235,8 @@ def refine_support_surfaces(scene_path, groups, out):
                 continue
             anchors = np.concatenate(samples)
             vertices, faces = validate_mesh(part)
-            fitted, stats = fit_support_heights(vertices, faces, anchors, np.ones(len(anchors)))
+            fitted, stats = fit_support_heights(vertices, faces, anchors, np.ones(len(anchors)),
+                                               smooth_radius=part.get('support_radius'))
             part['vertices'] = fitted.tolist()
             report.append(dict(entity=entity['id'], part=part['id'], **stats))
     validate_scene(scene, len(bundle['depth']))
