@@ -19,6 +19,7 @@ from tools.scene_data.review_scene import PROMPT, build_parts, decide
 from tools.scene_data.vlm_client import BASE_URL, MODEL, chat, parse_json, usage
 
 SCHEMA = "scene_data.eval_compare.v1"
+RETRIES = 4
 
 
 def final_round(packet):
@@ -49,11 +50,16 @@ def review_once(model, folder, args):
     if not inspected:
         return dict(decision="skip", error="no visual evidence")
     start = time.perf_counter()
-    try:
-        raw = chat(PROMPT, parts, model=args.model, base_url=args.base_url, timeout=args.timeout)
-        doc = parse_json(raw)
-    except Exception as exc:  # provider or parse failure is recorded, not fatal
-        return dict(decision="error", error=f"{type(exc).__name__}: {exc}"[:300])
+    for attempt in range(RETRIES):
+        try:
+            raw = chat(PROMPT, parts, model=args.model, base_url=args.base_url, timeout=args.timeout)
+            doc = parse_json(raw)
+            break
+        except Exception as exc:  # provider or parse failure: retry, then record
+            error = f"{type(exc).__name__}: {exc}"[:300]
+            time.sleep(20 * (attempt + 1))
+    else:
+        return dict(decision="error", error=error)
     write_json(folder / "response.json", raw)
     review, notes = decide(doc, packet, inspected)
     write_json(folder / "review.json", review)

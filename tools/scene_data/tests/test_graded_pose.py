@@ -30,15 +30,25 @@ class CompileGradingTests(unittest.TestCase):
         other = np.zeros_like(masks)
         other[9, 20:40, 60 + 9:70 + 9] = True        # another entity adjoins the mask
         seen, shown = ch.visibility(masks)
-        complete, reasons = ch.complete_frames("bike", masks, {"car": other}, seen, shown, {12: [0, 0, 1, 1]})
-        self.assertEqual(set(reasons), {3, 6, 9, 12})
-        self.assertIn("border", reasons[3])
-        self.assertIn("car", reasons[9])
-        self.assertEqual(len(complete), N - 4)
+        complete, reasons, truncated = ch.complete_frames("bike", masks, {"car": other}, seen, shown,
+                                                          {12: [0, 0, 1, 1]})
+        # border contact and a contact along a box side keep the frame complete with that side open
+        self.assertEqual(set(reasons), {6, 12})
+        self.assertIn(3, complete)
+        self.assertEqual([(d["frame"], d["side"]) for d in truncated], [(9, "right")])
+        self.assertEqual(len(complete), N - 2)
+
+    def test_contact_inside_the_box_is_not_a_truncated_side(self):
+        other = np.zeros_like(self.masks)
+        other[5, 25:35, 35:45] = True                 # overlaps the middle, no side
+        complete, reasons, truncated = ch.complete_frames("bike", self.masks, {"car": other}, self.seen,
+                                                          self.shown, {})
+        self.assertIn("away from a box side", reasons[5])
+        self.assertEqual(truncated, [])
 
     def test_three_point_frames_fill_a_long_gap_and_others_become_anchors(self):
         rows = []
-        for t in (0, 1, 27, 28):
+        for t in (0, 1, 28, 29):
             rows += [row(t, p, (30 + t, 35)) for p in ("leading_hub",)]
             rows += [row(t, "trailing_hub", (55 + t, 35)), row(t, "handlebar", (35 + t, 25)),
                      row(t, "rider_hip", (50 + t, 22))]
@@ -51,7 +61,8 @@ class CompileGradingTests(unittest.TestCase):
                                 complete=list(range(N)))
         self.assertEqual(report["rigid_keys"][:2], [0, 1])
         self.assertTrue(set(report["sparse_keys"]) <= {10, 14, 20} and report["sparse_keys"])
-        self.assertLessEqual(report["max_key_gap"], ch.KEY_GAP)
+        self.assertLessEqual(report["max_key_gap"], ch.MAX_KEY_GAP)
+        self.assertEqual(report["gaps_needing_keys"], [])
         self.assertIn(17, report["anchor_frames"])
         self.assertEqual(pose["occupancy"], "per_frame")
         self.assertNotIn("upright", pose)            # bicycle template is not grounded
@@ -65,12 +76,60 @@ class CompileGradingTests(unittest.TestCase):
         self.assertNotIn("leading_hub", dropped)
         self.assertIn("outside", dropped["handlebar"])
 
-    def test_refill_targets_the_longest_unkeyed_stretch(self):
-        report = dict(rigid_keys=[0, 1, 28])
-        frames = ch.refill_frames(report, {0, 1, 28, 14}, self.seen, self.shown)
-        self.assertTrue(frames and all(2 <= t <= 27 and t != 14 for t in frames))
+    def test_shape_change_requires_a_key_inside_a_short_gap(self):
+        masks = self.masks.copy()
+        for t in range(10, 14):                       # the silhouette turns tall for a few frames
+            masks[t] = False
+            masks[t, 5:55, 30 + t:50 + t] = True
+        seen, shown = ch.visibility(masks)
+        features = {t: ch.shape_features(masks[t]) for t in range(N)}
+        gaps = ch.gap_profile([0, 8, 16, 24, 29], shown, features)
+        flagged = [g for g in gaps if ch.needs_key(g)]
+        self.assertEqual([g["bounds"] for g in flagged], [(9, 15)])
+        self.assertEqual(max(flagged[0]["deviation"], key=flagged[0]["deviation"].get) in range(10, 14), True)
+        calm = ch.gap_profile([0, 8, 16, 24, 29], self.shown, {t: ch.shape_features(self.masks[t]) for t in range(N)})
+        self.assertFalse(any(ch.needs_key(g) for g in calm))
+
+    def test_a_span_without_keys_always_needs_one(self):
+        features = {t: ch.shape_features(self.masks[t]) for t in range(N)}
+        gaps = ch.gap_profile([], self.shown, features)
+        self.assertEqual([(g["bounds"], ch.needs_key(g)) for g in gaps], [((0, N - 1), True)])
+        report = {}
+        rows = [row(t, "handlebar", (35 + t, 25)) for t in (5, 9)]
+        ch.rigid_pose("bike", "bicycle_rider", rows, self.masks, self.seen, self.shown, H, W, report)
+        self.assertTrue(report["gaps_needing_keys"][0]["unkeyed"])
+        wanted = ch.refill_frames(report, {5, 9}, self.seen, self.shown, {t: 1. for t in range(N)})
+        self.assertTrue(wanted and not {5, 9} & set(wanted))
+
+    def test_refill_prefers_departing_complete_frames(self):
+        report = dict(gaps_needing_keys=[dict(frames=[2, 27], length=26, deviation={"9": 3., "10": 4., "20": .5})])
+        completeness = {t: 1. for t in range(N)}
+        completeness[10] = 0.                        # occluded: never asked
+        frames = ch.refill_frames(report, {14}, self.seen, self.shown, completeness)
+        self.assertIn(9, frames)
+        self.assertNotIn(10, frames)
+        self.assertNotIn(14, frames)
         self.assertLessEqual(len(frames), ch.REFILL_PER_ENTITY)
-        self.assertEqual(ch.refill_frames(dict(rigid_keys=list(range(0, N, 4))), set(), self.seen, self.shown), [])
+        self.assertEqual(ch.refill_frames(dict(gaps_needing_keys=[]), set(), self.seen, self.shown, completeness), [])
+
+    def test_orientation_votes_from_any_sided_pair(self):
+        def lm(t, part, x):
+            return dict(entity_id="car", kind="landmark", part_id=part, visibility="visible", geometry_frame=t,
+                        geometry_point=[x, 30])
+        # front (local x -.32/-.04) left of rear (+.32/+.37) -> +1, from roofs only (no hubs)
+        rows = [lm(3, "roof_front_near", 40), lm(3, "roof_rear_near", 80), lm(9, "roof_front_far", 90),
+                lm(9, "rear_hub_near", 50)]
+        signs, measured, source = ch.near_signs(rows, 12, "vehicle")
+        self.assertEqual((measured, source), ({3: 1, 9: -1}, "landmark_order"))
+        self.assertEqual((signs[0], signs[11]), (1, -1))
+
+    def test_orientation_falls_back_to_travel_direction(self):
+        masks = np.zeros((10, H, W), bool)
+        for t in range(10):
+            masks[t, 20:40, 80 - 6 * t:100 - 6 * t] = True   # moves left by three widths
+        signs, measured, source = ch.near_signs([], 10, "vehicle", masks)
+        self.assertEqual(source, "travel_direction")
+        self.assertEqual(set(signs.values()), {1})       # front (-x) leads to the left -> near is +z
 
 
 class PoseSpecTests(unittest.TestCase):
@@ -109,6 +168,33 @@ class PoseSpecTests(unittest.TestCase):
         box = np.array([10., 10, 20, 20])
         self.assertTrue(np.allclose(envelope_error(np.array([5., 5, 25, 25]), box, True), 0))
         self.assertTrue(np.all(envelope_error(np.array([12., 12, 18, 18]), box, True) != 0))
+
+    def test_open_side_allows_overshoot_only_on_that_side(self):
+        box = np.array([10., 10, 20, 20])
+        open_right = np.array([False, False, True, False])
+        error = envelope_error(np.array([10., 10, 30, 20]), box, open_right)
+        self.assertTrue(np.allclose(error, 0))         # extends past the cut right edge
+        error = envelope_error(np.array([10., 10, 15, 20]), box, open_right)
+        self.assertLess(error[2], 0)                    # but must reach it
+        error = envelope_error(np.array([5., 10, 20, 20]), box, open_right)
+        self.assertLess(error[0], 0)                    # closed sides stay two-sided
+
+    def test_truncated_side_spec(self):
+        shown = np.ones(10, bool)
+        validate_pose(dict(keys=[self.key(0, 4)], truncated_sides=[dict(frame=2, side="left", evidence="e")]), shown)
+        for bad in (dict(frame=2, side="middle", evidence="e"), dict(frame=2, side="left"),
+                    dict(frame=20, side="left", evidence="e")):
+            with self.assertRaises(ValueError):
+                validate_pose(dict(keys=[self.key(0, 4)], truncated_sides=[bad]), shown)
+
+    def test_point_weight_range(self):
+        shown = np.ones(10, bool)
+        key = self.key(0, 4)
+        key["points"][0]["weight"] = .4
+        validate_pose(dict(keys=[key]), shown)
+        key["points"][0]["weight"] = 0
+        with self.assertRaises(ValueError):
+            validate_pose(dict(keys=[key]), shown)
 
 
 class FitPoseTests(unittest.TestCase):

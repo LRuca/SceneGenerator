@@ -24,6 +24,12 @@ def validate_pose(spec, shown):
             raise ValueError('Per-frame occupancy needs ordered visible complete frames and their evidence')
     elif 'complete_frames' in spec:
         raise ValueError('Complete frames are only read with per_frame occupancy')
+    truncated = spec.get('truncated_sides', [])
+    if (not isinstance(truncated, list) or any(
+            not isinstance(item, dict) or type(item.get('frame')) is not int or not 0 <= item['frame'] < len(shown)
+            or not shown[item['frame']] or item.get('side') not in ('left', 'top', 'right', 'bottom')
+            or not item.get('evidence') for item in truncated)):
+        raise ValueError('Truncated sides need a visible frame, a box side and evidence')
     keys = spec.get('keys', [])
     frames = [key['frame'] for key in keys]
     if (not frames or frames != sorted(set(frames))
@@ -41,6 +47,9 @@ def validate_pose(spec, shown):
                 or np.linalg.matrix_rank(local - local.mean(0)) < 2
                 or len(np.unique(local, axis=0)) != len(local) or not key.get('evidence')):
             raise ValueError('Rigid pose key needs four (three when sparse) distinct visible, noncollinear correspondences')
+        if any('weight' in p and not (isinstance(p['weight'], (int, float)) and 0 < p['weight'] <= 1)
+               for p in key['points']):
+            raise ValueError('Rigid pose point weight must be in (0, 1]')
     anchors = spec.get('anchors', [])
     anchor_frames = [anchor['frame'] for anchor in anchors]
     if (anchor_frames != sorted(set(anchor_frames)) or set(anchor_frames) & set(frames)
@@ -69,9 +78,25 @@ def validate_pose(spec, shown):
 
 
 def envelope_error(envelope, box, inside):
-    """Signed box error; with inside only a proxy smaller than the visible mask is penalised."""
-    error = envelope - box
-    return np.r_[np.maximum(error[:2], 0), np.minimum(error[2:], 0)] if inside else error
+    """Signed box error (x0, y0, x1, y1). `inside` is one flag or one flag per side; on an
+    open side only a proxy that stops short of the observed edge is penalised, so the
+    projection may extend past a truncated edge (image border or occluder) but not fall inside it."""
+    error = np.asarray(envelope, float) - box
+    one_sided = np.concatenate([np.maximum(error[..., :2], 0), np.minimum(error[..., 2:], 0)], axis=-1)
+    return np.where(np.broadcast_to(np.asarray(inside, bool), error.shape), one_sided, error)
+
+
+def truncated_sides(spec, mask, shown, h, w, margin=1):
+    """Per-frame open box sides: mask sides on the image border plus compiler-listed occluder sides."""
+    sides = np.zeros((len(shown), 4), dtype=bool)
+    if mask is not None:
+        for t in np.flatnonzero(shown):
+            y, x = np.where(mask[t])
+            if len(x):
+                sides[t] = [x.min() <= margin, y.min() <= margin, x.max() >= w-1-margin, y.max() >= h-1-margin]
+    for item in spec.get('truncated_sides', []):
+        sides[item['frame'], ['left', 'top', 'right', 'bottom'].index(item['side'])] = True
+    return sides
 
 
 def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
@@ -92,6 +117,9 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
     if per_frame:
         listed[spec['complete_frames']] = True
     source_boxes = boxes
+    # A side cut by the image border or a listed occluder is open in every option:
+    # the proxy must reach at least the observed edge there and may extend past it.
+    open_sides = truncated_sides(spec, mask, shown, h, w)
     if spec.get('occupancy') in ('fully_visible', 'per_frame') and mask is not None:
         boxes = boxes.copy()
         for t in np.flatnonzero(shown):
@@ -99,16 +127,21 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
             if not len(x):
                 continue
             inner = min(x.min(), y.min(), w-1-x.max(), h-1-y.max()) > 0
-            if inner and (listed[t] or not per_frame):
+            # A listed complete frame may be cut by the border or an occluder; its cut
+            # sides are open below, the others are dense silhouette evidence.
+            if listed[t] if per_frame else inner:
                 boxes[t] = np.r_[x.min(), y.min(), x.max(), y.max()]
                 dense[t] = True
             elif per_frame:
                 boxes[t] = np.r_[x.min(), y.min(), x.max(), y.max()]
                 contain[t] = True
+    contain = contain[:, None] | open_sides
     up = rotation[:, 1]
     scene_scale = np.median(np.linalg.norm(centers[shown] - a['c2w'][shown, :3, 3], axis=1))
     local = [np.asarray([p['local'] for p in key['points']]) for key in keys]
     pixels = [np.asarray([p['uv'] for p in key['points']]) * [w, h] - .5 for key in keys]
+    # Points on parts that move relative to the body (a rider's head) carry a weight below one.
+    point_weight = [np.repeat(np.asarray([p.get('weight', 1.) for p in key['points']], float), 2) for key in keys]
     unit_corners = np.array(list(itertools.product([-.5, .5], repeat=3)))
     parts = spec.get('parts', [])
     corners = (np.concatenate([np.asarray(part['center']) + unit_corners*np.asarray(part['size'])
@@ -155,7 +188,8 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
             cost = np.mean(errors**2) + np.sum(behind**2)
             if few:
                 envelope = image((corners*size0) @ basis.T + root, t)[0]
-                cost += .5*np.mean(((np.r_[envelope.min(0), envelope.max(0)]-boxes[t])/image_scale)**2)
+                cost += .5*np.mean((envelope_error(np.r_[envelope.min(0), envelope.max(0)], boxes[t],
+                                                   contain[t])/image_scale)**2)
             if spec.get('upright'):
                 cost += .008*max(.65-up@basis[:, 1], 0)**2
                 cost += .004*(up@basis[:, 2])**2
@@ -194,9 +228,9 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
     def residual(value):
         shape, roots, bases = decode(value)
         terms = []
-        for t, points, uv, c, basis in zip(frames, local, pixels, roots, bases):
+        for t, points, uv, c, basis, pw in zip(frames, local, pixels, roots, bases, point_weight):
             predicted, depth = image((points * shape) @ basis.T + c, t)
-            terms.extend((((predicted - uv) / image_scale).ravel(),
+            terms.extend((((predicted - uv) / image_scale).ravel() * pw,
                           np.minimum(depth / scene_scale - .01, 0.)))
         # The local landmarks can span a small fraction of the object.
         # Keep the shared dimensions and pose consistent with the full
@@ -251,6 +285,8 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
     anchor_frames = np.array([anchor['frame'] for anchor in anchors], dtype=int)
     anchor_local = [np.asarray([p['local'] for p in anchor['points']]) for anchor in anchors]
     anchor_pixels = [np.asarray([p['uv'] for p in anchor['points']]) * [w, h] - .5 for anchor in anchors]
+    anchor_weight = [np.repeat(np.asarray([p.get('weight', 1.) for p in anchor['points']], float), 2)
+                     for anchor in anchors]
 
     def track(dense, contain, boxes, held=None):
         """Screen-space translation of every frame; held drops one key's landmarks for validation."""
@@ -272,16 +308,18 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
             envelope = np.c_[uv.min(1), uv.max(1)]
             screen = (envelope-boxes)/image_scale
             inside = np.c_[np.maximum(screen[:, :2], 0), np.minimum(screen[:, 2:], 0)]
-            screen = np.where(contain[:, None], inside, screen)
+            screen = np.where(contain, inside, screen)
             error = np.c_[screen*envelope_weight[:, None], (center-seed)/scene_scale*weights[:, None]]
             delta = np.diff(center, n=2, axis=0) / scene_scale
             landmarks = [((image((local[i]*shape)@bases[i].T + center[frames[i]], frames[i])[0] - pixels[i])
-                          / image_scale).ravel() * landmark_weight[i] for i in use]
+                          / image_scale).ravel() * landmark_weight[i] * point_weight[i] for i in use]
             landmarks += [((image((points*shape)@rotations[t].T + center[t], t)[0] - uv) / image_scale).ravel()
-                          * (.22 if dense[t] else .6) for t, points, uv in zip(anchor_frames, anchor_local, anchor_pixels)]
+                          * (.22 if dense[t] else .6) * aw
+                          for t, points, uv, aw in zip(anchor_frames, anchor_local, anchor_pixels, anchor_weight)]
             terms = [(error*shown[:, None]).ravel(), (delta*smooth[:, None]*world_smooth).ravel()]
             if use_dense:
-                observed = dense[:-2] & dense[1:-1] & dense[2:]
+                closed = dense & ~contain.any(1)
+                observed = closed[:-2] & closed[1:-1] & closed[2:]
                 screen_error = (envelope[:, :2]+envelope[:, 2:]-boxes[:, :2]-boxes[:, 2:])/(2*image_scale)
                 terms.append((np.diff(screen_error, n=2, axis=0)*observed[:, None]*2.).ravel())
             return np.concatenate(terms + landmarks)
@@ -304,14 +342,15 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
 
     def key_error(result, i):
         t = frames[i]
-        return float(np.sqrt(np.mean((image((local[i]*shape)@bases[i].T + result[t], t)[0]-pixels[i])**2)))
+        error = (image((local[i]*shape)@bases[i].T + result[t], t)[0]-pixels[i]).ravel()
+        return float(np.sqrt(np.average(error**2, weights=point_weight[i])))
 
     selection = None
     if per_frame and dense.any() and len(frames) >= 3:
         # Choose between complete-silhouette tracking and the plain envelope by
         # leave-one-key-out landmark reprojection: only source annotations are used.
         options = dict(per_frame=(dense, contain, boxes),
-                       envelope=(np.zeros_like(dense), np.zeros_like(contain), source_boxes))
+                       envelope=(np.zeros_like(dense), open_sides.copy(), source_boxes))
         scores = {name: [key_error(track(*option, held=i)[0], i) for i in range(len(frames))]
                   for name, option in options.items()}
         chosen = 'per_frame' if np.median(scores['per_frame']) <= np.median(scores['envelope']) else 'envelope'
@@ -326,7 +365,9 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
         orientation_source=orientation_source.tolist(), front_axis=spec.get('front_axis'),
         source_points_uv={str(key['frame']): [point['uv'] for point in key['points']] for key in keys},
         translation_evaluations=nfev, complete_mask_frames=np.flatnonzero(dense).tolist(),
-        contained_mask_frames=np.flatnonzero(contain).tolist(), occupancy_selection=selection,
+        contained_mask_frames=np.flatnonzero(contain.all(1)).tolist(),
+        truncated_side_frames={str(t): [n for n, o in zip(('left', 'top', 'right', 'bottom'), open_sides[t]) if o]
+                               for t in np.flatnonzero(open_sides.any(1))}, occupancy_selection=selection,
         sparse_keyframes=frames[sparse].tolist(), anchor_frames=anchor_frames.tolist(),
         unkeyed_visible_spans=[int(span.start) for span in visible_spans(shown)
                                if not np.any((frames >= span.start) & (frames < span.stop))])

@@ -23,8 +23,11 @@ KEY_STEP = 4
 MAX_GAP = 2
 PHASE_PAD = 3
 MIN_AREA = 12
-KEY_GAP = 8          # longest run of visible frames a rigid pose may interpolate before 3-point keys are used
+MIN_KEY_GAP = 3      # shorter key-free runs never need a key
+MAX_KEY_GAP = 16     # longer key-free runs always need a key
+SHAPE_TOL = (.15, .12)  # silhouette log-aspect and principal-axis (rad) deviation from interpolation that needs a key
 REFILL_PER_ENTITY = 4
+SIDES = ("left", "top", "right", "bottom")
 
 
 def edges_box(mask, h, w):
@@ -100,27 +103,47 @@ def geometry_gray(rgb, bundle, frame, w, h):
     return cv2.cvtColor(warped, cv2.COLOR_RGB2GRAY)
 
 
-def near_signs(rows, n):
-    """+1 when the near flank is the vehicle's +z (left) side, from front/rear hub order in the image."""
-    by_frame = defaultdict(dict)
+def near_signs(rows, n, category, masks=None):
+    """+1 when the near flank is the object's local +z side.
+
+    Every pair of sided landmarks on one frame whose template x differs votes with its
+    image order (the smaller local x on the left means +1), weighted by pixel separation
+    and template spacing. Frames without a vote take the nearest measured frame; with no
+    vote at all a grounded template with a signed front axis uses the silhouette's
+    travel direction (the front leads). Returns signs, measured votes and the source."""
+    template = TEMPLATES[category]
+    by_frame = defaultdict(list)
     for row in rows:
-        if row["kind"] == "landmark" and "geometry_point" in row:
-            by_frame[row["geometry_frame"]][row["part_id"]] = row["geometry_point"][0]
+        if row["kind"] != "landmark" or "geometry_point" not in row:
+            continue
+        base, _, side = row["part_id"].rpartition("_")
+        if base in template["sided_landmarks"] and side in ("near", "far"):
+            by_frame[row["geometry_frame"]].append((template["sided_landmarks"][base][0], row["geometry_point"][0]))
     measured = {}
-    for frame, parts in by_frame.items():
-        for side in ("near", "far"):
-            front, rear = parts.get(f"front_hub_{side}"), parts.get(f"rear_hub_{side}")
-            if front is not None and rear is not None and abs(front - rear) > 2:
-                measured[frame] = 1 if front < rear else -1
-                break
+    for frame, points in by_frame.items():
+        vote = 0.
+        for i, (xa, ua) in enumerate(points):
+            for xb, ub in points[i + 1:]:
+                if abs(xa - xb) >= .2 and abs(ua - ub) > 2:
+                    vote += np.sign((xb - xa) * (ub - ua)) * abs(ua - ub) * abs(xa - xb)
+        if vote:
+            measured[frame] = 1 if vote > 0 else -1
+    source = "landmark_order"
+    if not measured and masks is not None and template.get("grounded") and template.get("front_axis"):
+        seen = [t for t in range(len(masks)) if masks[t].sum() >= MIN_AREA]
+        if len(seen) >= 2:
+            cx = [np.nonzero(masks[t])[1].mean() for t in (seen[0], seen[-1])]
+            width = np.median([np.ptp(np.nonzero(masks[t])[1]) + 1 for t in seen])
+            if abs(cx[1] - cx[0]) > .5 * width:
+                # front on the left (moving left) with front at local -x is the +1 case
+                front_sign = -1 if template["front_axis"] == "-x" else 1
+                measured = {seen[0]: int(np.sign(cx[0] - cx[1]) * -front_sign)}
+                source = "travel_direction"
     if not measured:
-        return {}, measured
+        return {}, measured, None
     frames = np.array(sorted(measured))
-    signs = {}
-    for t in range(n):
-        nearest = int(frames[np.abs(frames - t).argmin()])
-        signs[t] = measured[nearest]
-    return signs, measured
+    signs = {t: measured[int(frames[np.abs(frames - t).argmin()])] for t in range(n)}
+    return signs, measured, source
 
 
 def inside_box(point, mask_box, h, w, pad=.1):
@@ -130,39 +153,105 @@ def inside_box(point, mask_box, h, w, pad=.1):
     return x0 - dx <= u <= x1 + dx and y0 - dy <= v <= y1 + dy
 
 
+def contact_sides(mask, other, kernel):
+    """Box sides of `mask` along which it adjoins `other`."""
+    touch = cv2.dilate(mask.astype(np.uint8), kernel).astype(bool) & other
+    if not touch.any():
+        return []
+    ys, xs = np.nonzero(mask)
+    ty, tx = np.nonzero(touch)
+    box, size = (xs.min(), ys.min(), xs.max(), ys.max()), (np.ptp(xs) + 1, np.ptp(ys) + 1)
+    near = lambda values, edge, extent: np.mean(np.abs(values - edge) <= max(3, .08 * extent)) > .2
+    return [side for side, values, edge, extent in zip(SIDES, (tx, ty, tx, ty), box, size + size)
+            if near(values, edge, extent)]
+
+
 def complete_frames(entity, masks, others, seen, shown, extents):
-    """Frames whose mask is plausibly the whole silhouette: clear of the border, not touching
-    another modeled entity, no VLM extent for a hidden part and no sudden area drop."""
+    """Frames whose mask is the whole silhouette up to listed truncated box sides.
+
+    A mask cut only by the image border (sides found by the fitter) or along a box side
+    that adjoins another modeled entity stays complete with that side open. A VLM extent
+    for a hidden part, a sudden area drop or a contact not along a box side leaves the
+    frame incomplete (the proxy then only has to contain the visible mask)."""
     area = masks.sum(axis=(1, 2)).astype(float)
     kernel = np.ones((5, 5), np.uint8)
-    out, reasons = [], {}
+    out, reasons, truncated = [], {}, []
     for t in np.flatnonzero(seen & shown):
         nearby = area[max(0, t - 4):t + 5]
         nearby = nearby[nearby > 0]
-        reason = None
-        if touches_border(masks[t]):
-            reason = "touches image border"
-        elif t in extents:
+        reason, sides = None, []
+        if t in extents:
             reason = "VLM extent marks a hidden part"
-        elif area[t] < .8 * np.median(nearby):
+        elif area[t] < .8 * np.median(nearby) and not touches_border(masks[t]):
             reason = "area drops below its neighbours"
         else:
-            grown = cv2.dilate(masks[t].astype(np.uint8), kernel).astype(bool)
-            touching = [o for o, m in others.items() if (grown & m[t]).any()]
-            if touching:
-                reason = "touches " + ", ".join(sorted(touching))
+            for name, other in sorted(others.items()):
+                found = contact_sides(masks[t], other[t], kernel)
+                if (cv2.dilate(masks[t].astype(np.uint8), kernel).astype(bool) & other[t]).any() and not found:
+                    reason = f"touches {name} away from a box side"
+                    break
+                sides += [(side, name) for side in found]
         if reason:
             reasons[int(t)] = reason
-        else:
-            out.append(int(t))
-    return out, reasons
+            continue
+        out.append(int(t))
+        for side, name in sides:
+            truncated.append(dict(frame=int(t), side=side,
+                                  evidence=f"{entity} mask adjoins {name} along its {side} box side on geometry frame {t}."))
+    return out, reasons, truncated
+
+
+def shape_features(mask):
+    """Log aspect ratio and principal-axis angle of a silhouette."""
+    ys, xs = np.nonzero(mask)
+    if len(xs) < MIN_AREA:
+        return None
+    aspect = np.log((np.ptp(xs) + 1) / (np.ptp(ys) + 1))
+    cov = np.cov(np.c_[xs, ys].T)
+    angle = .5 * np.arctan2(2 * cov[0, 1], cov[0, 0] - cov[1, 1])
+    return np.array([aspect, angle])
+
+
+def gap_profile(keys, shown, features):
+    """Key-free runs of visible frames with each frame's normalised silhouette deviation from
+    interpolation between the bounding keys (or from the single bounding key at a span end)."""
+    gaps = []
+    for start, end in spans(shown):
+        inside_keys = sorted(t for t in set(keys) if start <= t <= end)
+        marks = [start - 1] + inside_keys + [end + 1]
+        for a, b in zip(marks[:-1], marks[1:]):
+            if b - a - 1 <= 0:
+                continue
+            fa = features.get(a) if a >= start else None
+            fb = features.get(b) if b <= end else None
+            deviation = {}
+            for t in range(a + 1, b):
+                f = features.get(t)
+                if f is None or (fa is None and fb is None):
+                    continue
+                if fa is not None and fb is not None:
+                    predicted = fa + (fb - fa) * (t - a) / (b - a)
+                else:
+                    predicted = fa if fa is not None else fb
+                delta = np.abs(f - predicted)
+                delta[1] = min(delta[1], np.pi - delta[1])
+                deviation[t] = float(np.max(delta / SHAPE_TOL))
+            # A visible span without any key has no pose at all: it always needs one.
+            unkeyed = not inside_keys
+            gaps.append(dict(bounds=(a + 1, b - 1), length=b - a - 1, deviation=deviation, unkeyed=unkeyed,
+                             peak=float("inf") if unkeyed else max(deviation.values(), default=0.)))
+    return gaps
+
+
+def needs_key(gap):
+    return gap["unkeyed"] or gap["length"] > MAX_KEY_GAP or (gap["length"] > MIN_KEY_GAP and gap["peak"] > 1)
 
 
 def largest_gap(frames, shown):
     """Longest run of visible frames without a key, with the key-free run bounds."""
     best = (0, None)
     for start, end in spans(shown):
-        inside_keys = [t for t in frames if start <= t <= end]
+        inside_keys = sorted(t for t in set(frames) if start <= t <= end)
         marks = [start - 1] + inside_keys + [end + 1]
         if not inside_keys:
             marks = [start - 1, end + 1]
@@ -172,10 +261,13 @@ def largest_gap(frames, shown):
     return best
 
 
-def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report, complete=None):
+def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report, complete=None, truncated=()):
     template = TEMPLATES[category]
-    signs, measured = near_signs(rows, len(shown)) if template["sided_landmarks"] else ({}, {})
+    signs, measured, sign_source = (near_signs(rows, len(shown), category, masks) if template["sided_landmarks"]
+                                    else ({}, {}, None))
     report["near_sign_measured"] = {str(k): v for k, v in sorted(measured.items())}
+    report["near_sign_source"] = sign_source
+    weights = template.get("landmark_weight", {})
     pads = template.get("mask_pad", {})
     points, dropped = defaultdict(dict), []
     for row in rows:
@@ -199,7 +291,8 @@ def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report, complet
         if reason:
             dropped.append(dict(frame=t, part_id=row["part_id"], reason=reason))
             continue
-        points[t][tuple(local)] = dict(local=local, uv=uv, part=row["part_id"])
+        base = row["part_id"].removesuffix("_near").removesuffix("_far")
+        points[t][tuple(local)] = dict(local=local, uv=uv, part=row["part_id"], weight=weights.get(base, 1.))
 
     def rank(t):
         local = np.array([p["local"] for p in points[t].values()], float)
@@ -207,28 +300,32 @@ def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report, complet
 
     def entry(t, sparse=False):
         chosen = list(points[t].values())
-        item = dict(frame=int(t), points=[dict(local=p["local"], uv=p["uv"]) for p in chosen],
+        item = dict(frame=int(t), points=[dict(local=p["local"], uv=p["uv"], **({"weight": p["weight"]}
+                                                                               if p["weight"] < 1 else {}))
+                                          for p in chosen],
                     evidence="VLM landmarks " + ", ".join(p["part"] for p in chosen)
                              + f" on geometry frame {t} inside the confirmed {entity} mask.")
         if sparse:
             item["sparse"] = True
         return item
 
-    # Graded evidence: four noncollinear points make a key; three noncollinear
-    # points become a key only inside a gap longer than KEY_GAP; every other
-    # annotated frame still constrains translation as an anchor.
-    strong = sorted(t for t in points if len(points[t]) >= 4 and rank(t) >= 2)
-    triples = sorted(t for t in points if len(points[t]) == 3 and rank(t) >= 2)
+    # Graded evidence: four noncollinear rigid points make a key. A key-free run needs a
+    # key when it is long or when the silhouette's aspect or principal axis departs from
+    # interpolation between its bounding keys (adaptive to the motion). Such a run takes
+    # the three-point frame with the largest departure; every other annotated frame
+    # still constrains translation as an anchor.
+    rigid_count = lambda t: sum(p["weight"] >= 1 for p in points[t].values())
+    strong = sorted(t for t in points if len(points[t]) >= 4 and rigid_count(t) >= 3 and rank(t) >= 2)
+    triples = sorted(t for t in points if t not in strong and len(points[t]) >= 3 and rank(t) >= 2)
+    features = {t: f for t in range(len(shown)) if seen[t] for f in [shape_features(masks[t])] if f is not None}
     promoted = []
     while True:
-        gap, bounds = largest_gap(strong + promoted, shown)
-        if gap <= KEY_GAP or bounds is None:
+        open_gaps = [g for g in gap_profile(strong + promoted, shown, features) if needs_key(g)]
+        options = [(g["deviation"].get(t, 0.), t) for g in open_gaps for t in triples
+                   if g["bounds"][0] <= t <= g["bounds"][1] and t not in promoted]
+        if not options:
             break
-        inside_gap = [t for t in triples if bounds[0] <= t <= bounds[1] and t not in promoted]
-        if not inside_gap:
-            break
-        middle = (bounds[0] + bounds[1]) / 2
-        promoted.append(min(inside_gap, key=lambda t: abs(t - middle)))
+        promoted.append(max(options)[1])
     key_frames_ = sorted(strong + promoted)
     keys = [entry(t, sparse=t in promoted) for t in key_frames_]
     anchors = [entry(t) for t in sorted(points) if t not in key_frames_ and points[t]]
@@ -237,9 +334,13 @@ def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report, complet
             dropped.append(dict(frame=int(t), part_id="*",
                                 reason=f"only {len(points[t])} usable or collinear points; kept as translation anchor"))
     gap, bounds = largest_gap(key_frames_, shown)
+    pending = [dict(frames=list(g["bounds"]), length=g["length"], unkeyed=g["unkeyed"],
+                    peak_deviation=None if g["unkeyed"] else round(g["peak"], 2),
+                    deviation={str(t): round(v, 2) for t, v in g["deviation"].items()})
+               for g in gap_profile(key_frames_, shown, features) if needs_key(g)]
     report.update(rigid_keys=key_frames_, sparse_keys=sorted(promoted), anchor_frames=[a["frame"] for a in anchors],
                   dropped_landmarks=dropped, max_key_gap=int(gap),
-                  max_key_gap_frames=list(bounds) if bounds else None)
+                  max_key_gap_frames=list(bounds) if bounds else None, gaps_needing_keys=pending)
     if not keys:
         return None, signs
     pose = dict(front_axis=template["front_axis"], size_ratio=list(template["size_ratio"]),
@@ -253,20 +354,36 @@ def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report, complet
         pose.update(occupancy="per_frame", complete_frames=complete,
                     complete_evidence="Compiler: mask clear of the image border and of other modeled entities, "
                                       "no VLM hidden-extent box and no area drop against neighbouring frames.")
+    if truncated:
+        pose["truncated_sides"] = list(truncated)
     return pose, signs
 
 
-def refill_frames(report, annotated, seen, shown):
-    """Unannotated observed frames spread through the longest key-free run, for one more VLM pass."""
-    gap, bounds = largest_gap(report.get("rigid_keys", []), shown)
-    if gap <= KEY_GAP or bounds is None:
-        return []
-    options = [t for t in range(bounds[0], bounds[1] + 1) if seen[t] and t not in annotated]
-    if not options:
-        return []
-    count = min(REFILL_PER_ENTITY, len(options))
-    targets = np.linspace(bounds[0], bounds[1], count + 2)[1:-1]
-    return sorted({int(min(options, key=lambda t: abs(t - x))) for x in targets})
+def refill_frames(report, annotated, seen, shown, completeness):
+    """Unannotated frames for one more VLM pass inside each key-free run that still needs a key,
+    ranked by silhouette departure from interpolation times visibility completeness
+    (1 complete, .5 cut only by the image border, 0 occluded or shrunken)."""
+    wanted = []
+    for gap in report.get("gaps_needing_keys", []):
+        start, end = gap["frames"]
+        options = [t for t in range(start, end + 1) if seen[t] and t not in annotated and completeness.get(t, 0) > 0]
+        if not options:
+            continue
+        deviation = {int(k): v for k, v in gap["deviation"].items()}
+        middle = (start + end) / 2
+        # Departure dominates; for a flat profile the run's middle halves it best.
+        score = lambda t: (deviation.get(t, 0.) + .1 * (1 - abs(t - middle) / max(end - start, 1))) * completeness[t]
+        ranked = sorted(options, key=score, reverse=True)
+        count = min(REFILL_PER_ENTITY - len(wanted), max(1, gap["length"] // (MIN_KEY_GAP + 1)))
+        spacing = max(1, gap["length"] // (count + 1))
+        chosen = []
+        for t in ranked:
+            if len(chosen) < count and all(abs(t - c) >= spacing for c in chosen):
+                chosen.append(t)
+        wanted += chosen
+        if len(wanted) >= REFILL_PER_ENTITY:
+            break
+    return sorted(wanted)
 
 
 def support_layout(rows, plan, entity_ids, h, w):
@@ -443,15 +560,18 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out):
         category = categories.get(entity)
         if category in TEMPLATES:
             others = {e: m for e, m in all_masks.items() if e != entity}
-            complete, partial = complete_frames(entity, masks, others, seen, shown, extents)
-            entity_report.update(complete_frames=complete, incomplete_frames={str(k): v for k, v in partial.items()})
+            complete, partial, truncated = complete_frames(entity, masks, others, seen, shown, extents)
+            entity_report.update(complete_frames=complete, incomplete_frames={str(k): v for k, v in partial.items()},
+                                 truncated_sides=truncated)
             pose, signs = rigid_pose(entity, category, rows[entity], masks, seen, shown, h, w, entity_report,
-                                     complete)
+                                     complete, truncated)
             signs_by[entity] = signs
             if pose:
                 item["rigid_pose"] = pose
                 rigid[entity] = (category, shown, frames)
-            wanted = refill_frames(entity_report, annotated[entity], seen, shown)
+            cut = {item["frame"] for item in truncated}
+            completeness = {t: (.5 if touches_border(masks[t]) or t in cut else 1.) for t in complete}
+            wanted = refill_frames(entity_report, annotated[entity], seen, shown, completeness)
             if wanted:
                 refill[entity] = wanted
         entity_report.update(keyframes=frames, unseen=[i["frames"] for i in intervals])
