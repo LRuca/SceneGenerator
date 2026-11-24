@@ -99,7 +99,7 @@ def truncated_sides(spec, mask, shown, h, w, margin=1):
     return sides
 
 
-def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
+def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None, rgb=None, workdir=None):
     """Landmarks resolve shape and orientation at sparse keys, then boxes follow translation."""
     import cv2
 
@@ -279,6 +279,12 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
         delta = roots[keep] - centers[ts]
         seed[span] += np.stack([np.interp(indices, ts, axis) for axis in delta.T], axis=1)
 
+    seed_weight = np.full(len(shown), .1)
+    sfm_report = None
+    if spec.get('object_sfm') and rgb is not None and workdir is not None and mask is not None:
+        sfm_report = _object_sfm(spec, a, rgb, mask, workdir, shown, frames, bases, roots, local, pixels,
+                                 point_weight, shape, image, image_scale, rotations, seed, orientation_source,
+                                 seed_weight)
     offsets = np.einsum('nij,pj->npi', rotations, corners * shape)
     smooth = shown[:-2] & shown[1:-1] & shown[2:]
     anchors = spec.get('anchors', [])
@@ -291,7 +297,7 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
     def track(dense, contain, boxes, held=None):
         """Screen-space translation of every frame; held drops one key's landmarks for validation."""
         use = [i for i in range(len(frames)) if i != held]
-        weights = np.full(len(shown), .1)
+        weights = seed_weight.copy()
         weights[frames[use]] = 1.5
         # A complete silhouette is dense evidence for screen-space translation.
         # It can override noisy offsets from sparse texture anchors or 3-D depth.
@@ -368,6 +374,83 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
         contained_mask_frames=np.flatnonzero(contain.all(1)).tolist(),
         truncated_side_frames={str(t): [n for n, o in zip(('left', 'top', 'right', 'bottom'), open_sides[t]) if o]
                                for t in np.flatnonzero(open_sides.any(1))}, occupancy_selection=selection,
-        sparse_keyframes=frames[sparse].tolist(), anchor_frames=anchor_frames.tolist(),
+        object_sfm=sfm_report, sparse_keyframes=frames[sparse].tolist(), anchor_frames=anchor_frames.tolist(),
         unkeyed_visible_spans=[int(span.start) for span in visible_spans(shown)
                                if not np.any((frames >= span.start) & (frames < span.stop))])
+
+
+def _object_sfm(spec, a, rgb, mask, workdir, shown, frames, bases, roots, local, pixels, point_weight, shape,
+                image, image_scale, rotations, seed, orientation_source, seed_weight):
+    """Replace key interpolation by per-frame object SfM poses when held-out keys favour it."""
+    from .object_sfm import align, register
+
+    poses, report = register(rgb, mask & shown[:, None, None], a['K'], workdir)
+    need = max(5, int(np.ceil(.3*shown.sum())))
+    report['required_frames'] = need
+    if len(poses) < need:
+        report['chosen'] = 'interpolation'
+        report['reason'] = 'too few registered frames'
+        return report
+
+    def error(i, rot, center):
+        t = frames[i]
+        uv = image((local[i]*shape) @ rot.T + center, t)[0]
+        e = ((uv-pixels[i])).ravel()
+        return float(np.sqrt(np.average(e**2, weights=point_weight[i])))
+
+    def interpolate(i, others):
+        ts = frames[others]
+        t = np.clip(frames[i], ts[0], ts[-1])
+        rot = Slerp(ts, Rotation.from_matrix(bases[others]))([t]).as_matrix()[0]
+        center = np.array([np.interp(t, ts, axis) for axis in roots[others].T])
+        return rot, center
+
+    keyed = [i for i in range(len(frames)) if int(frames[i]) in poses]
+    if len(frames) >= 3:
+        scores = dict(sfm=[], interpolation=[])
+        for i in keyed:
+            others = np.array([j for j in range(len(frames)) if j != i])
+            fit = align(poses, a['c2w'], frames[others], bases[others], roots[others])
+            if fit is None:
+                continue
+            t = int(frames[i])
+            scores['sfm'].append(error(i, fit['rot'][t], fit['center'][t]))
+            scores['interpolation'].append(error(i, *interpolate(i, others)))
+        if not scores['sfm']:
+            report.update(chosen='interpolation', reason='too few registered keys')
+            return report
+        chosen = 'sfm' if np.median(scores['sfm']) <= np.median(scores['interpolation']) else 'interpolation'
+        report.update(policy='median leave-one-key-out landmark reprojection px',
+                      held_out_px={k: [round(v, 2) for v in vals] for k, vals in scores.items()})
+    else:
+        fit = align(poses, a['c2w'], frames, bases, roots)
+        chosen = 'sfm' if fit is not None and max(fit['spread_deg']) < 10 else 'interpolation'
+        report.update(policy='two keys: basis agreement under 10 degrees',
+                      spread_deg=None if fit is None else fit['spread_deg'])
+    report['chosen'] = chosen
+    if chosen != 'sfm':
+        return report
+    fit = align(poses, a['c2w'], frames, bases, roots)
+    report.update(scale=fit['scale'], basis_spread_deg=[round(v, 2) for v in fit['spread_deg']])
+    registered = sorted(t for t in poses if shown[t])
+    for t in registered:
+        rotations[t] = fit['rot'][t]
+        seed[t] = fit['center'][t]
+        seed_weight[t] = 1.
+        orientation_source[t] = 'object_sfm'
+    for span in visible_spans(shown):
+        anchors = [t for t in registered if span.start <= t < span.stop]
+        if len(anchors) < 1:
+            continue
+        indices = np.array([t for t in range(span.start, span.stop) if t not in poses])
+        if not len(indices):
+            continue
+        if len(anchors) == 1:
+            rotations[indices] = rotations[anchors[0]]
+        else:
+            rotations[indices] = Slerp(anchors, Rotation.from_matrix(rotations[anchors]))(
+                np.clip(indices, anchors[0], anchors[-1])).as_matrix()
+    for i in range(len(frames)):  # source keys keep their landmark-solved rotation
+        rotations[frames[i]] = bases[i]
+        orientation_source[frames[i]] = 'source_key'
+    return report

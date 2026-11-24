@@ -16,7 +16,7 @@ import numpy as np
 
 from scene_baseline.contracts import load_bundle
 from scene_baseline.storage import inside, new_run, read_json, reference, sha256, verify, write_json
-from tools.scene_data.proxy_templates import TEMPLATES, contact_part, landmark_local
+from tools.scene_data.proxy_templates import HUMAN_LANDMARKS, TEMPLATES, contact_part, landmark_local, template_for
 
 REVIEWER = "scene_data.compile_hypotheses from VLM observations"
 KEY_STEP = 4
@@ -261,8 +261,8 @@ def largest_gap(frames, shown):
     return best
 
 
-def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report, complete=None, truncated=()):
-    template = TEMPLATES[category]
+def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report, complete=None, truncated=(), spec=None):
+    template = template_for(category, spec)
     signs, measured, sign_source = (near_signs(rows, len(shown), category, masks) if template["sided_landmarks"]
                                     else ({}, {}, None))
     report["near_sign_measured"] = {str(k): v for k, v in sorted(measured.items())}
@@ -274,7 +274,7 @@ def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report, complet
         if row["kind"] != "landmark" or "geometry_point" not in row:
             continue
         t = row["geometry_frame"]
-        local = landmark_local(category, row["part_id"], signs.get(t))
+        local = landmark_local(category, row["part_id"], signs.get(t), spec)
         reason = None
         if local is None:
             reason = "not a template landmark or side unresolved"
@@ -359,6 +359,251 @@ def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report, complet
     return pose, signs
 
 
+HUMAN_RATIO = dict(waist=.54, knee=.79)  # hip and knee heights between head top and ankle (manual default)
+HUMAN_ANGLES = [.06, -.06]
+HUMAN_KEY_GAP = 8
+
+
+def mask_extremes(mask, h, w):
+    ys, xs = np.nonzero(mask)
+    top, bottom = ys.min(), ys.max()
+    head = [float(np.median(xs[ys <= top + 2])), float(top)]
+    foot = [float(np.median(xs[ys >= bottom - 2])), float(bottom)]
+    return np.array(center_uv(head, h, w)), np.array(center_uv(foot, h, w))
+
+
+def human_spatial(entity, rows, masks, seen, shown, h, w, report):
+    """two_hinge_human keys: VLM head/waist/knee/ankle points, missing ones from the mask column."""
+    marked, facing, dropped = defaultdict(dict), defaultdict(list), []
+    for row in rows:
+        t = row["geometry_frame"]
+        if not seen[t] or not shown[t] or "geometry_point" not in row:
+            continue
+        if row["kind"] == "facing" and "facing_deg" in row:
+            facing[t].append(row["facing_deg"])
+        elif row["kind"] == "landmark" and row["part_id"] in HUMAN_LANDMARKS:
+            uv = center_uv(row["geometry_point"], h, w)
+            if inside_box(row["geometry_point"], edges_box(masks[t], h, w), h, w, .1) and all(0 <= c <= 1 for c in uv):
+                marked[t][row["part_id"]] = uv
+            else:
+                dropped.append(dict(frame=int(t), part_id=row["part_id"], reason="outside mask box or image"))
+    frames = set(t for t in marked if marked[t])
+    # Every visible span gets keys at most HUMAN_KEY_GAP apart; mask-only keys are fully inferred.
+    for start, end in spans(shown):
+        inside = sorted(t for t in frames if start <= t <= end)
+        bounds = [start - 1] + inside + [end + 1]
+        for a, b in zip(bounds[:-1], bounds[1:]):
+            limit = HUMAN_KEY_GAP if a >= start and b <= end else HUMAN_KEY_GAP // 2
+            t = a + limit
+            while t < b - (1 if b <= end else 0):
+                options = [u for u in range(max(start, t - 2), min(end, t + 2) + 1) if seen[u]]
+                if options:
+                    frames.add(max(options, key=lambda u: masks[u].sum()))
+                t += limit
+        if not any(start <= t <= end for t in frames):
+            frames.add(max((t for t in range(start, end + 1) if seen[t]), key=lambda u: masks[u].sum()))
+    keys = []
+    for t in sorted(frames):
+        given = {k: np.asarray(v) for k, v in marked[t].items()}
+        head, foot = mask_extremes(masks[t], h, w)
+        top = given.get("head", head)
+        bottom = given.get("ankle", foot)
+        points, inferred = {}, []
+        for name in HUMAN_LANDMARKS:
+            if name in given:
+                points[name] = given[name]
+            else:
+                inferred.append(name)
+                points[name] = (top if name == "head" else bottom if name == "ankle"
+                                else top + HUMAN_RATIO[name] * (bottom - top))
+        seen_names = [n for n in HUMAN_LANDMARKS if n in given]
+        keys.append(dict(frame=int(t), landmarks={k: [round(float(c), 4) for c in v] for k, v in points.items()},
+                         angles=list(HUMAN_ANGLES), inferred=inferred,
+                         evidence=(f"VLM {', '.join(seen_names)} on geometry frame {t}" if seen_names else
+                                   f"Confirmed {entity} mask on geometry frame {t}")
+                                  + "; missing body points from the mask top, bottom and body proportions."))
+    item = dict(id=entity, kind="two_hinge_human", keyframes=keys)
+    directions = [dict(frame=int(t), offset_deg=round(float(np.degrees(np.angle(np.mean(np.exp(1j*np.radians(v)))))), 1))
+                  for t, v in sorted(facing.items())]
+    if directions:
+        item["facing"] = dict(keys=directions, review_with=[],
+                              evidence=f"VLM body facing of {entity} on frames {[d['frame'] for d in directions]}.")
+    report.update(human_keys=[k["frame"] for k in keys], human_marked=sorted(int(t) for t in marked),
+                  facing_frames=[d["frame"] for d in directions], dropped_landmarks=dropped)
+    return item
+
+
+def background_structures(rows, plan, taken, h, w):
+    """Walls from VLM overview regions; static objects as upright boxes from VLM corner points."""
+    walls, shapes, report = [], [], {}
+    for spec in plan.get("structures", []):
+        name = spec["id"]
+        if name in taken:
+            report[name] = "identifier already used"
+            continue
+        own = rows.get(name, [])
+        if spec["kind"] == "wall":
+            regions = {}
+            for row in own:
+                if row["kind"] != "region" or "geometry_polygon" not in row:
+                    continue
+                polygon = np.clip([center_uv(p, h, w) for p in row["geometry_polygon"]], 0, 1)
+                area = abs(cv2.contourArea(polygon.astype(np.float32)))
+                t = int(row["geometry_frame"])
+                if area > 1e-4 and area > regions.get(t, (0, None))[0]:
+                    regions[t] = (area, polygon.round(4).tolist())
+            if not regions:
+                report[name] = "no wall region"
+                continue
+            walls.append(dict(id=name, role="wall", fit_boundary=False, material=spec["material"],
+                              evidence=spec["evidence"] + " (VLM wall regions)",
+                              regions=[dict(frame=t, polygon=regions[t][1]) for t in sorted(regions)]))
+            report[name] = dict(kind="wall", frames=sorted(regions))
+            continue
+        corners = defaultdict(dict)
+        for row in own:
+            if row["kind"] != "corner" or "geometry_point" not in row:
+                continue
+            code = row["part_id"][7:]
+            local = [.5 if c == "p" else -.5 for c in code]
+            corners[int(row["geometry_frame"])][tuple(local)] = [round(float(c), 4)
+                                                                  for c in center_uv(row["geometry_point"], h, w)]
+        total = sum(len(v) for v in corners.values())
+        if total < 4 or not any(len(v) >= 3 for v in corners.values()):
+            report[name] = f"only {total} corners"
+            continue
+        keyframes = [dict(frame=t, evidence=f"VLM corners of {name} on overview frame {t}.",
+                          corners=[dict(local=list(k), uv=v) for k, v in sorted(points.items())])
+                     for t, points in sorted(corners.items()) if points]
+        best = max(corners, key=lambda t: len(corners[t]))
+        inside = np.array([v for v in corners[best].values() if all(0 <= c <= 1 for c in v)]
+                          or list(corners[best].values()))
+        anchor = np.clip(inside.mean(0), .01, .99)
+        length, height, depth = spec["proportions"]
+        shape = dict(entity=name, orientation="upright", evidence=spec["evidence"] + " (VLM box corners)",
+                     parts=[dict(id="body", kind="box", center=[0, 0, 0], size=[1, 1, 1])],
+                     dimension_ratios=[dict(axes=[1, 0], ratio=height/length, evidence="Planner proportions."),
+                                       dict(axes=[2, 0], ratio=depth/length, evidence="Planner proportions.")],
+                     unsegmented_background=True, material=spec["material"], keyframes=keyframes,
+                     depth_anchor=dict(frame=int(best), uv=[round(float(c), 4) for c in anchor]))
+        # Image hulls of the corner points stand in for the missing mask in the depth-order test.
+        shape["_regions"] = {t: np.clip(cv2.convexHull(np.float32(list(p.values()))).reshape(-1, 2), 0, 1)
+                             for t, p in corners.items() if len(p) >= 3}
+        shapes.append(shape)
+        report[name] = dict(kind="object", corner_frames=sorted(corners), corners=total)
+    return walls, shapes, report
+
+
+ORDER_BAND = 3        # px dilation that makes two silhouettes adjacent
+ORDER_DEPTH = .03     # relative depth gap across the shared boundary
+ORDER_MIN_PIXELS = 12
+ORDER_REGIONS = 12    # evidence frames with an occluder polygon per phase
+
+
+def polygon_of(mask, h, w):
+    contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return None
+    contour = max(contours, key=cv2.contourArea)
+    contour = cv2.approxPolyDP(contour, max(1., .004 * max(h, w)), True).reshape(-1, 2)
+    if len(contour) < 3:
+        return None
+    return np.clip((contour + .5) / [w, h], 0, 1).round(4).tolist()
+
+
+def polygon_mask(polygon, h, w):
+    canvas = np.zeros((h, w), np.uint8)
+    cv2.fillPoly(canvas, [np.int32(np.round(np.asarray(polygon) * [w, h] - .5))], 1)
+    return canvas.astype(bool)
+
+
+def boundary_order(front, back, depth, kernel):
+    """True when front is nearer than back across their shared boundary, None when not adjacent."""
+    band_f = front & cv2.dilate(back.astype(np.uint8), kernel).astype(bool)
+    band_b = back & cv2.dilate(front.astype(np.uint8), kernel).astype(bool)
+    if band_f.sum() < ORDER_MIN_PIXELS or band_b.sum() < ORDER_MIN_PIXELS:
+        return None
+    df, db = np.median(depth[band_f]), np.median(depth[band_b])
+    if not (np.isfinite(df) and np.isfinite(db)) or max(df, db) <= 0:
+        return None
+    gap = (db - df) / max(df, db)
+    return 1 if gap > ORDER_DEPTH else -1 if gap < -ORDER_DEPTH else 0
+
+
+def cluster(frames, pad):
+    groups = []
+    for t in sorted(frames):
+        if groups and t - groups[-1][-1] <= pad:
+            groups[-1].append(t)
+        else:
+            groups.append([t])
+    return groups
+
+
+def depth_order(masks, depth, walls, shape_regions, h, w, n):
+    """Observed occlusion from silhouettes that touch with a depth step; entities in front of walls."""
+    kernel = np.ones((2 * ORDER_BAND + 1, 2 * ORDER_BAND + 1), np.uint8)
+    found = defaultdict(dict)  # (front, back) -> {frame: polygon of the front}
+    names = sorted(masks)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            for t in range(n):
+                if masks[a][t].sum() < MIN_AREA or masks[b][t].sum() < MIN_AREA:
+                    continue
+                order = boundary_order(masks[a][t], masks[b][t], depth[t], kernel)
+                if order:
+                    front, back = (a, b) if order > 0 else (b, a)
+                    polygon = polygon_of(masks[front][t], h, w)
+                    if polygon:
+                        found[(front, back)][t] = polygon
+    for shape, regions in shape_regions.items():
+        for t, hull in regions.items():
+            region = polygon_mask(hull, h, w)
+            for e in names:
+                body = masks[e][t] & ~region
+                if body.sum() < MIN_AREA:
+                    continue
+                if boundary_order(region & ~masks[e][t], body, depth[t], kernel) == 1:
+                    found[(shape, e)][t] = np.asarray(hull).round(4).tolist()
+    phases, report = [], {}
+    for (front, back), frames in sorted(found.items()):
+        report[f"{front}>{back}"] = sorted(frames)
+        for group in cluster(frames, 2 * PHASE_PAD):
+            start, end = max(0, group[0] - PHASE_PAD), min(n - 1, group[-1] + PHASE_PAD)
+            pick = sorted({group[int(round(k))] for k in np.linspace(0, len(group) - 1, min(ORDER_REGIONS, len(group)))})
+            phases.append(dict(frames=[start, end], evidence=f"{front} hides part of {back} near frames {group}.",
+                               relations=[dict(kind="occludes", basis="observed", subject=front, object=back,
+                                               evidence_frames=pick, nonpenetrating=True,
+                                               source_regions=[dict(frame=t, polygon=frames[t]) for t in pick],
+                                               evidence=f"Silhouettes of {front} and {back} meet with {front} "
+                                                        f"nearer in VGGT depth on frames {group}.")]))
+    fronts = []
+    for wall in walls:
+        for e in names:
+            frames = []
+            for region in wall["regions"]:
+                t = region["frame"]
+                body = masks[e][t]
+                if body.sum() < MIN_AREA:
+                    continue
+                surface = polygon_mask(region["polygon"], h, w) & ~body
+                near = cv2.dilate(body.astype(np.uint8), np.ones((31, 31), np.uint8)).astype(bool) & surface
+                if near.sum() < ORDER_MIN_PIXELS:
+                    continue
+                if np.median(depth[t][body]) < (1 - ORDER_DEPTH) * np.median(depth[t][near]):
+                    frames.append(t)
+            if frames:
+                report[f"{e}>{wall['id']}"] = frames
+                fronts.append(dict(kind="in_front_of", basis="observed", subject=e, object=wall["id"],
+                                   evidence_frames=frames,
+                                   evidence=f"{e} is nearer than the surrounding {wall['id']} surface in VGGT "
+                                            f"depth on frames {frames}."))
+    if fronts:
+        phases.append(dict(frames=[0, n - 1], relations=fronts,
+                           evidence="Entities seen against the background walls."))
+    return phases, report
+
+
 def refill_frames(report, annotated, seen, shown, completeness):
     """Unannotated frames for one more VLM pass inside each key-free run that still needs a key,
     ranked by silhouette departure from interpolation times visibility completeness
@@ -408,19 +653,20 @@ def support_layout(rows, plan, entity_ids, h, w):
     return layout
 
 
-def contact_frames(category, rows, signs):
+def contact_frames(category, rows, signs, spec=None):
     found = defaultdict(set)
     for row in rows:
         if row["kind"] == "contact" and row["visibility"] != "unknown":
             t = row["geometry_frame"]
-            part = contact_part(category, row["part_id"], signs.get(t))
+            part = contact_part(category, row["part_id"], signs.get(t), spec)
             if part:
                 found[part].add((int(t), row.get("related_surface")))
     return found
 
 
-def relations_for(entity, category, rows, signs, shown, surfaces, n_geometry, keyframes):
-    contacts = contact_frames(category, rows, signs)
+def relations_for(entity, category, rows, signs, shown, surfaces, n_geometry, keyframes, spec=None):
+    template = template_for(category, spec)
+    contacts = contact_frames(category, rows, signs, spec)
     mentioned = [s for frames in contacts.values() for _, s in frames if s in surfaces]
     terrain = max(set(mentioned), key=mentioned.count) if mentioned else surfaces[0]
 
@@ -432,8 +678,8 @@ def relations_for(entity, category, rows, signs, shown, surfaces, n_geometry, ke
                               f"A grounded {category} keeps its {part} wheel on {terrain} while visible."))
 
     phases = []
-    if TEMPLATES[category]["grounded"]:
-        parts = [p["id"] for p in TEMPLATES[category]["parts"] if p["id"] != "body"]
+    if template["grounded"]:
+        parts = [p["id"] for p in template["parts"] if p["id"] != "body"] or ["body"]
         for start, end in spans(shown):
             rels = []
             for part in parts:
@@ -512,6 +758,7 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out):
     video = run / "rgb.mp4"
     modeled = [e["id"] for e in recipe["scene_plan"]["entities"]]
     categories = {e["id"]: e.get("category", "generic") for e in plan["entities"]}
+    specs = {e["id"]: e for e in plan["entities"]}
     selections = {row["entity_id"]: row.get("candidate_ids") or [row["candidate_id"]]
                   for row in annotations["selections"] if row.get("candidate_id") is not None}
     rows = defaultdict(list)
@@ -555,18 +802,21 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out):
             anchor = center_uv(anchor_point(masks[t], geometry_gray(rgb, bundle, t, w, h)), h, w)
             keys.append(dict(frame=t, box=box, anchor=anchor, evidence=note + "."))
         item = dict(id=entity, kind="box", keyframes=keys)
+        category = categories.get(entity)
+        if category == "person":
+            item = human_spatial(entity, rows[entity], masks, seen, shown, h, w, entity_report)
         if intervals:
             item["unseen_intervals"] = intervals
-        category = categories.get(entity)
-        if category in TEMPLATES:
+        if category != "person" and template_for(category, specs.get(entity)):
             others = {e: m for e, m in all_masks.items() if e != entity}
             complete, partial, truncated = complete_frames(entity, masks, others, seen, shown, extents)
             entity_report.update(complete_frames=complete, incomplete_frames={str(k): v for k, v in partial.items()},
                                  truncated_sides=truncated)
             pose, signs = rigid_pose(entity, category, rows[entity], masks, seen, shown, h, w, entity_report,
-                                     complete, truncated)
+                                     complete, truncated, specs.get(entity))
             signs_by[entity] = signs
             if pose:
+                pose["object_sfm"] = True
                 item["rigid_pose"] = pose
                 rigid[entity] = (category, shown, frames)
             cut = {item["frame"] for item in truncated}
@@ -592,39 +842,56 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out):
     written["spatial"] = "spatial_hypotheses.json"
     all_rows = [r for values in rows.values() for r in values]
     layout = support_layout(all_rows, plan, set(modeled), h, w)
-    if layout:
+    walls, shapes, background = background_structures(rows, plan, set(modeled) | {p["id"] for p in layout}, h, w)
+    report["structures"] = background
+    shape_regions = {s["entity"]: s.pop("_regions") for s in shapes}
+    layout += walls
+    if layout or shapes:
         structure = dict(schema="scene_baseline.structure_hypotheses.v1", source_video=reference(video),
                          camera=dict(mode="estimated", evidence=plan["camera_evidence"]),
-                         layout=layout, shapes=[], **common)
+                         layout=layout, shapes=shapes, **common)
         from scene_baseline.structure_refinement import validate as validate_structure
         validate_structure(structure, geometry, video, (n, h, w), modeled)
         write_json(out / "structure_hypotheses.json", structure)
         written["structure"] = "structure_hypotheses.json"
-    surfaces = [p["id"] for p in layout]
+    surfaces = [p["id"] for p in layout if p["role"] == "ground"]
+    wall_ids = {p["id"] for p in walls}
     phases, terrains = [], set()
     if surfaces:
         for entity, (category, shown, frames) in rigid.items():
             entity_phases, terrain = relations_for(entity, category, rows[entity], signs_by[entity], shown,
-                                                   surfaces, n, frames)
+                                                   surfaces, n, frames, specs.get(entity))
             entity_phases = [p for p in entity_phases if p["relations"]]
             if entity_phases:
                 phases += entity_phases
                 terrains.add(terrain)
+    order_phases, order_report = depth_order(all_masks, bundle["depth"], walls, shape_regions, h, w, n)
+    report["depth_order"] = order_report
+    phases += order_phases
+    background_members = sorted({r["subject"] for p in order_phases for r in p["relations"]
+                                 if r["subject"] not in all_masks}
+                                | {r["object"] for p in order_phases for r in p["relations"]
+                                   if r["object"] not in all_masks and r["kind"] != "in_front_of"})
     if phases:
         claims = [c for c in plan["prompt_assessment"] if c.get("quote") and c["quote"] in recipe["source_prompt"]]
         if not claims:
             claims = [dict(quote=recipe["source_prompt"], status="unknown",
                            evidence="No verbatim planner claim survived; the prompt is left unassessed.")]
+        involved = {r[k] for p in phases for r in p["relations"] for k in ("subject", "object") if r.get(k)}
         members = [dict(entity=e, adjust=["root", "tilt"]) for e in rigid]
-        members += [dict(entity=t, adjust=[]) for t in sorted(terrains)]
+        members += [dict(entity=e, adjust=["root"]) for e in all_masks if e not in rigid and e in involved]
+        members += [dict(entity=t, adjust=[]) for t in sorted(terrains | set(background_members))
+                    if t not in {m["entity"] for m in members}]
         interaction = dict(schema="scene_baseline.interaction_hypotheses.v1", recipe=reference(recipe_path),
                            source_video=reference(video), geometry=geometry, reviewer=REVIEWER,
                            analysis=plan["analysis"], prompt_assessment=claims,
                            groups=[dict(id="whole_scene", members=members, phases=phases,
-                                        evidence="Rigid proxies follow their observed support surfaces.")])
+                                        evidence="Proxies follow their observed support surfaces and the "
+                                                 "depth order seen where their silhouettes meet.")])
         from scene_baseline.interaction_refinement import validate as validate_interaction
-        validate_interaction(interaction, recipe_path, video, geometry_path, set(modeled) | set(surfaces),
-                             metadata["frames"], (), ())
+        validate_interaction(interaction, recipe_path, video, geometry_path,
+                             set(modeled) | {p["id"] for p in layout} | set(shape_regions),
+                             metadata["frames"], (), wall_ids)
         write_json(out / "interaction_hypotheses.json", interaction)
         written["interaction"] = "interaction_hypotheses.json"
     write_json(out / "candidate_selection.json",

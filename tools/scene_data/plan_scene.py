@@ -34,9 +34,15 @@ Return one JSON object:
                "category": "vehicle"|"bicycle_rider"|"person"|"generic",
                "role": "primary"|"key_prop"|"support",
                "material": "neutral"|"wood"|"plastic"|"metal"|"fabric"|"fur"|"stone",
+               "proportions": [length, height, depth] (generic only), "upright": true|false (generic only),
                "evidence": "frames and appearance that identify it"}],
  "supports": [{"id": "lowercase_snake_case", "label": "short noun phrase",
                "evidence": "what rests or moves on it"}],
+ "structures": [{"id": "lowercase_snake_case", "label": "short noun phrase",
+                 "kind": "wall"|"object",
+                 "proportions": [length, height, depth] (object only; relative sizes, largest 1),
+                 "material": "neutral"|"wood"|"plastic"|"metal"|"fabric"|"fur"|"stone",
+                 "evidence": "frames and why it matters for occlusion or layout"}],
  "prompt_assessment": [{"quote": "verbatim substring of the original prompt",
                         "status": "supported"|"contradicted"|"unknown", "evidence": "..."}],
  "control_prompt": "one or two sentences describing the visible action and camera for a video generator"}
@@ -47,12 +53,32 @@ A person riding a bicycle or motorcycle is one entity with category bicycle_ride
 Cars, vans, trucks and buses are vehicle. Choose query_frame where that entity is
 large, sharp and unoccluded. The query must single out that entity, for example by
 color and type. Do not list static scenery as an entity.
+structures: at most three static background structures that hide part of an entity or
+bound the space the entities move in: a wall, fence or shelf row behind the action as
+kind wall; a counter, column, bench, pole or parked object in front of or beside the
+action as kind object. Omit sky, distant scenery and the support ground. Leave the list
+empty when no static structure matters.
+For category generic give "proportions": [length, height, depth] of the object's
+upright bounding box, length its longest horizontal side, and "upright": true when it
+keeps a vertical axis while it moves.
 supports: the ground surfaces the entities stand or move on, such as a road or a dirt
 track, most important first. Entity and support IDs must all differ.
 prompt_assessment: split the original prompt into its claims and judge each one from
 the frames. Each quote must be copied verbatim from the original prompt.
 Return JSON only.
 """
+MAX_STRUCTURES = 3
+
+
+def proportions(value):
+    """Relative [length, height, depth] scaled so the largest is one, or None."""
+    if (not isinstance(value, list) or len(value) != 3
+            or any(type(v) not in (int, float) or not v > 0 for v in value)):
+        return None
+    top = max(value)
+    return [round(max(float(v) / top, .02), 3) for v in value]
+
+
 IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 
 
@@ -93,11 +119,17 @@ def normalize(doc, source_prompt, allowed_frames, frame_count):
             if len(entities) == MAX_ENTITIES:
                 raise ValueError("Entity budget exceeded")
             names.add(name)
-            entities.append(dict(id=name, label=row["label"].strip(), query=row["query"].strip(),
-                                 query_frame=frame, category=row["category"],
-                                 role=row.get("role") if row.get("role") in ROLES else "key_prop",
-                                 material=row.get("material") if row.get("material") in MATERIALS else "neutral",
-                                 evidence=str(row.get("evidence", "")).strip()))
+            item = dict(id=name, label=row["label"].strip(), query=row["query"].strip(),
+                        query_frame=frame, category=row["category"],
+                        role=row.get("role") if row.get("role") in ROLES else "key_prop",
+                        material=row.get("material") if row.get("material") in MATERIALS else "neutral",
+                        evidence=str(row.get("evidence", "")).strip())
+            if row["category"] == "generic":
+                ratio = proportions(row.get("proportions"))
+                if ratio:
+                    item["proportions"] = ratio
+                item["upright"] = row.get("upright") is True
+            entities.append(item)
         except (KeyError, TypeError, ValueError) as exc:
             rejected.append(dict(kind="entity", record=row, reason=str(exc)))
     for row in doc.get("supports", []) if isinstance(doc.get("supports"), list) else []:
@@ -112,6 +144,27 @@ def normalize(doc, source_prompt, allowed_frames, frame_count):
                                  evidence=str(row.get("evidence", "")).strip()))
         except (KeyError, TypeError, ValueError) as exc:
             rejected.append(dict(kind="support", record=row, reason=str(exc)))
+    structures = []
+    for row in doc.get("structures", []) if isinstance(doc.get("structures"), list) else []:
+        try:
+            name = row["id"]
+            if not isinstance(name, str) or not IDENTIFIER.match(name) or name in names:
+                raise ValueError("Structure ID must be a unique lowercase identifier")
+            if not isinstance(row.get("label"), str) or not row["label"].strip():
+                raise ValueError("Structure needs a label")
+            if row.get("kind") not in ("wall", "object"):
+                raise ValueError("Structure kind must be wall or object")
+            if len(structures) == MAX_STRUCTURES:
+                raise ValueError("Structure budget exceeded")
+            names.add(name)
+            item = dict(id=name, label=row["label"].strip(), kind=row["kind"],
+                        material=row.get("material") if row.get("material") in MATERIALS else "neutral",
+                        evidence=str(row.get("evidence", "")).strip() or row["label"].strip())
+            if row["kind"] == "object":
+                item["proportions"] = proportions(row.get("proportions")) or [1., 1., 1.]
+            structures.append(item)
+        except (KeyError, TypeError, ValueError) as exc:
+            rejected.append(dict(kind="structure", record=row, reason=str(exc)))
     if not entities:
         raise ValueError("Planner returned no usable entity")
     # Exactly one primary entity: the first declared, else the first listed.
@@ -138,7 +191,8 @@ def normalize(doc, source_prompt, allowed_frames, frame_count):
         raise ValueError("Planner returned no analysis")
     control = doc.get("control_prompt")
     camera = doc.get("camera_evidence")
-    return dict(analysis=analysis.strip(), entities=entities, supports=supports, prompt_assessment=claims,
+    return dict(analysis=analysis.strip(), entities=entities, supports=supports, structures=structures,
+                prompt_assessment=claims,
                 camera_evidence=camera.strip() if isinstance(camera, str) and camera.strip() else analysis.strip(),
                 control_prompt=control.strip() if isinstance(control, str) and control.strip() else source_prompt,
                 query_frames_offered=allowed_frames, rejected=rejected)
@@ -160,6 +214,9 @@ def observations(plan):
             for e in plan["entities"]]
 
 
+REPRESENTATION = dict(person="two_hinge_human")
+
+
 def build_recipe(plan, metadata, keep=None, appearance=()):
     """Semantic recipe; `keep` limits modeled entities without changing the parser request."""
     duration = int(np.clip(round(metadata["frames"] / metadata["fps"]), 4, 15))
@@ -169,7 +226,8 @@ def build_recipe(plan, metadata, keep=None, appearance=()):
                 source_prompt=metadata["prompt"], source_family=metadata.get("film", "imported source"),
                 expected_action="source_observed_motion", downstream_prompt=plan["control_prompt"],
                 scene_plan=dict(entities=[dict(id=e["id"], label=e["label"], observation=e["id"],
-                                               representation="box", motion="rigid",
+                                               representation=REPRESENTATION.get(e["category"], "box"),
+                                               motion="rigid",
                                                semantic_style=dict(role=e["role"], material=e["material"]))
                                           for e in modeled], relations=[]),
                 observations=observations(plan),

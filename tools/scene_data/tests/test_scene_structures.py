@@ -1,0 +1,188 @@
+"""People, generic objects, static structures and observed depth order in the compiler."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+from scene_baseline.object_sfm import align, chordal_mean
+from scene_baseline.storage import reference, write_json
+from scipy.spatial.transform import Rotation
+from tools.scene_data import annotate, compile_hypotheses as ch, plan_scene
+from tools.scene_data.proxy_templates import landmark_local
+
+N, H, W = 25, 60, 120
+PROMPT = "A man walks behind a counter in a shop and passes a box."
+
+
+def plan_doc():
+    return dict(analysis="A man walks behind a counter.", camera_evidence="Static camera.",
+                entities=[dict(id="man", label="man in red", query="man in red", query_frame=8,
+                               category="person", role="primary", material="fabric", evidence="clear"),
+                          dict(id="crate", label="wooden crate", query="wooden crate", query_frame=8,
+                               category="generic", role="key_prop", material="wood", evidence="clear",
+                               proportions=[2, 1, 1], upright=True)],
+                supports=[dict(id="floor", label="floor", evidence="under the man")],
+                structures=[dict(id="rear_wall", label="rear wall", kind="wall", evidence="behind the man"),
+                            dict(id="counter", label="counter", kind="object", proportions=[3, 1.5, 1],
+                                 evidence="hides the man's legs"),
+                            dict(id="bad", label="x", kind="roof", evidence="?")],
+                prompt_assessment=[dict(quote="walks behind a counter", status="supported", evidence="yes")],
+                control_prompt="A man walks behind a counter.")
+
+
+def synthetic(root):
+    run = root / "model" / "case_n50"
+    (run / "geometry").mkdir(parents=True)
+    np.save(run / "rgb.npy", np.random.default_rng(0).random((N, H, W, 3)).astype(np.float32))
+    (run / "rgb.mp4").write_bytes(b"synthetic")
+    write_json(run / "run.json", dict(frames=N, fps=12.0, prompt=PROMPT))
+    write_json(run / "geometry/manifest.json", dict(source_rgb=reference(run / "rgb.npy")))
+    depth = np.full((N, H, W), 10., np.float32)   # the wall is far
+    man = np.zeros((1, N, H, W), np.uint8)
+    crate = np.zeros((1, N, H, W), np.uint8)
+    for t in range(N):
+        x = 20 + t
+        man[0, t, 10:50, x:x + 10] = 1
+        depth[t, 10:50, x:x + 10] = 5.
+        crate[0, t, 35:50, x + 10:x + 30] = 1       # touches the man on his right, nearer
+        depth[t, 35:50, x + 10:x + 30] = 3.
+    for name, masks in (("man", man), ("crate", crate)):
+        (run / f"sam/{name}").mkdir(parents=True)
+        np.savez(run / f"sam/{name}/masks.npz", masks=masks, ids=np.array(["c0"]))
+        write_json(run / f"sam/{name}/manifest.json", dict(entity=name, candidate_ids=["c0"],
+                                                           data=reference(run / f"sam/{name}/masks.npz")))
+    bundle = dict(depth=depth, frame_indices=np.arange(N), original_to_model=np.repeat(np.eye(3)[None], N, 0))
+    return run, bundle
+
+
+def rows():
+    out = []
+    for t in (0, 8, 16, 24):
+        x = 20 + t
+        out += [dict(entity_id="man", kind="landmark", part_id="head", visibility="visible", geometry_frame=t,
+                     geometry_point=[x + 5, 10]),
+                dict(entity_id="man", kind="landmark", part_id="knee", visibility="visible", geometry_frame=t,
+                     geometry_point=[x + 5, 40]),
+                dict(entity_id="man", kind="facing", part_id="body", visibility="visible", geometry_frame=t,
+                     geometry_point=[x + 5, 20], facing_deg=90.)]
+        corners = dict(corner_pnp=[x + 29, 49], corner_nnp=[x + 10, 49], corner_ppp=[x + 29, 35],
+                       corner_npp=[x + 10, 35])
+        out += [dict(entity_id="crate", kind="landmark", part_id=p, visibility="visible", geometry_frame=t,
+                     geometry_point=v) for p, v in corners.items()]
+    out.append(dict(entity_id="man", kind="support", part_id="floor", visibility="visible", geometry_frame=8,
+                    geometry_polygon=[[0, 50], [119, 50], [119, 59], [0, 59]]))
+    for t in (0, 12):
+        out.append(dict(entity_id="rear_wall", kind="region", part_id="rear_wall", geometry_frame=t,
+                        geometry_polygon=[[0, 0], [119, 0], [119, 30], [0, 30]]))
+        out += [dict(entity_id="counter", kind="corner", part_id=p, geometry_frame=t, geometry_point=v)
+                for p, v in dict(corner_npp=[90, 30], corner_ppp=[118, 30], corner_pnp=[118, 58],
+                                 corner_nnp=[90, 58]).items()]
+    return dict(selections=[dict(entity_id="man", candidate_id="c0"), dict(entity_id="crate", candidate_id="c0")],
+                observations=out)
+
+
+class StructureCompileTests(unittest.TestCase):
+    def test_plan_keeps_structures_and_human_representation(self):
+        plan = plan_scene.normalize(plan_doc(), PROMPT, [0, 8], N)
+        self.assertEqual([s["id"] for s in plan["structures"]], ["rear_wall", "counter"])
+        self.assertEqual(plan["structures"][1]["proportions"], [1., .5, .333])
+        self.assertEqual(plan["entities"][1]["proportions"], [1., .5, .5])
+        recipe = plan_scene.build_recipe(plan, dict(case="c", seed=0, model="m", prompt=PROMPT, frames=N, fps=12.))
+        reps = {e["id"]: e["representation"] for e in recipe["scene_plan"]["entities"]}
+        self.assertEqual(reps, dict(man="two_hinge_human", crate="box"))
+
+    def test_generic_corners_are_box_landmarks(self):
+        entity = dict(proportions=[1, .5, .5])
+        self.assertEqual(landmark_local("generic", "corner_pnp", None, entity), [.5, -.5, .5])
+        self.assertIsNone(landmark_local("generic", "front", None, entity))
+
+    def test_compile_people_structures_and_depth_order(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            run, bundle = synthetic(root)
+            write_json(root / "annotations.json", rows())
+            plan = plan_scene.normalize(plan_doc(), PROMPT, [0, 8], N)
+            write_json(root / "plan.json", plan)
+            write_json(root / "recipe.json", plan_scene.build_recipe(
+                plan, dict(case="c", seed=0, model="m", prompt=PROMPT, frames=N, fps=12.)))
+            with patch.object(ch, "load_bundle", return_value=({"source_rgb": reference(run / "rgb.npy")}, bundle)):
+                out, report = ch.compile_run(run, root / "annotations.json", root / "plan.json",
+                                             root / "recipe.json", root / "compiled")
+            self.assertEqual(set(report["written"]), {"spatial", "structure", "interaction", "candidate_selection"})
+            spatial = {e["id"]: e for e in json.loads((out / "spatial_hypotheses.json").read_text())["entities"]}
+            man = spatial["man"]
+            self.assertEqual(man["kind"], "two_hinge_human")
+            self.assertEqual([k["frame"] for k in man["keyframes"]], [0, 8, 16, 24])
+            key = man["keyframes"][0]
+            self.assertEqual(key["inferred"], ["waist", "ankle"])
+            self.assertAlmostEqual(key["landmarks"]["ankle"][1], 49.5 / H, places=3)
+            self.assertEqual(man["facing"]["keys"][0]["offset_deg"], 90.)
+            crate = spatial["crate"]["rigid_pose"]
+            self.assertTrue(crate["object_sfm"])
+            self.assertEqual(crate["size_ratio"], [1., .5, .5])
+            structure = json.loads((out / "structure_hypotheses.json").read_text())
+            self.assertEqual({p["id"]: p["role"] for p in structure["layout"]}, dict(floor="ground", rear_wall="wall"))
+            counter = structure["shapes"][0]
+            self.assertEqual(counter["entity"], "counter")
+            self.assertTrue(counter["unsegmented_background"])
+            self.assertNotIn("_regions", counter)
+            interaction = json.loads((out / "interaction_hypotheses.json").read_text())
+            relations = [r for p in interaction["groups"][0]["phases"] for r in p["relations"]]
+            occludes = {(r["subject"], r["object"]) for r in relations if r["kind"] == "occludes"}
+            self.assertIn(("crate", "man"), occludes)
+            fronts = {r["subject"] for r in relations if r["kind"] == "in_front_of"}
+            self.assertEqual(fronts, {"man", "crate"})
+            members = {m["entity"]: m["adjust"] for m in interaction["groups"][0]["members"]}
+            self.assertEqual(members["man"], ["root"])
+            self.assertNotIn("rear_wall", members)
+
+
+class AnnotateStructureTests(unittest.TestCase):
+    def test_structure_and_facing_observations(self):
+        view = dict(candidate_id=None, source_frame=0, geometry_frame=0, time_s=0., crop_xyxy=[0, 0, 100, 50],
+                    source_to_geometry=np.eye(3).tolist())
+        crop = dict(view, candidate_id="c0")
+        images = dict(full=view, crop=crop)
+        structures = dict(wall="wall", desk="object")
+        row = dict(entity_id="desk", part_id="corner_pnp", image_id="full", kind="corner", point=[1.1, .5])
+        self.assertAlmostEqual(annotate.normalize_observation(row, images, {}, structures)["geometry_point"][0], 109.5)
+        with self.assertRaises(ValueError):
+            annotate.normalize_observation(dict(row, kind="region"), images, {}, structures)
+        with self.assertRaises(ValueError):
+            annotate.normalize_observation(dict(row, image_id="crop"), images, {}, structures)
+        facing = dict(entity_id="man", part_id="body", image_id="crop", kind="facing", visibility="visible",
+                      point=[.5, .5], facing_deg=-45)
+        self.assertEqual(annotate.normalize_observation(facing, images, dict(man=["c0"]))["facing_deg"], -45.)
+        with self.assertRaises(ValueError):
+            annotate.normalize_observation(dict(facing, facing_deg=270), images, dict(man=["c0"]))
+
+
+class ObjectSfmTests(unittest.TestCase):
+    def test_align_recovers_basis_and_scale(self):
+        rng = np.random.default_rng(1)
+        n = 6
+        c2w = np.tile(np.eye(4), (n, 1, 1))
+        c2w[:, :3, 3] = rng.normal(size=(n, 3))
+        Q = Rotation.from_rotvec([.1, .4, -.2]).as_matrix()
+        u, s = np.array([.2, -.1, .3]), 2.5
+        poses, bases, roots = {}, [], []
+        for t in range(n):
+            R = Rotation.from_rotvec(rng.normal(scale=.3, size=3)).as_matrix()
+            tt = rng.normal(size=3)
+            poses[t] = (R, tt)
+            bases.append(R @ Q)
+            roots.append(R @ u + s * tt + c2w[t, :3, 3])
+        frames = np.array([0, 2, 5])
+        fit = align(poses, c2w, frames, np.array(bases)[frames], np.array(roots)[frames])
+        self.assertAlmostEqual(fit["scale"], s, places=6)
+        np.testing.assert_allclose(fit["rot"][3], bases[3], atol=1e-6)
+        np.testing.assert_allclose(fit["center"][4], roots[4], atol=1e-6)
+        self.assertLess(max(fit["spread_deg"]), 1e-4)
+        np.testing.assert_allclose(chordal_mean(np.stack([Q, Q])), Q, atol=1e-9)
+
+
+if __name__ == "__main__":
+    unittest.main()

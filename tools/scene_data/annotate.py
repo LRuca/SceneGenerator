@@ -26,10 +26,11 @@ listed under another entity's query. Then give every candidate ID that follows t
 same entity as a list, with crops of each in image_ids. A candidate belongs to at
 most one entity.
 observations: [{"entity_id":"...","part_id":"...","image_id":"...",
-                "kind":"landmark"|"contact"|"support"|"extent",
+                "kind":"landmark"|"contact"|"support"|"extent"|"facing"|"region"|"corner",
                 "visibility":"visible"|"partial"|"unknown",
                 "box_xyxy":[x0,y0,x1,y1] or null, "point":[x,y] or null,
-                "polygon":[[x,y],...] or null,"related_surface":"..." or null}].
+                "polygon":[[x,y],...] or null,"related_surface":"..." or null,
+                "facing_deg": number (facing only)}].
 
 For each selected entity choose a small set of clearly recognizable physical
 parts or landmarks needed to orient, size or place its proxy. Reuse the exact
@@ -209,6 +210,8 @@ def request_annotations(packet, model, base_url, timeout, plan=None, feedback=No
         context["entities"] = [{k: e[k] for k in ("id", "label", "category")}
                                for e in plan["entities"] if e["id"] in known]
         context["support_surfaces"] = [{k: e[k] for k in ("id", "label")} for e in plan["supports"]]
+        if plan.get("structures"):
+            context["structures"] = [{k: e[k] for k in ("id", "label", "kind")} for e in plan["structures"]]
         system = PROMPT + "\n" + VOCABULARY
     if feedback:
         context["correction_from_review"] = feedback
@@ -245,11 +248,45 @@ def map_coordinates(points, image):
     return native.tolist(), (transformed[:, :2] / transformed[:, 2:]).tolist()
 
 
-def normalize_observation(row, images, selected):
+def normalize_structure(row, view, structures):
+    """Static background: wall regions and box corners, observed on full-frame overviews."""
+    entity, part, kind = row["entity_id"], row["part_id"], row["kind"]
+    if view["candidate_id"] is not None:
+        raise ValueError("Structure observations belong on full-frame overviews")
+    if (kind == "region") != (structures[entity] == "wall"):
+        raise ValueError("Regions are for wall structures and corners for object structures")
+    result = dict(entity_id=entity, candidate_id=None, part_id=part, kind=kind,
+                  visibility=row.get("visibility", "visible"), image_id=row["image_id"], related_surface=None,
+                  source_frame=view["source_frame"], geometry_frame=view["geometry_frame"], time_s=view["time_s"])
+    if kind == "region":
+        polygon = row.get("polygon")
+        if not isinstance(polygon, list) or len(polygon) < 3:
+            raise ValueError("Wall region requires a polygon")
+        vertices = [xy(p, 2) for p in polygon]
+        if abs(cv2.contourArea(np.array(vertices, dtype=np.float32))) < 1e-6:
+            raise ValueError("Degenerate wall region")
+        src, geom = map_coordinates(vertices, view)
+        result.update(polygon=vertices, source_polygon=src, geometry_polygon=geom)
+        return result
+    if not (isinstance(part, str) and len(part) == 10 and part.startswith("corner_")
+            and all(c in "pn" for c in part[7:])):
+        raise ValueError("Structure corner needs a corner_XYZ part ID")
+    point = row.get("point")
+    if (not isinstance(point, list) or len(point) != 2
+            or any(type(v) not in (int, float) or not -.25 <= v <= 1.25 for v in point)):
+        raise ValueError("Structure corner needs a point near the image")
+    src, geom = map_coordinates([point], view)
+    result.update(point=point, source_point=src[0], geometry_point=geom[0])
+    return result
+
+
+def normalize_observation(row, images, selected, structures=None):
     entity, part, image_id = (row[key] for key in ("entity_id", "part_id", "image_id"))
     if not isinstance(part, str) or not part.strip():
         raise ValueError("Missing part ID")
     view = images[image_id]
+    if structures and entity in structures and row.get("kind") in ("region", "corner"):
+        return normalize_structure(row, view, structures)
     chosen = selected.get(entity)
     if not chosen:
         raise ValueError("No confirmed candidate for entity")
@@ -259,7 +296,7 @@ def normalize_observation(row, images, selected):
             raise ValueError("Crop does not belong to the confirmed candidate")
         candidate = view["candidate_id"]
     kind, visibility = row["kind"], row["visibility"]
-    if kind not in ("landmark", "contact", "support", "extent") or visibility not in ("visible", "partial", "unknown"):
+    if kind not in ("landmark", "contact", "support", "extent", "facing") or visibility not in ("visible", "partial", "unknown"):
         raise ValueError("Unknown observation kind or visibility")
     surface = row.get("related_surface")
     result = dict(entity_id=entity, candidate_id=candidate, part_id=part, kind=kind,
@@ -286,6 +323,11 @@ def normalize_observation(row, images, selected):
         src, geom = map_coordinates([[x0, y0], [x1, y1]], view)
         result.update(box_xyxy=box, source_box_xyxy=src[0] + src[1], geometry_box_xyxy=geom[0] + geom[1])
         return result
+    elif kind == "facing":
+        angle = row.get("facing_deg")
+        if type(angle) not in (int, float) or not np.isfinite(angle) or abs(angle) > 180:
+            raise ValueError("Facing needs facing_deg in [-180, 180]")
+        result["facing_deg"] = float(angle)
     elif kind == "contact":
         if point is None or not (isinstance(surface, str) and surface.strip()):
             raise ValueError("Observed contact requires a point and supporting surface")
@@ -303,7 +345,7 @@ def normalize_observation(row, images, selected):
     return result
 
 
-def normalize(doc, packet, fixed=None):
+def normalize(doc, packet, fixed=None, structures=None):
     """fixed: selections already confirmed by an earlier pass; the reply's selections are ignored."""
     reports = {row["entity_id"]: row for row in packet["observations"]}
     images = packet["images"]
@@ -341,7 +383,7 @@ def normalize(doc, packet, fixed=None):
     seen = set()
     for row in doc["observations"]:
         try:
-            item = normalize_observation(row, images, selected)
+            item = normalize_observation(row, images, selected, structures)
             key = tuple(item[k] for k in ("entity_id", "part_id", "kind", "source_frame"))
             if key in seen:
                 raise ValueError("Duplicate part observation on source frame")
@@ -368,7 +410,8 @@ def draw_review(packet, result, out):
         image = Image.fromarray(np.rint(np.clip(rgb[frame], 0, 1) * 255).astype(np.uint8))
         draw = ImageDraw.Draw(image)
         for idx, row in enumerate(rows, start=1):
-            color = {"landmark": "deepskyblue", "contact": "gold", "support": "springgreen", "extent": "orchid"}[row["kind"]]
+            color = {"landmark": "deepskyblue", "contact": "gold", "support": "springgreen", "extent": "orchid",
+                     "facing": "white", "region": "tomato", "corner": "orange"}[row["kind"]]
             if "source_polygon" in row:
                 draw.polygon([tuple(p) for p in row["source_polygon"]], outline=color, width=2)
             if "source_box_xyxy" in row:
@@ -450,7 +493,8 @@ def main():
     raw = request_annotations(packet, args.model, args.base_url, args.timeout, plan, feedback, confirmed)
     received = time.perf_counter()
     write_json(out / "response.json", raw)
-    result = normalize(parse_response(raw), packet, previous["selections"] if previous else None)
+    structures = {e["id"]: e["kind"] for e in (plan or {}).get("structures", [])}
+    result = normalize(parse_response(raw), packet, previous["selections"] if previous else None, structures)
     result.update(schema="scene_data.annotations.v1", input=reference(out / "input.json"),
                   response=reference(out / "response.json"), model=raw.get("model"),
                   origin="vlm", usage=raw.get("usage"),

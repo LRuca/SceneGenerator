@@ -42,7 +42,30 @@ BICYCLE_RIDER = dict(
     mask_pad=dict(leading_hub=.35, trailing_hub=.35),
     grounded=False)
 
+CORNER_CODES = {"p": .5, "n": -.5}
+
+
+def generic_template(entity):
+    """Upright box from planner proportions; landmarks are its eight named corners."""
+    ratio = entity.get("proportions") or [1., 1., 1.]
+    corners = {f"corner_{x}{y}{z}": [CORNER_CODES[x], CORNER_CODES[y], CORNER_CODES[z]]
+               for x in "pn" for y in "pn" for z in "pn"}
+    return dict(front_axis="+x", size_ratio=list(ratio),
+                size_evidence="Planner relative proportions of the object's upright bounding box.",
+                parts=[dict(id="body", center=[0, 0, 0], size=[1, 1, 1])],
+                sided_landmarks={}, landmarks=corners, sided_contacts={},
+                contacts=dict(bottom="body"), grounded=bool(entity.get("upright")),
+                upright=bool(entity.get("upright")))
+
+
+def template_for(category, entity=None):
+    if category == "generic":
+        return generic_template(entity or {})
+    return TEMPLATES.get(category)
+
+
 TEMPLATES = dict(vehicle=VEHICLE, bicycle_rider=BICYCLE_RIDER)
+HUMAN_LANDMARKS = ("head", "waist", "knee", "ankle")
 CATEGORIES = ("vehicle", "bicycle_rider", "person", "generic")
 
 VOCABULARY = """Entity categories and support surface IDs are listed in the context.
@@ -63,7 +86,26 @@ helmet (top of the rider's head or helmet), with a point on each visible one in 
 supplied crop; mark at least four. Contact part_ids are leading_wheel and
 trailing_wheel. Report a contact only in images where that tire visibly touches the
 ground, and omit it while the wheel is airborne or hidden.
-For other categories choose your own stable landmark names.
+For category person use landmark part_ids head (top of the head), waist (middle of the
+hips), knee (the knee of the leg nearer the camera) and ankle (that leg's ankle), each
+with a point in every supplied crop of the person where it is visible; omit hidden
+ones. Also add one observation per crop with kind "facing", part_id "body", a point at
+the chest and "facing_deg": the direction the body faces, 0 toward the camera, 90 toward
+image right, -90 toward image left, 180 away from the camera.
+For category generic use landmark part_ids corner_XYZ for the visible corners of the
+object's upright bounding box: X is p or n for the two ends of its longest horizontal
+side (p is the end that leads when it moves, otherwise its image-right end in its first
+crop, and keep that physical end across all crops), Y is p for top and n for bottom, Z
+is p or n for the two ends of the remaining side (p is the side facing the camera in its
+first crop, and keep it). Mark at least four visible corners per crop.
+Static structures are listed in the context with their kind. On every full-frame
+overview where a structure of kind wall is visible, add kind "region" with entity_id
+and part_id both the structure id and a polygon inside its visible surface. For a
+structure of kind object, add kind "corner" with entity_id the structure id, part_id
+corner_XYZ named as for generic objects (p of X is its image-right end, p of Z its side
+facing the camera) and a point, for each of its visible box corners; a corner just
+outside the image may be given with coordinates slightly beyond [0,1]. Mark the same
+structure corners on at least two overviews.
 Use the listed support surface IDs as part_id for support polygons and as
 related_surface for contacts.
 When another object hides part of a selected entity in an overview image, add one
@@ -71,9 +113,9 @@ observation with kind "extent" and part_id "whole" on that overview, whose box_x
 encloses the complete entity including the hidden part."""
 
 
-def landmark_local(category, part_id, near_sign):
+def landmark_local(category, part_id, near_sign, entity=None):
     """Local point of a canonical landmark, or None for an unknown name."""
-    template = TEMPLATES.get(category)
+    template = template_for(category, entity)
     if not template:
         return None
     if part_id in template["landmarks"]:
@@ -85,8 +127,8 @@ def landmark_local(category, part_id, near_sign):
     return None
 
 
-def contact_part(category, part_id, near_sign):
-    template = TEMPLATES.get(category)
+def contact_part(category, part_id, near_sign, entity=None):
+    template = template_for(category, entity)
     if not template:
         return None
     if part_id in template["contacts"]:
