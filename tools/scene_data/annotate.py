@@ -44,6 +44,9 @@ crop or overview for visible points of physical contact. For contact, name the
 actual contacting part and the related surface. For support, use the related
 entity as entity_id and a consistent surface name as part_id. Draw polygons
 inside the visible supporting surface and trace meaningful boundaries if clear.
+Draw support polygons on every full-frame overview, including those without
+crops. Where the surface continues past the image border, take the polygon to
+that border.
 Use null coordinates for unknown. Contacts and support polygons require visible
 evidence. Omit irrelevant parts. Annotate multiple useful frames. All
 coordinates are fractions of the exact image's width and height in [0,1],
@@ -132,6 +135,10 @@ def build_packet(source, masks_dir, entities, max_frames, out):
         raise ValueError("No SAM entity manifests")
     if not crops:
         raise ValueError("No visible SAM candidate frames to annotate")
+    # Full-frame views at both ends of the clip so support surfaces are traced
+    # where the ground fit would otherwise be extrapolated.
+    for frame in (0, len(bundle["times_s"]) - 1):
+        overviews.setdefault(frame, [])
 
     (out / "images").mkdir()
     images = {}

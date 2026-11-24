@@ -248,5 +248,5 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
         orientation_source=orientation_source.tolist(), front_axis=spec.get('front_axis'),
         source_points_uv={str(key['frame']): [point['uv'] for point in key['points']] for key in keys},
         translation_evaluations=tracking.nfev, complete_mask_frames=np.flatnonzero(dense).tolist(),
-        unkeyed_visible_spans=[span.start for span in visible_spans(shown)
+        unkeyed_visible_spans=[int(span.start) for span in visible_spans(shown)
                                if not np.any((frames >= span.start) & (frames < span.stop))])
