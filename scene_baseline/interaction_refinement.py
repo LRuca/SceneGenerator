@@ -281,6 +281,16 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     scale = float(np.median(a['depth']))
     entities = {e['id']: e for e in scene['entities']}
     freedoms = {m['entity']: m.get('adjust', []) for g in groups for m in g['members']}
+    terrain_supports = {
+        rel['subject'] for group in groups for phase in group['phases'] for rel in phase['relations']
+        if rel['kind'] == 'supported_by' and any(
+            part['kind'] == 'terrain' and part['id'] == rel['object_part']
+            for part in entities[rel['object']]['parts'])
+    }
+    # A terrain approximation cannot overrule an independently established rigid pose.
+    for eid in terrain_supports:
+        if entities[eid]['motion'] == 'rigid':
+            freedoms[eid] = []
     corridor_specs = {}
     for group in groups:
         for phase in group['phases']:
@@ -522,7 +532,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             nearby_radii=extra_sizes[:,0]/2, nearby_ids=[names[i] for i, keep in
                 zip(extras, (upright & round_section).tolist()) if keep])
     if not parameters:
-        raise ValueError('No adjustable interaction variables')
+        if not terrain_supports:
+            raise ValueError('No adjustable interaction variables')
+        write_json(p/'scene.json', scene)
+        write_json(p/'report.json', dict(hypotheses=reference(interaction_path),
+                   protected_terrain_subjects=sorted(terrain_supports), steps=0, automatic_acceptance=False))
+        return p/'scene.json'
 
     def corridor_controls(state):
         route = state['corridor']
@@ -629,6 +644,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             gate = torch.zeros(n, dtype=torch.bool, device=device);gate[phase['frames'][0]:phase['frames'][1]+1] = True
             for rel in phase['relations']:
                 if rel['kind'] == 'supported_by':
+                    if not freedoms.get(rel['subject']) and rel['subject'] in terrain_supports:
+                        continue
                     subject, obj = rel['subject'], rel['object']
                     source_parts = [part['id'] for part in entities[subject]['parts']]
                     target_parts = [part['id'] for part in entities[obj]['parts']]
@@ -1406,7 +1423,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     changes = {}
     for e in result['entities']:
         eid = e['id'];s = states[eid]
-        if eid not in freedoms:
+        if eid not in adjustable:
             continue
         delta, extent, log_scale, tilt = (best[eid][name] for name in parameter_names)
         root = fitted_root(s, delta, log_scale, tilt).detach().cpu().numpy()

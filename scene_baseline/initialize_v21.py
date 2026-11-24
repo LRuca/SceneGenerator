@@ -261,7 +261,7 @@ def initialize(plan_path,out):
                     from .rigid_pose import fit_pose
                     if motion != 'rigid':
                         raise ValueError('Moving rigid pose requires rigid scene motion')
-                    centers, size, rotations, pose_report = fit_pose(pose_spec, a, boxes, centers, size, R, shown)
+                    centers, size, rotations, pose_report = fit_pose(pose_spec, a, boxes, centers, size, R, shown, mask=fit_mask)
                     lift['rigid_pose'] = pose_report
                 T=np.tile(np.eye(4),(1 if motion=='static' else n,1,1));T[:,:3,:3]=rotations
                 T[:,:3,3]=np.median(centers[shown],0) if motion=='static' else centers

@@ -101,3 +101,100 @@ def surface_contact(local, triangles):
     overflow = (-edge_distance.gather(-1, best).squeeze(-1)).clamp_min(0.)
     gap = (offset*normal).sum(-1).gather(-1, best).squeeze(-1)
     return gap, overflow
+
+
+def fit_support_heights(vertices, faces, anchors, weights, typical_step=None):
+    """Adjust one static height field using contacts from an independently fitted pose."""
+    from scipy.optimize import least_squares
+
+    triangles = vertices[faces]
+    delta = anchors[:, None, :2] - triangles[None, :, 0, :2]
+    edge = triangles[:, 1:, :2] - triangles[:, :1, :2]
+    axes = np.linalg.inv(edge.transpose(0, 2, 1))
+    xy = np.einsum('fij,afj->afi', axes, delta)
+    uvw = np.concatenate([1-xy.sum(-1, keepdims=True), xy], axis=-1)
+    score = uvw.min(-1)
+    facet = score.argmax(-1)
+    rows = np.arange(len(anchors))
+    inside = score[rows, facet] >= -1e-6
+    barycentric = uvw[rows, facet]
+    height = np.sum(barycentric*triangles[facet, :, 2], axis=1)
+    edges = np.unique(np.sort(faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1), axis=0)
+    if typical_step is None:
+        typical_step = np.median(np.linalg.norm(np.diff(vertices[edges, :2], axis=1), axis=-1))
+    # An unsupported footprint or an incompatible height remains an open
+    # geometric question. Never extend the mesh onto those points.
+    gap = anchors[:, 2] - height
+    accepted = inside & (np.abs(gap) <= typical_step * 1.5)
+    report = dict(contacts=len(anchors), within_footprint=int(inside.sum()), used=int(accepted.sum()))
+    if not accepted.any():
+        return vertices.copy(), report
+    contacts = np.zeros((accepted.sum(), len(vertices)))
+    contacts[np.arange(len(contacts))[:, None], faces[facet[accepted]]] = barycentric[accepted]
+    ridge = np.zeros((len(edges), len(vertices)))
+    ridge[np.arange(len(edges))[:, None], edges] = [-1, 1]
+    rows = np.r_[contacts*weights[accepted, None], ridge*.42, np.eye(len(vertices))*.24]
+    target = np.r_[gap[accepted]*weights[accepted], np.zeros(len(edges)+len(vertices))]
+    delta = least_squares(lambda v: rows@v-target, np.zeros(len(vertices)), jac=lambda _: rows,
+                          loss='soft_l1', f_scale=typical_step*.18,
+                          bounds=(-.6*typical_step,.6*typical_step), max_nfev=18).x
+    result = vertices.copy()
+    result[:, 2] += delta
+    report.update(median_abs_height_gap_before=float(np.median(np.abs(gap[inside]))),
+                  median_abs_height_gap_after=float(np.median(np.abs(gap[inside] -
+                      np.sum(barycentric[inside]*delta[faces[facet[inside]]], axis=1)))))
+    return result, report
+
+
+def observed_supports(scene, groups):
+    """Collect observed, named contacts with fixed post-visibility rigid poses."""
+    entities = {e['id']: e for e in scene['entities']}
+    contacts = {}
+    for group in groups:
+        for phase in group['phases']:
+            for rel in phase['relations']:
+                if rel['kind'] != 'supported_by' or rel['basis'] != 'observed':
+                    continue
+                subject = entities[rel['subject']]
+                support = entities[rel['object']]
+                target = next((part for part in support['parts'] if part['id'] == rel['object_part']), None)
+                if not target or target['kind'] != 'terrain' or subject['motion'] != 'rigid':
+                    continue
+                part = next(part for part in subject['parts'] if part['id'] == rel['subject_part'])
+                matrix = np.asarray(part['canonical_to_entity'])
+                local = np.asarray(rel.get('subject_anchors', [rel.get('subject_anchor')]))
+                local = local @ matrix[:3, :3].T + matrix[:3, 3]
+                frame_indices = np.asarray(rel['evidence_frames'])
+                frame_indices = frame_indices[np.asarray(subject['renderable'])[frame_indices]]
+                if not len(frame_indices):
+                    continue
+                poses = np.asarray(subject['entity_to_world'])[frame_indices]
+                world = local @ np.swapaxes(poses[:, :3, :3], 1, 2) + poses[:, None, :3, 3]
+                origin = np.asarray(support['entity_to_world'][0])
+                samples = ((world-origin[:3, 3]) @ origin[:3, :3]).reshape(-1, 3)
+                contacts.setdefault((support['id'], target['id']), []).append(samples)
+    return contacts
+
+
+def refine_support_surfaces(scene_path, groups, out):
+    from .scene import load_scene, validate_scene
+    from .storage import new_run, reference, write_json
+
+    scene, _, bundle = load_scene(scene_path)
+    contacts = observed_supports(scene, groups)
+    report = []
+    for entity in scene['entities']:
+        for part in entity['parts']:
+            samples = contacts.get((entity['id'], part['id']))
+            if samples is None:
+                continue
+            anchors = np.concatenate(samples)
+            vertices, faces = validate_mesh(part)
+            fitted, stats = fit_support_heights(vertices, faces, anchors, np.ones(len(anchors)))
+            part['vertices'] = fitted.tolist()
+            report.append(dict(entity=entity['id'], part=part['id'], **stats))
+    validate_scene(scene, len(bundle['depth']))
+    output = new_run(out)
+    write_json(output/'scene.json', scene)
+    write_json(output/'support_surface_report.json', dict(input_scene=reference(scene_path), surfaces=report))
+    return output/'scene.json'

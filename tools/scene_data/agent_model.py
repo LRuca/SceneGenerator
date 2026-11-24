@@ -134,6 +134,10 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if passage_phases:
         from scene_baseline.passage_views import export as export_passage_views
         export_passage_views(structural, passage_phases, out/'passage_initial')
+    terrain_refitted = bool(structure_hypotheses and not has_bend and any(
+        spec.get('surface_model') == 'terrain' for spec in structure.get('layout', [])) and groups)
+    if terrain_refitted and not refine_boundaries:
+        fit_dir = out/'fit_before_support_surface'
     if interaction_hypotheses:
         from scene_baseline.interaction_refinement import refine
         if has_corridor:
@@ -152,8 +156,17 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if refine_boundaries:
         from scene_baseline.visibility_transition import refine as refine_visibility
         visibility_input = retiming_report.with_name('scene.json') if retiming_report else fit_dir/'scene.json'
-        refine_visibility(visibility_input, spatial, out/('fit_before_bend' if has_bend else 'fit'), scan_masks=True)
+        visibility_out = 'fit_before_bend' if has_bend else 'fit_before_support_surface' if terrain_refitted else 'fit'
+        refine_visibility(visibility_input, spatial, out/visibility_out, scan_masks=True)
         result['visibility_policy'] = 'source_bound_local_geometry_transitions'
+    if terrain_refitted and not has_bend:
+        from scene_baseline.terrain import refine_support_surfaces
+        visibility_scene = out/'fit_before_support_surface/scene.json' if refine_boundaries else fit_dir/'scene.json'
+        if not visibility_scene.parent == out/'fit':
+            refine_support_surfaces(visibility_scene, groups, out/'fit')
+            if refine_boundaries:
+                import shutil
+                shutil.copyfile(visibility_scene.with_name('visibility_report.json'), out/'fit/visibility_report.json')
     if has_bend:
         from scene_baseline.arc_box import fit_scene
         base = out/'fit_before_bend/scene.json' if refine_boundaries else fit_dir/'scene.json'
