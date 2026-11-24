@@ -64,13 +64,19 @@ def pick_frames(rgb, masks, indices, count):
         scored.append((int(frame), (x0, y0, x1, y1), float(score)))
     if not scored:
         return []
+    # Evenly spaced centres that include both ends of the visible track, so the
+    # first and last moments are annotated instead of extrapolated.
     first, last = scored[0][0], scored[-1][0]
+    centres = np.linspace(first, last, count) if count > 1 else np.array([(first + last) / 2])
+    radius = (last - first) / max(2 * (count - 1), 1)
     bins = {}
     for frame, box, score in scored:
-        slot = (frame - first) * count // (last - first + 1)
+        slot = int(np.abs(centres - frame).argmin())
+        if abs(centres[slot] - frame) > radius + .5:
+            continue
         if slot not in bins or score > bins[slot][2]:
             bins[slot] = frame, box, score
-    return [(frame, box) for frame, box, _ in bins.values()]
+    return [bins[slot][:2] for slot in sorted(bins)]
 
 
 def mask_crop(box, transform, width, height):

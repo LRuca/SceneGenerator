@@ -9,7 +9,7 @@ import numpy as np
 
 from scene_baseline.storage import reference, write_json
 from tools.scene_data import compile_hypotheses as ch
-from tools.scene_data import plan_scene, review_scene, vlm_client
+from tools.scene_data import annotate, plan_scene, review_scene, vlm_client
 from tools.scene_data.proxy_templates import contact_part, landmark_local
 
 N, H, W = 49, 60, 120
@@ -204,6 +204,18 @@ class BindingTests(unittest.TestCase):
                 binding(run, "car")
             write_json(run.parent / "candidate_selection.json", dict(selections={"car": "b"}))
             self.assertEqual(binding(run, "car")["candidate"], "b")
+
+
+class PickFramesTests(unittest.TestCase):
+    def test_views_span_both_ends_of_the_track(self):
+        masks = np.zeros((N, 20, 30), bool)
+        masks[:, 5:12, 8:20] = True
+        rgb = np.random.default_rng(0).random((N, 20, 30, 3)).astype(np.float32)
+        frames = [f for f, _ in annotate.pick_frames(rgb, masks, list(range(N)), 6)]
+        self.assertEqual(len(frames), 6)
+        self.assertLessEqual(frames[0], 4)
+        self.assertGreaterEqual(frames[-1], N - 5)
+        self.assertEqual(frames, sorted(frames))
 
 
 if __name__ == "__main__":
