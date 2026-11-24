@@ -16,7 +16,7 @@ from pathlib import Path
 
 from scene_baseline.storage import inside, new_run, read_json, reference, write_json
 from tools.scene_data.review_scene import PROMPT, build_parts, decide
-from tools.scene_data.vlm_client import BASE_URL, MODEL, chat, parse_json, usage
+from tools.scene_data.vlm_client import BASE_URL, MODEL, chat_json, usage
 
 SCHEMA = "scene_data.eval_compare.v1"
 RETRIES = 4
@@ -52,8 +52,7 @@ def review_once(model, folder, args):
     start = time.perf_counter()
     for attempt in range(RETRIES):
         try:
-            raw = chat(PROMPT, parts, model=args.model, base_url=args.base_url, timeout=args.timeout)
-            doc = parse_json(raw)
+            raw, doc = chat_json(PROMPT, parts, model=args.model, base_url=args.base_url, timeout=args.timeout)
             break
         except Exception as exc:  # provider or parse failure: retry, then record
             error = f"{type(exc).__name__}: {exc}"[:300]

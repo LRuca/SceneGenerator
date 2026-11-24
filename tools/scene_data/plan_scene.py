@@ -16,7 +16,7 @@ from PIL import Image
 
 from scene_baseline.storage import inside, new_run, read_json, reference, write_json
 from tools.scene_data.proxy_templates import CATEGORIES
-from tools.scene_data.vlm_client import BASE_URL, MODEL, chat, image_part, parse_json, text_part, usage
+from tools.scene_data.vlm_client import BASE_URL, MODEL, chat_json, image_part, parse_json, text_part, usage
 
 MATERIALS = ("neutral", "wood", "plastic", "metal", "fabric", "fur", "stone")
 ROLES = ("primary", "key_prop", "support")
@@ -215,10 +215,10 @@ def main():
                                         instruction=PROMPT, requested_model=args.model,
                                         producer=reference(__file__)))
     prepared = time.perf_counter()
-    raw = chat(PROMPT, parts, model=args.model, base_url=args.base_url, timeout=args.timeout)
+    raw, doc = chat_json(PROMPT, parts, model=args.model, base_url=args.base_url, timeout=args.timeout)
     received = time.perf_counter()
     write_json(out / "response.json", raw)
-    plan = normalize(parse_json(raw), metadata["prompt"], [g for g, _, _ in frames], frame_count)
+    plan = normalize(doc, metadata["prompt"], [g for g, _, _ in frames], frame_count)
     plan.update(schema="scene_data.scene_plan.v1", input=reference(out / "input.json"),
                 response=reference(out / "response.json"), model=raw.get("model"), origin="vlm",
                 usage=usage(raw), timing_s=dict(prepare=prepared - start, completion=received - prepared))

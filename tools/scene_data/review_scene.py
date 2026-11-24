@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 
 from scene_baseline.storage import inside, new_run, read_json, reference, verify, write_json
-from tools.scene_data.vlm_client import BASE_URL, MODEL, chat, image_part, parse_json, text_part, usage
+from tools.scene_data.vlm_client import BASE_URL, MODEL, chat_json, image_part, parse_json, text_part, usage
 
 try:
     from tools.scene_data.agent_review import record
@@ -142,10 +142,10 @@ def main():
                                            inspected=inspected, instruction=PROMPT, requested_model=args.model,
                                            producer=reference(__file__)))
     prepared = time.perf_counter()
-    raw = chat(PROMPT, parts, model=args.model, base_url=args.base_url, timeout=args.timeout)
+    raw, doc = chat_json(PROMPT, parts, model=args.model, base_url=args.base_url, timeout=args.timeout)
     received = time.perf_counter()
     write_json(folder / "response.json", raw)
-    review, notes = decide(parse_json(raw), packet, inspected)
+    review, notes = decide(doc, packet, inspected)
     recorded = record(out, review)
     write_json(folder / "review.json", dict(schema="scene_data.vlm_review.v1", decision=recorded["decision"],
                                             downgrades=notes, model=raw.get("model"), usage=usage(raw),

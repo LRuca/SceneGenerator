@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw
 from scene_baseline.contracts import load_bundle, validate_masks
 from scene_baseline.storage import inside, new_run, read_json, reference, verify, write_json
 from tools.scene_data.proxy_templates import VOCABULARY
-from tools.scene_data.vlm_client import BASE_URL, MODEL, chat, image_part, parse_json, text_part
+from tools.scene_data.vlm_client import BASE_URL, MODEL, chat_json, image_part, parse_json, text_part
 
 PROMPT = """Annotate the supplied source frames for a simplified 3D scene. The source
 description and SAM queries are context. Use visible image evidence. Confirm the SAM
@@ -220,7 +220,8 @@ def request_annotations(packet, model, base_url, timeout, plan=None, feedback=No
         fields = ("source_frame", "geometry_frame", "time_s", "image_wh", "entity_id", "candidate_id")
         parts.append(text_part(dict(image_id=image_id, **{k: view[k] for k in fields})))
         parts.append(image_part(verify(view["image"])))
-    return chat(system, parts, model=model, base_url=base_url, timeout=timeout)
+    raw, _ = chat_json(system, parts, parse=parse_response, model=model, base_url=base_url, timeout=timeout)
+    return raw
 
 
 def parse_response(raw):

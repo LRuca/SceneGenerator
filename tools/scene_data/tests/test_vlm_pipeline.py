@@ -34,6 +34,73 @@ class ClientTests(unittest.TestCase):
                 vlm_client.chat("s", [vlm_client.text_part("x")])
 
 
+class FakeClient:
+    """Stand-in for openai.OpenAI: replays a script of exceptions / completions."""
+    script = []
+    calls = 0
+
+    def __init__(self, **kwargs):
+        self.chat = self
+        self.completions = self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def create(self, **kwargs):
+        FakeClient.calls += 1
+        item = FakeClient.script.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return type("R", (), {"choices": item["choices"], "model_dump": lambda self, mode: item})()
+
+
+class RetryTests(unittest.TestCase):
+    def run_script(self, script, **kwargs):
+        import openai
+        FakeClient.script, FakeClient.calls = list(script), 0
+        waits = []
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "k"}), patch.object(openai, "OpenAI", FakeClient):
+            out = vlm_client.chat_json("s", [vlm_client.text_part("x")], sleep=waits.append, **kwargs)
+        return out, waits
+
+    @staticmethod
+    def drop():
+        import httpx, openai
+        return openai.APIConnectionError(request=httpx.Request("POST", "http://x"))
+
+    @staticmethod
+    def status(code):
+        import httpx, openai
+        request = httpx.Request("POST", "http://x")
+        return openai.APIStatusError("e", response=httpx.Response(code, request=request), body=None)
+
+    def test_transient_failures_wait_and_retry(self):
+        (raw_doc, doc), waits = self.run_script([self.drop(), self.status(503), raw('{"a": 2}')], wait_s=10)
+        self.assertEqual(doc, {"a": 2})
+        self.assertEqual(waits, [10, 20])
+        self.assertEqual(FakeClient.calls, 3)
+
+    def test_client_errors_are_not_retried(self):
+        with self.assertRaises(RuntimeError) as ctx:
+            self.run_script([self.status(400), raw("{}")])
+        self.assertIn("1 attempt", str(ctx.exception))
+        self.assertEqual(FakeClient.calls, 1)
+
+    def test_retry_budget_is_bounded(self):
+        with self.assertRaises(RuntimeError) as ctx:
+            self.run_script([self.drop()] * 3, retries=2, wait_s=1)
+        self.assertIn("3 attempt", str(ctx.exception))
+        self.assertEqual(vlm_client.backoff(20, 15), vlm_client.MAX_WAIT_S)
+
+    def test_unusable_reply_is_reasked(self):
+        (raw_doc, doc), waits = self.run_script([raw("not json"), raw('{"a": 1}', "length"), raw('{"b": 3}')])
+        self.assertEqual(doc, {"b": 3})
+        self.assertEqual(FakeClient.calls, 3)
+
+
 class TemplateTests(unittest.TestCase):
     def test_near_far_resolve_to_signed_local_points(self):
         self.assertEqual(landmark_local("vehicle", "front_hub_near", 1), [-.32, -.3, .48])
