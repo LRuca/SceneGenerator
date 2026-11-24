@@ -85,6 +85,7 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'spatial_hypotheses':out/'spatial_hypotheses.json',
         'interaction_hypotheses':out/'interaction_hypotheses.json',
         'structure_hypotheses':out/'structure_hypotheses.json',
+        'candidate_selection':out/'candidate_selection.json',
         'structure_diagnostics':out/'structure/report.json',
         'structure_feedback':out/'structure_feedback/feedback.json',
         'structure_overlay':out/'structure_feedback/overlay.mp4',

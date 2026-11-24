@@ -1,0 +1,221 @@
+"""Plan a scene from the source clip alone: entities, SAM queries, supports.
+
+The planner sees evenly spaced source frames labeled with geometry-frame
+indices and returns the moving entities to segment, the surfaces that carry
+them and its reading of the source prompt. Coordinates are not requested here.
+"""
+import argparse
+import io
+import json
+import re
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from scene_baseline.storage import inside, new_run, read_json, reference, write_json
+from tools.scene_data.proxy_templates import CATEGORIES
+from tools.scene_data.vlm_client import BASE_URL, MODEL, chat, image_part, parse_json, text_part, usage
+
+MATERIALS = ("neutral", "wood", "plastic", "metal", "fabric", "fur", "stone")
+ROLES = ("primary", "key_prop", "support")
+MAX_ENTITIES = 4
+PROMPT = """You plan a simplified single-view 3D proxy scene from a short video. You receive the
+original text prompt and evenly spaced frames, each labeled with its geometry_frame index.
+Describe only what the frames show.
+
+Return one JSON object:
+{"analysis": "two or three sentences on what happens and how the camera moves",
+ "camera_evidence": "one sentence on camera motion",
+ "entities": [{"id": "lowercase_snake_case", "label": "short noun phrase",
+               "query": "short noun phrase for an open-vocabulary video segmenter",
+               "query_frame": <one of the supplied geometry_frame values>,
+               "category": "vehicle"|"bicycle_rider"|"person"|"generic",
+               "role": "primary"|"key_prop"|"support",
+               "material": "neutral"|"wood"|"plastic"|"metal"|"fabric"|"fur"|"stone",
+               "evidence": "frames and appearance that identify it"}],
+ "supports": [{"id": "lowercase_snake_case", "label": "short noun phrase",
+               "evidence": "what rests or moves on it"}],
+ "prompt_assessment": [{"quote": "verbatim substring of the original prompt",
+                        "status": "supported"|"contradicted"|"unknown", "evidence": "..."}],
+ "control_prompt": "one or two sentences describing the visible action and camera for a video generator"}
+
+entities: at most four people, animals, vehicles or moved objects that matter to the
+action, occlusion or composition, most important first, exactly one with role primary.
+A person riding a bicycle or motorcycle is one entity with category bicycle_rider.
+Cars, vans, trucks and buses are vehicle. Choose query_frame where that entity is
+large, sharp and unoccluded. The query must single out that entity, for example by
+color and type. Do not list static scenery as an entity.
+supports: the ground surfaces the entities stand or move on, such as a road or a dirt
+track, most important first. Entity and support IDs must all differ.
+prompt_assessment: split the original prompt into its claims and judge each one from
+the frames. Each quote must be copied verbatim from the original prompt.
+Return JSON only.
+"""
+IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+
+
+def geometry_frames(count):
+    """Source-frame index of every geometry frame, as in the VGGT export."""
+    return np.unique(np.linspace(0, count - 1, min(49, count)).round().astype(int))
+
+
+def sample_frames(rgb, views):
+    indices = geometry_frames(len(rgb))
+    chosen = np.unique(np.linspace(0, len(indices) - 1, min(views, len(indices))).round().astype(int))
+    frames = []
+    for g in chosen:
+        array = np.rint(np.clip(rgb[indices[g]], 0, 1) * 255).astype(np.uint8)
+        image = Image.fromarray(array)
+        scale = 960 / max(image.size)
+        if scale > 1:
+            image = image.resize((round(image.width * scale), round(image.height * scale)),
+                                 Image.Resampling.LANCZOS)
+        frames.append((int(g), int(indices[g]), image))
+    return frames, len(indices)
+
+
+def normalize(doc, source_prompt, allowed_frames, frame_count):
+    """Keep only plan rows that satisfy the downstream contracts."""
+    rejected, entities, supports, names = [], [], [], set()
+    for row in doc.get("entities", []) if isinstance(doc.get("entities"), list) else []:
+        try:
+            name, frame = row["id"], row["query_frame"]
+            if not isinstance(name, str) or not IDENTIFIER.match(name) or name in names:
+                raise ValueError("Entity ID must be a unique lowercase identifier")
+            if any(not isinstance(row.get(k), str) or not row[k].strip() for k in ("label", "query")):
+                raise ValueError("Entity needs a label and a segmentation query")
+            if type(frame) is not int or not 0 <= frame < frame_count:
+                raise ValueError("Query frame outside the geometry frames")
+            if row.get("category") not in CATEGORIES:
+                raise ValueError("Unknown entity category")
+            if len(entities) == MAX_ENTITIES:
+                raise ValueError("Entity budget exceeded")
+            names.add(name)
+            entities.append(dict(id=name, label=row["label"].strip(), query=row["query"].strip(),
+                                 query_frame=frame, category=row["category"],
+                                 role=row.get("role") if row.get("role") in ROLES else "key_prop",
+                                 material=row.get("material") if row.get("material") in MATERIALS else "neutral",
+                                 evidence=str(row.get("evidence", "")).strip()))
+        except (KeyError, TypeError, ValueError) as exc:
+            rejected.append(dict(kind="entity", record=row, reason=str(exc)))
+    for row in doc.get("supports", []) if isinstance(doc.get("supports"), list) else []:
+        try:
+            name = row["id"]
+            if not isinstance(name, str) or not IDENTIFIER.match(name) or name in names:
+                raise ValueError("Support ID must be a unique lowercase identifier")
+            if not isinstance(row.get("label"), str) or not row["label"].strip():
+                raise ValueError("Support needs a label")
+            names.add(name)
+            supports.append(dict(id=name, label=row["label"].strip(),
+                                 evidence=str(row.get("evidence", "")).strip()))
+        except (KeyError, TypeError, ValueError) as exc:
+            rejected.append(dict(kind="support", record=row, reason=str(exc)))
+    if not entities:
+        raise ValueError("Planner returned no usable entity")
+    # Exactly one primary entity: the first declared, else the first listed.
+    primary = next((e for e in entities if e["role"] == "primary"), entities[0])
+    for entity in entities:
+        if entity is primary:
+            entity["role"] = "primary"
+        elif entity["role"] == "primary":
+            entity["role"] = "key_prop"
+    claims = []
+    for row in doc.get("prompt_assessment", []) if isinstance(doc.get("prompt_assessment"), list) else []:
+        quote = row.get("quote") if isinstance(row, dict) else None
+        if (isinstance(quote, str) and quote and quote in source_prompt and
+                row.get("status") in ("supported", "contradicted", "unknown") and row.get("evidence")):
+            claims.append(dict(quote=quote, status=row["status"], evidence=str(row["evidence"])))
+        else:
+            rejected.append(dict(kind="prompt_assessment", record=row,
+                                 reason="Quote is not a verbatim substring with status and evidence"))
+    if not claims:
+        claims = [dict(quote=source_prompt, status="unknown",
+                       evidence="The planner returned no verbatim claim; the prompt is left unassessed.")]
+    analysis = doc.get("analysis")
+    if not isinstance(analysis, str) or not analysis.strip():
+        raise ValueError("Planner returned no analysis")
+    control = doc.get("control_prompt")
+    camera = doc.get("camera_evidence")
+    return dict(analysis=analysis.strip(), entities=entities, supports=supports, prompt_assessment=claims,
+                camera_evidence=camera.strip() if isinstance(camera, str) and camera.strip() else analysis.strip(),
+                control_prompt=control.strip() if isinstance(control, str) and control.strip() else source_prompt,
+                query_frames_offered=allowed_frames, rejected=rejected)
+
+
+def observations(plan):
+    return [dict(id=e["id"], label=e["label"], query=e["query"], query_frame=e["query_frame"],
+                 role="actor" if e["role"] == "primary" else "prop", motion="rigid_dynamic", kind="box")
+            for e in plan["entities"]]
+
+
+def build_recipe(plan, metadata, keep=None, appearance=()):
+    """Semantic recipe; `keep` limits modeled entities without changing the parser request."""
+    duration = int(np.clip(round(metadata["frames"] / metadata["fps"]), 4, 15))
+    modeled = [e for e in plan["entities"] if keep is None or e["id"] in keep]
+    return dict(schema="scene_data.recipe.v1", id=metadata["case"], seed=metadata["seed"],
+                source_model=metadata["model"], source_duration_s=duration,
+                source_prompt=metadata["prompt"], source_family=metadata.get("film", "imported source"),
+                expected_action="source_observed_motion", downstream_prompt=plan["control_prompt"],
+                scene_plan=dict(entities=[dict(id=e["id"], label=e["label"], observation=e["id"],
+                                               representation="box", motion="rigid",
+                                               semantic_style=dict(role=e["role"], material=e["material"]))
+                                          for e in modeled], relations=[]),
+                observations=observations(plan),
+                appearance=[dict(entity=name, role="appearance_only", largest_component=True)
+                            for name in appearance])
+
+
+def jpeg(image):
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=92)
+    return buffer.getvalue()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source-run", required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--views", type=int, default=8)
+    parser.add_argument("--model", default=MODEL)
+    parser.add_argument("--base-url", default=BASE_URL)
+    parser.add_argument("--timeout", default=180, type=float)
+    args = parser.parse_args()
+    start = time.perf_counter()
+    source = inside(args.source_run)
+    metadata = read_json(source / "run.json")
+    rgb = np.load(inside(source / "rgb.npy"), mmap_mode="r")
+    if len(rgb) != metadata["frames"]:
+        raise ValueError("Source frames differ from their metadata")
+    out = new_run(args.out)
+    (out / "images").mkdir()
+    frames, frame_count = sample_frames(rgb, args.views)
+    parts = [text_part(dict(original_prompt=metadata["prompt"], fps=metadata["fps"],
+                            geometry_frame_count=frame_count))]
+    images = {}
+    for g, src, image in frames:
+        path = out / "images" / f"g{g:03d}.jpg"
+        path.write_bytes(jpeg(image))
+        images[f"g{g:03d}"] = dict(geometry_frame=g, source_frame=src, image=reference(path))
+        parts += [text_part(dict(image_id=f"g{g:03d}", geometry_frame=g, time_s=src / metadata["fps"])),
+                  image_part(path)]
+    write_json(out / "input.json", dict(schema="scene_data.plan_input.v1", source=reference(source / "rgb.npy"),
+                                        source_metadata=reference(source / "run.json"), images=images,
+                                        instruction=PROMPT, requested_model=args.model,
+                                        producer=reference(__file__)))
+    prepared = time.perf_counter()
+    raw = chat(PROMPT, parts, model=args.model, base_url=args.base_url, timeout=args.timeout)
+    received = time.perf_counter()
+    write_json(out / "response.json", raw)
+    plan = normalize(parse_json(raw), metadata["prompt"], [g for g, _, _ in frames], frame_count)
+    plan.update(schema="scene_data.scene_plan.v1", input=reference(out / "input.json"),
+                response=reference(out / "response.json"), model=raw.get("model"), origin="vlm",
+                usage=usage(raw), timing_s=dict(prepare=prepared - start, completion=received - prepared))
+    write_json(out / "plan.json", plan)
+    write_json(out / "recipe.json", build_recipe(plan, metadata))
+    print(out / "plan.json")
+
+
+if __name__ == "__main__":
+    main()

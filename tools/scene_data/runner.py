@@ -22,10 +22,18 @@ def binding(run_dir,entity,min_visible_frames=10):
  if d.get('status')=='blocked_observation_evidence':raise ValueError(f'Blocked observation for {entity}: {d["evidence_issue"]["issue"]}')
  if d.get('association',{}).get('passed') and d.get('resolved_observation'):
   manifest=d['resolved_observation']['manifest'];d={**d,**d['resolved_observation']}
- if len(d['candidate_ids'])!=1:raise ValueError(f'Ambiguous or absent candidate for {entity}; no automatic identity guessing')
+ ids=d['candidate_ids'];index=0
+ # A recorded per-entity selection resolves several SAM candidates. Without
+ # one, identity is never guessed.
+ selection=Path(run_dir).parent/'candidate_selection.json'
+ chosen=json.loads(selection.read_text())['selections'].get(entity) if selection.is_file() else None
+ if chosen is not None:
+  if chosen not in ids:raise ValueError(f'Selected candidate for {entity} is not in its SAM manifest')
+  index=ids.index(chosen)
+ elif len(ids)!=1:raise ValueError(f'Ambiguous or absent candidate for {entity}; no automatic identity guessing')
  # A few isolated detections cannot support whole-clip motion fitting.
- if not d.get('visible_frames') or d['visible_frames'][0]<min_visible_frames:raise ValueError(f'No usable observed trajectory for {entity}; required frames: {min_visible_frames}')
- return {'manifest':manifest,'data':d['data'],'candidate':d['candidate_ids'][0]}
+ if not d.get('visible_frames') or d['visible_frames'][index]<min_visible_frames:raise ValueError(f'No usable observed trajectory for {entity}; required frames: {min_visible_frames}')
+ return {'manifest':manifest,'data':d['data'],'candidate':ids[index]}
 def derive(run_dir,parent,exclude,entity,operation="subtract",agent_review=False):
  import numpy as np
  from scene_baseline.storage import new_run,write_json,verify
@@ -73,8 +81,9 @@ def plan(recipe,run_dir,agent_review=False,spatial_hypotheses=None):
 
 def main():
  ap=argparse.ArgumentParser();ap.add_argument('--recipe',required=True);ap.add_argument('--out',required=True);ap.add_argument('--reuse-source');reuse=ap.add_mutually_exclusive_group();reuse.add_argument('--reuse-observations',action='store_true');reuse.add_argument('--reuse-geometry',action='store_true');ap.add_argument('--stage',choices=['source','geometry','masks','annotate','model','package'],required=True)
- ap.add_argument('--review-policy',choices=['agent','metric_legacy'],default='agent');ap.add_argument('--revision-parent');ap.add_argument('--spatial-hypotheses');ap.add_argument('--interaction-hypotheses');ap.add_argument('--structure-hypotheses');a=ap.parse_args()
+ ap.add_argument('--review-policy',choices=['agent','metric_legacy'],default='agent');ap.add_argument('--revision-parent');ap.add_argument('--spatial-hypotheses');ap.add_argument('--interaction-hypotheses');ap.add_argument('--structure-hypotheses');ap.add_argument('--candidate-selection');a=ap.parse_args()
  if a.spatial_hypotheses and a.review_policy!='agent':ap.error('Spatial hypotheses require agent review')
+ if a.candidate_selection and a.review_policy!='agent':ap.error('Candidate selection requires agent review')
  if a.interaction_hypotheses and a.review_policy!='agent':ap.error('Interaction hypotheses require agent review')
  if a.structure_hypotheses and a.review_policy!='agent':ap.error('Structure hypotheses require agent review')
  if (a.reuse_geometry or a.reuse_observations) and not a.reuse_source:ap.error('Geometry/observation reuse requires --reuse-source')
@@ -100,6 +109,10 @@ def main():
  else:
   if (out/'result.json').exists():raise ValueError('Historical result has no review policy; keep its evidence and create a new revision')
   write(policy_path,policy)
+ if a.candidate_selection:
+  supplied=Path(a.candidate_selection).read_bytes();saved=out/'candidate_selection.json'
+  if saved.exists() and saved.read_bytes()!=supplied:raise ValueError('Candidate selection changed; use a new revision')
+  if not saved.exists():saved.write_bytes(supplied)
  executions=out/'executions';executions.mkdir(exist_ok=True)
  try:
   from code_snapshot import active_snapshot

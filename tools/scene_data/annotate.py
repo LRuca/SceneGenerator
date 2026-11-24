@@ -1,9 +1,7 @@
 """Annotate source-visible parts, contacts and support regions after SAM3."""
 
 import argparse
-import base64
 import json
-import os
 import time
 from pathlib import Path
 
@@ -13,9 +11,9 @@ from PIL import Image, ImageDraw
 
 from scene_baseline.contracts import load_bundle, validate_masks
 from scene_baseline.storage import inside, new_run, read_json, reference, verify, write_json
+from tools.scene_data.proxy_templates import VOCABULARY
+from tools.scene_data.vlm_client import BASE_URL, MODEL, chat, image_part, parse_json, text_part
 
-BASE_URL = "http://v2.open.venus.oa.com/llmproxy"
-MODEL = "gpt-6.2-astra"
 PROMPT = """Annotate the supplied source frames for a simplified 3D scene. The source
 description and SAM queries are context. Use visible image evidence. Confirm the SAM
 candidate ID separately for each entity. The outlines in overview images enclose SAM candidates; the labeled crops show the unmodified pixels.
@@ -24,7 +22,7 @@ Return one JSON object with keys selections and observations.
 selections: [{"entity_id":"...","candidate_id":"..." or null,
               "image_ids":["..."],"reason":"..."}].
 observations: [{"entity_id":"...","part_id":"...","image_id":"...",
-                "kind":"landmark"|"contact"|"support",
+                "kind":"landmark"|"contact"|"support"|"extent",
                 "visibility":"visible"|"partial"|"unknown",
                 "box_xyxy":[x0,y0,x1,y1] or null, "point":[x,y] or null,
                 "polygon":[[x,y],...] or null,"related_surface":"..." or null}].
@@ -157,48 +155,30 @@ def build_packet(source, masks_dir, entities, max_frames, out):
                 source_wh=[width, height], geometry_wh=[bundle["depth"].shape[2], bundle["depth"].shape[1]])
 
 
-def request_annotations(packet, model, base_url, timeout):
-    from openai import APIError, OpenAI
-
-    if not os.environ.get("OPENAI_API_KEY", "").strip():
-        raise RuntimeError("Set OPENAI_API_KEY for the Venus annotation request")
+def request_annotations(packet, model, base_url, timeout, plan=None, feedback=None):
     candidates = [{k: item[k] for k in ("entity_id", "query", "candidate_ids")}
                   for item in packet["observations"]]
     context = dict(source_prompt=packet["source_prompt"], candidates=candidates)
-    parts = [{"type": "text", "text": json.dumps(context, ensure_ascii=False)}]
+    system = PROMPT
+    if plan:
+        known = {item["entity_id"] for item in packet["observations"]}
+        context["entities"] = [{k: e[k] for k in ("id", "label", "category")}
+                               for e in plan["entities"] if e["id"] in known]
+        context["support_surfaces"] = [{k: e[k] for k in ("id", "label")} for e in plan["supports"]]
+        system = PROMPT + "\n" + VOCABULARY
+    if feedback:
+        context["correction_from_review"] = feedback
+    parts = [text_part(context)]
     for image_id, view in packet["images"].items():
         fields = ("source_frame", "geometry_frame", "time_s", "image_wh", "entity_id", "candidate_id")
-        info = dict(image_id=image_id, **{k: view[k] for k in fields})
-        parts.append({"type": "text", "text": json.dumps(info)})
-        data = base64.b64encode(verify(view["image"]).read_bytes()).decode("ascii")
-        parts.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + data}})
-    try:
-        with OpenAI(base_url=base_url, timeout=timeout, max_retries=0) as client:
-            response = client.chat.completions.create(
-                model=model, messages=[{"role": "system", "content": PROMPT},
-                                       {"role": "user", "content": parts}])
-    except APIError as exc:
-        # Provider exceptions may contain request headers or image payloads.
-        status = getattr(exc, "status_code", None)
-        raise RuntimeError(f"Venus annotation request failed ({type(exc).__name__}, HTTP {status})") from None
-    if not getattr(response, "choices", None):
-        raise RuntimeError("Venus annotation endpoint returned no completion choices")
-    return response.model_dump(mode="json")
+        parts.append(text_part(dict(image_id=image_id, **{k: view[k] for k in fields})))
+        parts.append(image_part(verify(view["image"])))
+    return chat(system, parts, model=model, base_url=base_url, timeout=timeout)
 
 
 def parse_response(raw):
-    choice = raw["choices"][0]
-    if choice.get("finish_reason") == "length":
-        raise ValueError("VLM annotation response was truncated")
-    text = choice["message"].get("content")
-    if not isinstance(text, str):
-        raise ValueError("No final text in VLM annotation response")
-    text = text.strip()
-    if text.startswith("```") and text.endswith("```") and "\n" in text:
-        text = text.split("\n", 1)[1][:-3].strip()
-    result = json.loads(text)
-    if not isinstance(result, dict) or not all(isinstance(result.get(k), list)
-                                              for k in ("selections", "observations")):
+    result = parse_json(raw)
+    if not all(isinstance(result.get(k), list) for k in ("selections", "observations")):
         raise ValueError("Expected selection and observation arrays")
     return result
 
@@ -228,7 +208,7 @@ def normalize_observation(row, images, selected):
     if view["candidate_id"] is not None and (view["entity_id"], view["candidate_id"]) != (entity, candidate):
         raise ValueError("Crop does not belong to the confirmed candidate")
     kind, visibility = row["kind"], row["visibility"]
-    if kind not in ("landmark", "contact", "support") or visibility not in ("visible", "partial", "unknown"):
+    if kind not in ("landmark", "contact", "support", "extent") or visibility not in ("visible", "partial", "unknown"):
         raise ValueError("Unknown observation kind or visibility")
     surface = row.get("related_surface")
     result = dict(entity_id=entity, candidate_id=candidate, part_id=part, kind=kind,
@@ -248,6 +228,13 @@ def normalize_observation(row, images, selected):
             x, y = xy(point, 2)
             if not (x0 <= x <= x1 and y0 <= y <= y1):
                 raise ValueError("Tentative landmark outside its search box")
+    elif kind == "extent":
+        x0, y0, x1, y1 = xy(box, 4)
+        if not (x0 < x1 and y0 < y1) or view["candidate_id"] is not None:
+            raise ValueError("Extent requires a nonempty box on a full-frame overview")
+        src, geom = map_coordinates([[x0, y0], [x1, y1]], view)
+        result.update(box_xyxy=box, source_box_xyxy=src[0] + src[1], geometry_box_xyxy=geom[0] + geom[1])
+        return result
     elif kind == "contact":
         if point is None or not (isinstance(surface, str) and surface.strip()):
             raise ValueError("Observed contact requires a point and supporting surface")
@@ -318,7 +305,7 @@ def draw_review(packet, result, out):
         image = Image.fromarray(np.rint(np.clip(rgb[frame], 0, 1) * 255).astype(np.uint8))
         draw = ImageDraw.Draw(image)
         for idx, row in enumerate(rows, start=1):
-            color = {"landmark": "deepskyblue", "contact": "gold", "support": "springgreen"}[row["kind"]]
+            color = {"landmark": "deepskyblue", "contact": "gold", "support": "springgreen", "extent": "orchid"}[row["kind"]]
             if "source_polygon" in row:
                 draw.polygon([tuple(p) for p in row["source_polygon"]], outline=color, width=2)
             if "source_box_xyxy" in row:
@@ -362,6 +349,8 @@ def main():
     parser.add_argument("--base-url", default=BASE_URL)
     parser.add_argument("--timeout", default=180, type=float)
     parser.add_argument("--live", action="store_true", help="Send images to the specified VLM")
+    parser.add_argument("--plan", type=Path, help="Scene plan with entity categories and support surfaces")
+    parser.add_argument("--feedback", type=Path, help="Text file with one review correction")
     args = parser.parse_args()
     if args.max_frames < 1:
         parser.error("--max-frames must be positive")
@@ -370,14 +359,17 @@ def main():
     masks_dir = inside(args.masks_dir or source / "sam")
     out = new_run(args.out)
     entities = list(dict.fromkeys(args.entity)) if args.entity else None
+    plan = read_json(args.plan) if args.plan else None
+    feedback = inside(args.feedback).read_text().strip() if args.feedback else None
     packet = build_packet(source, masks_dir, entities, args.max_frames, out)
-    write_json(out / "input.json", dict(**packet, instruction=PROMPT, requested_model=args.model,
-                                        producer=reference(__file__)))
+    write_json(out / "input.json", dict(**packet, instruction=PROMPT + ("\n" + VOCABULARY if plan else ""),
+                                        requested_model=args.model, producer=reference(__file__),
+                                        plan=reference(args.plan) if plan else None, feedback=feedback))
     prepared = time.perf_counter()
     if not args.live:
         print(out / "input.json")
         return
-    raw = request_annotations(packet, args.model, args.base_url, args.timeout)
+    raw = request_annotations(packet, args.model, args.base_url, args.timeout, plan, feedback)
     received = time.perf_counter()
     write_json(out / "response.json", raw)
     result = normalize(parse_response(raw), packet)

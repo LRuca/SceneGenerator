@@ -1,0 +1,175 @@
+"""Run one source clip through the whole VLM-driven proxy pipeline without a human.
+
+plan (VLM 1) -> observe (VGGT + SAM3) -> annotate (VLM 2) -> recipe -> model source
+-> compile hypotheses -> model fit + render -> review (VLM 3) -> [one revision] -> package.
+
+Every stage writes a new immutable folder under --out. The VLM key is read from
+OPENAI_API_KEY and is removed from the environment of the geometry/model stages.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+from scene_baseline.storage import inside, new_run, read_json, reference, write_json
+from tools.scene_data.plan_scene import build_recipe
+
+ROOT = Path(__file__).resolve().parents[2]
+PRIVATE = ("OPENAI_API_KEY", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy")
+
+
+class Blocked(Exception):
+    pass
+
+
+class Auto:
+    def __init__(self, out):
+        self.out, self.stages, self.vlm = out, [], []
+        self.logs = out / "logs"
+        self.logs.mkdir()
+
+    def run(self, name, command, vlm=False):
+        env = dict(os.environ)
+        if not vlm:
+            for key in PRIVATE:
+                env.pop(key, None)
+        env["PYTHONPATH"] = os.pathsep.join([str(ROOT)] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p])
+        start = time.perf_counter()
+        print("AUTO", name, flush=True)
+        with (self.logs / f"{name}.log").open("x") as log:
+            done = subprocess.run([str(c) for c in command], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+        self.stages.append(dict(stage=name, seconds=round(time.perf_counter() - start, 2), returncode=done.returncode))
+        if done.returncode:
+            raise RuntimeError(f"Stage {name} failed; see {self.logs / (name + '.log')}")
+
+    def module(self, name, module, *args):
+        self.run(name, [sys.executable, "-m", f"tools.scene_data.{module}", *args], vlm=True)
+
+    def pipeline(self, name, *args):
+        self.run(name, [sys.executable, ROOT / "tools/scene_data/run_pipeline.py", *args])
+
+    def count(self, stage, path):
+        doc = read_json(path)
+        value = doc.get("usage") or {}
+        self.vlm.append(dict(stage=stage, **{k: int(value.get(k) or 0)
+                                             for k in ("prompt_tokens", "completion_tokens", "total_tokens")}))
+        return doc
+
+
+def recipe_for(plan, metadata, annotations, observe_run):
+    """Model only the entities with a confirmed candidate; appearance only where package reads masks[0]."""
+    selected = {row["entity_id"]: row["candidate_id"] for row in annotations["selections"] if row.get("candidate_id")}
+    primary = [e["id"] for e in plan["entities"] if e["role"] == "primary"]
+    if not selected or any(e not in selected for e in primary):
+        raise Blocked("blocked_no_candidate: " + ", ".join(e for e in primary if e not in selected) or "no entity")
+    first = [e for e, c in selected.items()
+             if read_json(observe_run / "sam" / e / "manifest.json")["candidate_ids"][:1] == [c]]
+    return build_recipe(plan, metadata, keep=set(selected), appearance=first), selected
+
+
+def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, parent=None):
+    out = auto.out
+    args = ["--source-run", observe_run, "--out", out / f"annotate_r{r}", "--plan", plan_dir / "plan.json", "--live"]
+    if feedback:
+        args += ["--feedback", feedback]
+    auto.module(f"annotate_r{r}", "annotate", *args)
+    annotations = auto.count(f"annotate_r{r}", out / f"annotate_r{r}" / "annotations.json")
+    recipe, selected = recipe_for(plan, metadata, annotations, observe_run)
+    recipe_dir = new_run(out / f"recipe_r{r}")
+    write_json(recipe_dir / "recipe.json", recipe)
+    model = out / f"model_r{r}"
+    common = ["--recipe", recipe_dir / "recipe.json", "--out", model, "--reuse-source", observe_run,
+              "--reuse-observations"] + (["--revision-parent", parent] if parent else [])
+    auto.pipeline(f"model_r{r}_source", *common, "--until", "source")
+    run = model / f"{recipe['id']}_n50"
+    compiled = out / f"compile_r{r}"
+    auto.module(f"compile_r{r}", "compile_hypotheses", "--source-run", run, "--annotations",
+                out / f"annotate_r{r}" / "annotations.json", "--plan", plan_dir / "plan.json",
+                "--recipe", model / "recipe.json", "--out", compiled)
+    report = read_json(compiled / "report.json")
+    flags = ["--resume", "--candidate-selection", compiled / "candidate_selection.json"]
+    for kind in ("spatial", "structure", "interaction"):
+        if kind in report["written"]:
+            flags += [f"--{kind}-hypotheses", compiled / report["written"][kind]]
+    auto.pipeline(f"model_r{r}_fit", *common, *flags)
+    result = read_json(model / "result.json")
+    auto.module(f"review_r{r}", "review_scene", "--out", model)
+    review = auto.count(f"review_r{r}", model / "vlm_review" / "review.json")
+    decision = read_json(model / "agent_decision.json")
+    return dict(round=r, model=str(model), status=result.get("status"), decision=review["decision"],
+                downgrades=review["downgrades"], selected=selected, compiled=report["written"],
+                rigid_keys={e: v.get("rigid_keys") for e, v in report["entities"].items()},
+                skipped=report["skipped"], revision=decision.get("revision"),
+                control_prompt=decision.get("control_prompt"), analysis=decision.get("analysis"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source-run", required=True, type=Path, help="Existing source run with run.json/rgb.npy/rgb.mp4")
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--views", type=int, default=8)
+    parser.add_argument("--no-package", action="store_true")
+    args = parser.parse_args()
+    start = time.perf_counter()
+    source = inside(args.source_run)
+    out = new_run(args.out)
+    auto = Auto(out)
+    metadata = read_json(source / "run.json")
+    rounds, status, error = [], None, None
+    try:
+        plan_dir = out / "plan"
+        auto.module("plan", "plan_scene", "--source-run", source, "--out", plan_dir, "--views", args.views)
+        plan = auto.count("plan", plan_dir / "plan.json")
+        observe = out / "observe"
+        auto.pipeline("observe", "--recipe", plan_dir / "recipe.json", "--out", observe, "--reuse-source", source,
+                      "--until", "masks")
+        observe_run = observe / f"{metadata['case']}_n50"
+        rounds.append(attempt(auto, 0, plan_dir, observe_run, plan, metadata))
+        if rounds[-1]["decision"] == "revise":
+            note = new_run(out / "feedback_r1") / "feedback.txt"
+            note.write_text(rounds[-1]["revision"] + "\n")
+            rounds.append(attempt(auto, 1, plan_dir, observe_run, plan, metadata, feedback=note,
+                                  parent=out / "model_r0"))
+        status = rounds[-1]["decision"]
+        if status == "revise":
+            status = "skip"
+        if status == "accept" and not args.no_package:
+            model = Path(rounds[-1]["model"])
+            snapshot = model / "code_snapshot"
+            sys.path.insert(0, str(ROOT / "tools/scene_data"))
+            from code_snapshot import snapshot_environment
+            env = {k: v for k, v in snapshot_environment(snapshot).items() if k not in PRIVATE}
+            begin = time.perf_counter()
+            with (auto.logs / "package.log").open("x") as log:
+                done = subprocess.run([sys.executable, snapshot / "tools/scene_data/runner.py", "--recipe",
+                                       model / "recipe.json", "--out", model, "--stage", "package",
+                                       "--review-policy", "agent"], cwd=snapshot, env=env, stdout=log,
+                                      stderr=subprocess.STDOUT)
+            auto.stages.append(dict(stage="package", seconds=round(time.perf_counter() - begin, 2),
+                                    returncode=done.returncode))
+            status = "accepted_packaged" if done.returncode == 0 else "accepted_package_failed"
+    except Blocked as exc:
+        status, error = "blocked_no_candidate", str(exc)
+    except Exception as exc:  # recorded, then re-raised after the report
+        status, error = "failed", f"{type(exc).__name__}: {exc}"
+    tokens = {k: sum(c[k] for c in auto.vlm) for k in ("prompt_tokens", "completion_tokens", "total_tokens")}
+    write_json(out / "auto_report.json", dict(
+        schema="scene_data.auto_report.v1", source=reference(source / "run.json"), status=status, error=error,
+        rounds=rounds, first_pass_accept=bool(rounds) and rounds[0]["decision"] == "accept",
+        stages=auto.stages, vlm_calls=len(auto.vlm), vlm=auto.vlm, tokens=tokens,
+        wall_s=round(time.perf_counter() - start, 2),
+        stage_seconds=float(np.sum([s["seconds"] for s in auto.stages])),
+        human_interventions=0, code=subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True,
+                                                   text=True).stdout.strip(), producer=reference(__file__)))
+    print(json.dumps(dict(status=status, error=error, report=str(out / "auto_report.json"))))
+    if status == "failed":
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

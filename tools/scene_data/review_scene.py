@@ -1,0 +1,157 @@
+"""VLM acceptance review of one rendered proxy candidate (agent_review_v1).
+
+The reviewer receives the packet guidance, the source/proxy comparison sheets
+and frames sampled from the rendered comparison video, and returns accept,
+revise or skip. `inspected` lists exactly the evidence keys that were sent.
+The decision is stored through agent_review.record, which enforces the policy.
+"""
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from scene_baseline.storage import inside, new_run, read_json, reference, verify, write_json
+from tools.scene_data.vlm_client import BASE_URL, MODEL, chat, image_part, parse_json, text_part, usage
+
+try:
+    from tools.scene_data.agent_review import record
+except ImportError:  # flat-import snapshots
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from agent_review import record
+
+REVIEWER = "VLM acceptance review via scene_data.review_scene"
+STILLS = ("comparison", "render/contact.jpg", "spatial_preview", "source_preview", "structure_overlay_still")
+VIDEO = "render/comparison.mp4"
+VIDEO_FRAMES = 6
+PROMPT = """You are the acceptance reviewer of a coarse single-view 3D proxy ("white model") that was
+fitted to a source video to control later video generation. Follow the reviewer guidance in
+the context exactly. The images are: the source/proxy comparison sheet, the rendered proxy
+contact sheet, the spatial feedback preview, the source contact sheet, and frames sampled in
+time order from the side-by-side source|proxy comparison video. Judge from the pictures, not
+from any metric. Small deviations that do not change the event or the downstream control are
+acceptable. A second substantive error after a repair means skip.
+
+Return one JSON object:
+{"decision": "accept"|"revise"|"skip",
+ "analysis": "what matches and what does not, with frame references",
+ "observations": ["short concrete findings"],
+ "uncertainties": ["what cannot be judged from these images"],
+ "revision": "only for revise: one general, evidence-based correction to the observations
+              (which entity, which frames, what the source shows); null otherwise",
+ "control_prompt": "the prompt the proxy clip actually supports, describing subject, motion,
+                    camera and setting; required for accept",
+ "source_prompt_assessment": "whether the original prompt is supported by the source"}"""
+
+
+def video_frames(path, count):
+    capture = cv2.VideoCapture(str(path))
+    total = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+    frames = []
+    for index in np.unique(np.linspace(0, max(total - 1, 0), count).round().astype(int)):
+        capture.set(cv2.CAP_PROP_POS_FRAMES, int(index))
+        ok, frame = capture.read()
+        if ok:
+            frames.append((int(index), frame))
+    capture.release()
+    return frames, total
+
+
+def encode(frame, width=1280):
+    if frame.shape[1] > width:
+        frame = cv2.resize(frame, (width, round(frame.shape[0] * width / frame.shape[1])), interpolation=cv2.INTER_AREA)
+    ok, data = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    if not ok:
+        raise ValueError("JPEG encoding failed")
+    return data.tobytes()
+
+
+def build_parts(packet, folder):
+    evidence = packet["evidence"]
+    context = dict(guidance=packet.get("guidance"), requested_source_prompt=packet.get("requested_source_prompt"),
+                   proposed_control_prompt=packet.get("proposed_control_prompt"),
+                   candidate_available=packet.get("candidate_available"), repair_attempt=packet.get("repair_attempt"),
+                   max_repairs=packet.get("max_repairs"), parent_decision=packet.get("parent_decision"))
+    parts, inspected = [text_part(context)], []
+    for key in STILLS:
+        if key not in evidence:
+            continue
+        frame = cv2.imread(str(verify(evidence[key])))
+        if frame is None:
+            continue
+        data = encode(frame)
+        (folder / f"{key.replace('/', '_')}.jpg").write_bytes(data)
+        parts += [text_part(f"evidence: {key}"), image_part(data)]
+        inspected.append(key)
+    if VIDEO in evidence:
+        frames, total = video_frames(verify(evidence[VIDEO]), VIDEO_FRAMES)
+        for index, frame in frames:
+            data = encode(frame)
+            (folder / f"video_{index:04d}.jpg").write_bytes(data)
+            parts += [text_part(f"evidence: {VIDEO} frame {index} of {total}"), image_part(data)]
+        if frames:
+            inspected.append(VIDEO)
+    return parts, inspected
+
+
+def decide(doc, packet, inspected):
+    """Turn the VLM reply into a record() call that the policy accepts, downgrading if needed."""
+    decision = doc.get("decision")
+    notes = []
+    text = lambda key: doc.get(key).strip() if isinstance(doc.get(key), str) else ""
+    if decision not in ("accept", "revise", "skip"):
+        notes.append(f"unknown decision {decision!r} recorded as skip")
+        decision = "skip"
+    if decision == "accept" and (not packet.get("candidate_available") or "comparison" not in inspected
+                                 or not any(k.startswith("render/") and k.endswith(".mp4") for k in inspected)):
+        notes.append("accept without a rendered candidate or its evidence; recorded as revise")
+        decision = "revise"
+    if decision == "accept" and not text("control_prompt"):
+        notes.append("accept without a control prompt; recorded as skip")
+        decision = "skip"
+    if decision == "revise" and (not text("revision") or packet["repair_attempt"] >= packet["max_repairs"]):
+        notes.append("revise without a revision or repair budget; recorded as skip")
+        decision = "skip"
+    analysis = text("analysis") or "The VLM returned no analysis."
+    as_list = lambda key: [str(v) for v in doc.get(key, [])] if isinstance(doc.get(key), list) else []
+    return dict(decision=decision, reviewer=REVIEWER, analysis=analysis, inspected=inspected,
+                observations=as_list("observations"), uncertainties=as_list("uncertainties") + notes,
+                revision=text("revision") or None, control_prompt=text("control_prompt") or None,
+                source_prompt_assessment=text("source_prompt_assessment") or "not_recorded"), notes
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", required=True, type=Path, help="Model output folder with agent_review_packet.json")
+    parser.add_argument("--model", default=MODEL)
+    parser.add_argument("--base-url", default=BASE_URL)
+    parser.add_argument("--timeout", default=240, type=float)
+    args = parser.parse_args()
+    start = time.perf_counter()
+    out = inside(args.out)
+    packet = read_json(out / "agent_review_packet.json")
+    folder = new_run(out / "vlm_review")
+    parts, inspected = build_parts(packet, folder)
+    if not inspected:
+        raise ValueError("No visual evidence to review")
+    write_json(folder / "input.json", dict(schema="scene_data.review_input.v1",
+                                           packet=reference(out / "agent_review_packet.json"),
+                                           inspected=inspected, instruction=PROMPT, requested_model=args.model,
+                                           producer=reference(__file__)))
+    prepared = time.perf_counter()
+    raw = chat(PROMPT, parts, model=args.model, base_url=args.base_url, timeout=args.timeout)
+    received = time.perf_counter()
+    write_json(folder / "response.json", raw)
+    review, notes = decide(parse_json(raw), packet, inspected)
+    recorded = record(out, review)
+    write_json(folder / "review.json", dict(schema="scene_data.vlm_review.v1", decision=recorded["decision"],
+                                            downgrades=notes, model=raw.get("model"), usage=usage(raw),
+                                            timing_s=dict(prepare=prepared - start, completion=received - prepared)))
+    print(json.dumps(dict(decision=recorded["decision"], downgrades=notes)))
+
+
+if __name__ == "__main__":
+    main()
