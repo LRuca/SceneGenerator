@@ -44,7 +44,8 @@ def mapped_frames(parent,indices,size):
 def audit(package,render,out,allow_pending_root=False):
     from scene_baseline.storage import read_json,verify,reference
     from scene_baseline.scene import load_scene
-    from scene_baseline.geometry import scene_parts
+    from scene_baseline.geometry import scene_parts,render_parts
+    from scene_baseline.render_proxy import perspective_pixels
     from scene_baseline.lighting_proxy import render as lit_render
     from seedance_client import validate_package
     package=Path(package).resolve();render=Path(render).resolve();out=Path(out).resolve();out.mkdir(exist_ok=False)
@@ -59,7 +60,12 @@ def audit(package,render,out,allow_pending_root=False):
         frames=[]
         for t in range(n):
             parts=scene_parts(scene,t)
-            frames.append(lit_render(parts,A@bundle['K'][t],bundle['c2w'][t],h,w,scene['ground_normal'],colors,light_right=bundle['c2w'][0,:3,0],materials=materials))
+            frame=lit_render(parts,A@bundle['K'][t],bundle['c2w'][t],h,w,scene['ground_normal'],colors,light_right=bundle['c2w'][0,:3,0],materials=materials)
+            if scene.get('perspective_references'):
+                # Same perspective guide pixels as render_proxy draws over the native render.
+                _,labels=render_parts(parts,A@bundle['K'][t],bundle['c2w'][t],h,w)
+                frame[perspective_pixels(scene['perspective_references'],A@bundle['K'][t],bundle['c2w'][t],labels)]=[116,122,132]
+            frames.append(frame)
         fps=float(1/np.median(np.diff(bundle['times_s'])))
         edge=encode_and_compare(frames,actual,out/name,fps);edge['kind']='scene_to_native_render';edges.append(edge)
 
