@@ -99,12 +99,15 @@ crop, and keep that physical end across all crops), Y is p for top and n for bot
 is p or n for the two ends of the remaining side (p is the side facing the camera in its
 first crop, and keep it). Mark at least four visible corners per crop.
 Static structures are listed in the context with their kind. On every full-frame
-overview where a structure of kind wall is visible, add kind "region" with entity_id
-and part_id both the structure id and a polygon inside its visible surface. For a
+overview where a structure of kind wall or surface is visible, add kind "region" with
+entity_id and part_id both the structure id and a polygon tracing its visible surface
+(for a surface, its outline in the image). For a
 structure of kind object, add kind "corner" with entity_id the structure id, part_id
 corner_XYZ named as for generic objects (p of X is its image-right end, p of Z its side
-facing the camera) and a point, for each of its visible box corners; a corner just
-outside the image may be given with coordinates slightly beyond [0,1]. Mark the same
+facing the camera) and a point, for each of its box corners that is visible or that
+lies outside the image: a corner past the border is given at its estimated position
+beyond [0,1] (for example a column that leaves the top of the frame has its top corners
+above 0), never on the border itself. Mark the same
 structure corners on at least two overviews. For an object with repeat (a row of poles
 or posts), the corners are those of the box around the whole row.
 Use the listed support surface IDs as part_id for support polygons and as

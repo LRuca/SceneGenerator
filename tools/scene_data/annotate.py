@@ -344,8 +344,8 @@ def normalize_structure(row, view, structures):
     entity, part, kind = row["entity_id"], row["part_id"], row["kind"]
     if view["candidate_id"] is not None:
         raise ValueError("Structure observations belong on full-frame overviews")
-    if (kind == "region") != (structures[entity] == "wall"):
-        raise ValueError("Regions are for wall structures and corners for object structures")
+    if (kind == "region") != (structures[entity] in ("wall", "surface")):
+        raise ValueError("Regions are for wall or surface structures and corners for object structures")
     result = dict(entity_id=entity, candidate_id=None, part_id=part, kind=kind,
                   visibility=row.get("visibility", "visible"), image_id=row["image_id"], related_surface=None,
                   source_frame=view["source_frame"], geometry_frame=view["geometry_frame"], time_s=view["time_s"])
@@ -364,7 +364,7 @@ def normalize_structure(row, view, structures):
         raise ValueError("Structure corner needs a corner_XYZ part ID")
     point = row.get("point")
     if (not isinstance(point, list) or len(point) != 2
-            or any(type(v) not in (int, float) or not -.25 <= v <= 1.25 for v in point)):
+            or any(type(v) not in (int, float) or not -.6 <= v <= 1.6 for v in point)):
         raise ValueError("Structure corner needs a point near the image")
     src, geom = map_coordinates([point], view)
     result.update(point=point, source_point=src[0], geometry_point=geom[0])

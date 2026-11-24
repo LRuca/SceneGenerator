@@ -133,8 +133,11 @@ class StructureCompileTests(unittest.TestCase):
             relations = [r for p in interaction["groups"][0]["phases"] for r in p["relations"]]
             occludes = {(r["subject"], r["object"]) for r in relations if r["kind"] == "occludes"}
             self.assertIn(("crate", "man"), occludes)
-            fronts = {r["subject"] for r in relations if r["kind"] == "in_front_of"}
-            self.assertEqual(fronts, {"man", "crate"})
+            # The wall never hides an entity: it is a perspective backdrop, not a solid.
+            self.assertEqual({r["kind"] for r in relations if r["object"] == "rear_wall"}, set())
+            wall = next(p for p in structure["layout"] if p["id"] == "rear_wall")
+            self.assertEqual(wall["mode"], "perspective")
+            self.assertEqual(report["depth_order"]["backdrops"], ["rear_wall"])
             members = {m["entity"]: m["adjust"] for m in interaction["groups"][0]["members"]}
             self.assertEqual(members["man"], ["root"])
             self.assertNotIn("rear_wall", members)
@@ -238,3 +241,31 @@ class StructureRuleTests(unittest.TestCase):
                                                              for e in plan["entities"]]), Path("."))
         reps = {e["id"]: e["representation"] for e in recipe["scene_plan"]["entities"]}
         self.assertEqual(reps["man"], "box")
+
+
+class StructureGeometryTests(unittest.TestCase):
+    def test_repeat_member_strips_follow_perspective(self):
+        corners = {0: {(-.5, .5, .5): [.1, .1], (.5, .5, .5): [.9, .3], (-.5, -.5, .5): [.1, .9],
+                       (.5, -.5, .5): [.9, .7]}}
+        parts = [dict(id=f"c{i}", center=[c, 0, 0]) for i, c in enumerate(np.linspace(-.45, .45, 4))]
+        strips = ch.member_strips(corners, parts, .1)[0]
+        self.assertEqual(len(strips), 4)
+        widths = [max(p[0] for p in s["polygon"]) - min(p[0] for p in s["polygon"]) for s in strips]
+        heights = [max(p[1] for p in s["polygon"]) - min(p[1] for p in s["polygon"]) for s in strips]
+        self.assertGreater(heights[0], heights[-1])  # the far end is shorter in the image
+        self.assertTrue(all(w > 0 for w in widths))
+
+    def test_lift_box_reaches_past_cut_border(self):
+        from scene_baseline.temporal_occupancy import lift_box
+        n, h, w = 3, 40, 60
+        K = np.tile(np.array([[50., 0, 30], [0, 50, 20], [0, 0, 1]]), (n, 1, 1))
+        a = dict(depth=np.full((n, h, w), 2.), K=K, c2w=np.tile(np.eye(4), (n, 1, 1)))
+        mask = np.zeros((n, h, w), bool)
+        boxes = []
+        for t in range(n):
+            x0 = 30 + 5 * t
+            mask[t, 10:30, x0:w] = True
+            boxes.append([x0, 10, w - 1, 29])
+        centers, size, _ = lift_box(np.array(boxes, float), a, mask, np.eye(3))
+        right = (centers[:, 0] + size[0] / 2) / (centers[:, 2] - size[2] / 2) * 50 + 30
+        self.assertTrue(np.all(right >= w - 1.5))

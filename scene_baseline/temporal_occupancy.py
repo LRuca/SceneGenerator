@@ -310,8 +310,19 @@ def lift_box(boxes, a, mask, rotation, shown=None):
     shown = np.ones(n, dtype=bool) if shown is None else shown
     smooth = shown[:-2] & shown[1:-1] & shown[2:]
     surface = visible_depth(a, mask)
-    width = np.median(((boxes[:, 2]-boxes[:, 0])*surface/a['K'][:, 0, 0])[shown])
-    height = np.median(((boxes[:, 3]-boxes[:, 1])*surface/a['K'][:, 1, 1])[shown])
+    # A box side whose visible mask reaches the image border is open: the whole object
+    # continues past the frame, so its projection must reach the border and may pass it.
+    open_sides = np.zeros((n, 4), dtype=bool)
+    for t in np.flatnonzero(shown):
+        y, x = np.nonzero(mask[t])
+        if len(x):
+            open_sides[t] = [x.min() <= 1, y.min() <= 1, x.max() >= w-2, y.max() >= h-2]
+    widths = ((boxes[:, 2]-boxes[:, 0])*surface/a['K'][:, 0, 0])[shown]
+    heights = ((boxes[:, 3]-boxes[:, 1])*surface/a['K'][:, 1, 1])[shown]
+    whole = ~open_sides[shown].any(1)
+    # Cut-off views understate the size: use whole views when any, else the largest cut view.
+    width = np.median(widths[whole]) if whole.any() else widths.max()
+    height = np.median(heights[whole]) if whole.any() else heights.max()
     thickness = min(width, height)*.45  # explicitly unobserved transverse prior
     depth = surface+thickness/2
     centers0 = unproject((boxes[:, :2]+boxes[:, 2:])/2, depth, a)
@@ -323,7 +334,9 @@ def lift_box(boxes, a, mask, rotation, shown=None):
         uv = project((corners*size)@rotation.T+centers[:, None], a)
         predicted = np.concatenate([uv.min(1), uv.max(1)], -1)
         # Depth is a weak lifting prior; image occupancy is the task constraint.
-        error = np.c_[(predicted-boxes)/max(h, w), (centers-centers0)/scale*.1]
+        signed = predicted-boxes
+        one_sided = np.concatenate([np.maximum(signed[:, :2], 0), np.minimum(signed[:, 2:], 0)], -1)
+        error = np.c_[np.where(open_sides, one_sided, signed)/max(h, w), (centers-centers0)/scale*.1]
         return np.r_[(error*shown[:, None]).ravel(), (np.diff(centers, n=2, axis=0)*smooth[:, None]).ravel()/scale*.5]
     fit = least_squares(residual, np.r_[np.log([width, height]), centers0.ravel()],
         jac_sparsity=_sparsity(n, 2, 3, 7), max_nfev=60, loss='soft_l1', f_scale=.03)
@@ -331,6 +344,7 @@ def lift_box(boxes, a, mask, rotation, shown=None):
     size = np.r_[np.exp(fit.x[:2]), thickness]
     return centers, size, dict(lift='joint projected whole-box fit, shared physical dimensions, weak observed depth prior',
         transverse_extent='unobserved 0.45 * min(width,height) prior', evaluations=fit.nfev,
+        border_open_frames=int(open_sides.any(1).sum()),
         reprojection_rms=float(np.sqrt(np.mean(residual(fit.x)[:n*7].reshape(n, 7)[shown, :4]**2))))
 
 

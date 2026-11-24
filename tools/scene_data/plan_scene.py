@@ -39,7 +39,7 @@ Return one JSON object:
  "supports": [{"id": "lowercase_snake_case", "label": "short noun phrase",
                "evidence": "what rests or moves on it"}],
  "structures": [{"id": "lowercase_snake_case", "label": "short noun phrase",
-                 "kind": "wall"|"object",
+                 "kind": "wall"|"surface"|"object",
                  "proportions": [length, height, depth] (object only; relative sizes, largest 1),
                  "repeat": {"count": 2-12, "part": "cylinder"|"box"} (object only, optional),
                  "material": "neutral"|"wood"|"plastic"|"metal"|"fabric"|"fur"|"stone",
@@ -56,8 +56,9 @@ large, sharp and unoccluded. The query must single out that entity, for example 
 color and type. Do not list static scenery as an entity.
 structures: at most three static background structures that hide part of an entity or
 bound the space the entities move in: a wall, fence or shelf row behind the action as
-kind wall; a counter, column, bench, pole or parked object in front of or beside the
-action as kind object. When an object is a row of separate thin members with gaps
+kind wall; a near mound, crest, ledge or slope of the terrain that hides the lower part
+of an entity as kind surface; a counter, column, bench, pole or parked object in front of
+or beside the action as kind object. When an object is a row of separate thin members with gaps
 between them (poles, posts, pillars), give it as one object whose proportions cover
 the whole row and add "repeat" with the number of members and their shape. Omit sky, distant scenery and the support ground. Leave the list
 empty when no static structure matters.
@@ -155,8 +156,8 @@ def normalize(doc, source_prompt, allowed_frames, frame_count):
                 raise ValueError("Structure ID must be a unique lowercase identifier")
             if not isinstance(row.get("label"), str) or not row["label"].strip():
                 raise ValueError("Structure needs a label")
-            if row.get("kind") not in ("wall", "object"):
-                raise ValueError("Structure kind must be wall or object")
+            if row.get("kind") not in ("wall", "surface", "object"):
+                raise ValueError("Structure kind must be wall, surface or object")
             if len(structures) == MAX_STRUCTURES:
                 raise ValueError("Structure budget exceeded")
             names.add(name)

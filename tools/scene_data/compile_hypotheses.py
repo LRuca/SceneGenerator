@@ -442,7 +442,7 @@ def background_structures(rows, plan, taken, h, w, occupied=None):
             report[name] = "identifier already used"
             continue
         own = rows.get(name, [])
-        if spec["kind"] == "wall":
+        if spec["kind"] in ("wall", "surface"):
             regions = {}
             for row in own:
                 if row["kind"] != "region" or "geometry_polygon" not in row:
@@ -455,10 +455,14 @@ def background_structures(rows, plan, taken, h, w, occupied=None):
             if not regions:
                 report[name] = "no wall region"
                 continue
-            walls.append(dict(id=name, role="wall", fit_boundary=False, material=spec["material"],
-                              evidence=spec["evidence"] + " (VLM wall regions)",
-                              regions=[dict(frame=t, polygon=regions[t][1]) for t in sorted(regions)]))
-            report[name] = dict(kind="wall", frames=sorted(regions))
+            plane = dict(id=name, role=spec["kind"], fit_boundary=False, material=spec["material"],
+                         evidence=spec["evidence"] + f" (VLM {spec['kind']} regions)",
+                         regions=[dict(frame=t, polygon=regions[t][1]) for t in sorted(regions)])
+            if spec["kind"] == "surface":
+                # A near terrain or ledge (manual near_berm): its visible outline also bounds it.
+                plane["bounds"] = plane["regions"]
+            walls.append(plane)
+            report[name] = dict(kind=spec["kind"], frames=sorted(regions))
             continue
         corners = defaultdict(dict)
         for row in own:
@@ -468,6 +472,15 @@ def background_structures(rows, plan, taken, h, w, occupied=None):
             local = [.5 if c == "p" else -.5 for c in code]
             corners[int(row["geometry_frame"])][tuple(local)] = [round(float(c), 4)
                                                                   for c in center_uv(row["geometry_point"], h, w)]
+        # A corner placed on the image border is where the object leaves the frame, not its
+        # end: drop such cut points when enough true corners remain (the box extends past).
+        edge = lambda v: any(abs(c) < BORDER_CUT or abs(c - 1) < BORDER_CUT for c in v)
+        kept = {t: {k: v for k, v in p.items() if not edge(v)} for t, p in corners.items()}
+        if sum(len(v) for v in kept.values()) >= 4 and any(len(v) >= 3 for v in kept.values()):
+            dropped = sum(len(v) for v in corners.values()) - sum(len(v) for v in kept.values())
+            corners = defaultdict(dict, {t: p for t, p in kept.items() if p})
+        else:
+            dropped = 0
         total = sum(len(v) for v in corners.values())
         if total < 4 or not any(len(v) >= 3 for v in corners.values()):
             report[name] = f"only {total} corners"
@@ -508,12 +521,58 @@ def background_structures(rows, plan, taken, h, w, occupied=None):
                      depth_anchor=dict(frame=int(best), uv=[round(float(c), 4) for c in anchor]))
         # Image hulls of the corner points stand in for the missing mask in the depth-order test.
         # A repeated row is mostly gaps, so its hull is not its silhouette: no hull ordering.
+        shape["_strips"] = member_strips(corners, parts, width) if repeat else {}
         shape["_regions"] = {} if repeat else {
             t: np.clip(cv2.convexHull(np.float32(list(p.values()))).reshape(-1, 2), 0, 1)
             for t, p in corners.items() if len(p) >= 3}
         shapes.append(shape)
-        report[name] = dict(kind="object", corner_frames=sorted(corners), corners=total)
+        report[name] = dict(kind="object", corner_frames=sorted(corners), corners=total, border_cut_corners=dropped)
     return walls, shapes, report
+
+
+BORDER_CUT = .015
+
+
+def member_strips(corners, parts, width):
+    """Image strips of repeated members per overview: the members sit at fixed fractions of
+    the row's long axis, between the image positions of the row's two ends."""
+    strips = {}
+    for t, points in corners.items():
+        ends = {}
+        for sx in (-.5, .5):
+            for sy in (-.5, .5):
+                found = [v for k, v in points.items() if k[0] == sx and k[1] == sy]
+                if found:
+                    ends[(sx, sy)] = np.mean(found, axis=0)
+        if not all((sx, sy) in ends or (sx, -sy) in ends for sx in (-.5, .5) for sy in (-.5, .5)):
+            continue
+        def end(sx, sy):
+            if (sx, sy) in ends:
+                return ends[(sx, sy)]
+            return ends[(sx, -sy)]  # one vertical end missing: the member spans to the other
+        # The row's face is a planar rectangle: a homography maps (along-row, up) fractions
+        # to the image, so perspective foreshortening of the spacing is kept.
+        source = np.float32([[0, 0], [1, 0], [1, 1], [0, 1]])
+        target = np.float32([end(-.5, .5), end(.5, .5), end(.5, -.5), end(-.5, -.5)])
+        if abs(cv2.contourArea(target)) < 1e-5:
+            continue
+        H = cv2.getPerspectiveTransform(source, target)
+        rows = []
+        for part in parts:
+            c, half = part["center"][0] + .5, width / 2
+            quad = cv2.perspectiveTransform(np.float32([[[c - half, 0], [c + half, 0], [c + half, 1], [c - half, 1]]]),
+                                            H)[0].astype(float)
+            span = abs(quad[1, 0] - quad[0, 0])
+            if span < MEMBER_MIN_WIDTH:  # keep a resolvable strip around thin members
+                grow = (MEMBER_MIN_WIDTH - span) / 2
+                quad[[0, 3], 0] -= grow
+                quad[[1, 2], 0] += grow
+            rows.append(dict(id=part["id"], polygon=np.clip(quad, 0, 1).round(4).tolist()))
+        strips[t] = rows
+    return strips
+
+
+MEMBER_MIN_WIDTH = .012
 
 
 ORDER_BAND = 3        # px dilation that makes two silhouettes adjacent
@@ -562,7 +621,7 @@ def cluster(frames, pad):
     return groups
 
 
-def depth_order(masks, depth, walls, shape_regions, h, w, n):
+def depth_order(masks, depth, walls, shape_regions, h, w, n, strips=None):
     """Observed occlusion from silhouettes that touch with a depth step; entities in front of walls."""
     kernel = np.ones((2 * ORDER_BAND + 1, 2 * ORDER_BAND + 1), np.uint8)
     found = defaultdict(dict)  # (front, back) -> {frame: polygon of the front}
@@ -593,6 +652,42 @@ def depth_order(masks, depth, walls, shape_regions, h, w, n):
                     polygon = polygon_of(masks[e][t], h, w)
                     if polygon:
                         found[(e, shape)][t] = polygon
+    for shape, frames in (strips or {}).items():
+        # A row of thin members: order each member strip against each entity on its own,
+        # in both directions (the entity passes in front of some members, behind others).
+        for t, members in frames.items():
+            for e in names:
+                if masks[e][t].sum() < MIN_AREA:
+                    continue
+                for member in members:
+                    region = polygon_mask(member["polygon"], h, w)
+                    overlap = masks[e][t] & region
+                    if region.sum() < ORDER_MIN_PIXELS:
+                        continue
+                    # The SAM mask stops where a nearer member crosses it: the strip cuts
+                    # the silhouette (mask on both sides, little inside) and is nearer.
+                    order = boundary_order(region & ~masks[e][t], masks[e][t] & ~region, depth[t], kernel)
+                    if order == 1 and overlap.sum() < .3 * region.sum():
+                        found[(shape, e)].setdefault(t, member["polygon"])
+                    elif order == -1 or overlap.sum() >= .5 * region.sum():
+                        polygon = polygon_of(masks[e][t], h, w)
+                        if polygon:
+                            found[(e, shape)].setdefault(t, polygon)
+    for plane in walls:
+        if plane["role"] != "surface":
+            continue
+        # A near terrain surface hides the lower part of an entity behind it (manual near_berm).
+        for region in plane["regions"]:
+            t = region["frame"]
+            area = polygon_mask(region["polygon"], h, w)
+            for e in names:
+                if masks[e][t].sum() < MIN_AREA:
+                    continue
+                order = boundary_order(area & ~masks[e][t], masks[e][t] & ~area, depth[t], kernel)
+                if order == 1:
+                    found[(plane["id"], e)][t] = region["polygon"]
+    # Rows of members and terrain are passed through or over: depth order without separation.
+    porous = set(strips or {}) | {p["id"] for p in walls if p["role"] == "surface"}
     phases, report = [], {}
     for (front, back), frames in sorted(found.items()):
         report[f"{front}>{back}"] = sorted(frames)
@@ -601,35 +696,58 @@ def depth_order(masks, depth, walls, shape_regions, h, w, n):
             pick = sorted({group[int(round(k))] for k in np.linspace(0, len(group) - 1, min(ORDER_REGIONS, len(group)))})
             phases.append(dict(frames=[start, end], evidence=f"{front} hides part of {back} near frames {group}.",
                                relations=[dict(kind="occludes", basis="observed", subject=front, object=back,
-                                               evidence_frames=pick, nonpenetrating=True,
+                                               evidence_frames=pick,
+                                               nonpenetrating=not ({front, back} & porous),
                                                source_regions=[dict(frame=t, polygon=frames[t]) for t in pick],
                                                evidence=f"Silhouettes of {front} and {back} meet with {front} "
                                                         f"nearer in VGGT depth on frames {group}.")]))
-    fronts = []
+    fronts, backdrops = [], []
     for wall in walls:
+        if wall["role"] != "wall":
+            continue
+        regions = sorted(wall["regions"], key=lambda r: r["frame"])
+        behind_any, wall_fronts = False, []
         for e in names:
-            frames = []
-            for region in wall["regions"]:
-                t = region["frame"]
+            frames, behind = [], []
+            for t in range(n):
                 body = masks[e][t]
                 if body.sum() < MIN_AREA:
                     continue
+                # Nearest annotated wall outline in time stands in for frames without one.
+                region = min(regions, key=lambda r: abs(r["frame"] - t))
                 surface = polygon_mask(region["polygon"], h, w) & ~body
-                near = cv2.dilate(body.astype(np.uint8), np.ones((31, 31), np.uint8)).astype(bool) & surface
-                if near.sum() < ORDER_MIN_PIXELS:
+                if surface.sum() < ORDER_MIN_PIXELS:
                     continue
+                near = cv2.dilate(body.astype(np.uint8), np.ones((31, 31), np.uint8)).astype(bool) & surface
+                reference_depth = np.median(depth[t][near if near.sum() >= ORDER_MIN_PIXELS else surface])
                 # The wall is only a backdrop unless the entity is measurably behind it.
-                if np.median(depth[t][body]) <= (1 + ORDER_DEPTH) * np.median(depth[t][near]):
+                if np.median(depth[t][body]) <= (1 + ORDER_DEPTH) * reference_depth:
                     frames.append(t)
+                elif near.sum() >= ORDER_MIN_PIXELS:
+                    behind.append(t)
+            behind_any |= len(behind) > len(frames)
             if frames:
                 report[f"{e}>{wall['id']}"] = frames
-                fronts.append(dict(kind="in_front_of", basis="observed", subject=e, object=wall["id"],
-                                   evidence_frames=frames,
-                                   evidence=f"{e} is not behind the surrounding {wall['id']} surface in VGGT "
-                                            f"depth on frames {frames}."))
-    if fronts:
-        phases.append(dict(frames=[0, n - 1], relations=fronts,
-                           evidence="Entities seen against the background walls."))
+                if behind:
+                    report[f"{wall['id']}>{e}"] = behind
+                for group in cluster(frames, 2 * PHASE_PAD):
+                    pick = sorted({group[int(round(k))]
+                                   for k in np.linspace(0, len(group) - 1, min(ORDER_REGIONS, len(group)))})
+                    wall_fronts.append(((max(0, group[0] - PHASE_PAD), min(n - 1, group[-1] + PHASE_PAD)),
+                                        dict(kind="in_front_of", basis="observed", subject=e, object=wall["id"],
+                                             evidence_frames=pick,
+                                             evidence=f"{e} is not behind the surrounding {wall['id']} surface "
+                                                      f"in VGGT depth on frames {group}.")))
+        if behind_any:
+            fronts += wall_fronts
+        else:
+            # Never seen hiding an entity: a backdrop that only frames the stage, drawn as a
+            # perspective reference and not a solid that could cover the action (manual rear_fence).
+            backdrops.append(wall["id"])
+    for (start, end), relation in fronts:
+        phases.append(dict(frames=[start, end], relations=[relation],
+                           evidence=f"{relation['subject']} seen against {relation['object']}."))
+    report["backdrops"] = backdrops
     return phases, report
 
 
@@ -890,6 +1008,14 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
                                                       occupied)
     report["structures"] = background
     shape_regions = {s["entity"]: s.pop("_regions") for s in shapes}
+    strips = {s["entity"]: s.pop("_strips") for s in shapes}
+    strips = {k: v for k, v in strips.items() if v}
+    order_phases, order_report = depth_order(all_masks, bundle["depth"], walls, shape_regions, h, w, n, strips)
+    report["depth_order"] = order_report
+    for plane in walls:
+        if plane["id"] in order_report["backdrops"]:
+            plane["mode"] = "perspective"
+            plane["bounds"] = plane["regions"]
     layout += walls
     if layout or shapes:
         structure = dict(schema="scene_baseline.structure_hypotheses.v1", source_video=reference(video),
@@ -900,7 +1026,7 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
         write_json(out / "structure_hypotheses.json", structure)
         written["structure"] = "structure_hypotheses.json"
     surfaces = [p["id"] for p in layout if p["role"] == "ground"]
-    wall_ids = {p["id"] for p in walls}
+    wall_ids = {p["id"] for p in walls if p["role"] == "wall" and p.get("mode") != "perspective"}
     phases, terrains = [], set()
     if surfaces:
         for entity, (category, shown, frames) in rigid.items():
@@ -910,8 +1036,6 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
             if entity_phases:
                 phases += entity_phases
                 terrains.add(terrain)
-    order_phases, order_report = depth_order(all_masks, bundle["depth"], walls, shape_regions, h, w, n)
-    report["depth_order"] = order_report
     phases += order_phases
     background_members = sorted({r["subject"] for p in order_phases for r in p["relations"]
                                  if r["subject"] not in all_masks}
