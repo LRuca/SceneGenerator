@@ -105,7 +105,8 @@ structure of kind object, add kind "corner" with entity_id the structure id, par
 corner_XYZ named as for generic objects (p of X is its image-right end, p of Z its side
 facing the camera) and a point, for each of its visible box corners; a corner just
 outside the image may be given with coordinates slightly beyond [0,1]. Mark the same
-structure corners on at least two overviews.
+structure corners on at least two overviews. For an object with repeat (a row of poles
+or posts), the corners are those of the box around the whole row.
 Use the listed support surface IDs as part_id for support polygons and as
 related_surface for contacts.
 When another object hides part of a selected entity in an overview image, add one

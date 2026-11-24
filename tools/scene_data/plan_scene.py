@@ -41,6 +41,7 @@ Return one JSON object:
  "structures": [{"id": "lowercase_snake_case", "label": "short noun phrase",
                  "kind": "wall"|"object",
                  "proportions": [length, height, depth] (object only; relative sizes, largest 1),
+                 "repeat": {"count": 2-12, "part": "cylinder"|"box"} (object only, optional),
                  "material": "neutral"|"wood"|"plastic"|"metal"|"fabric"|"fur"|"stone",
                  "evidence": "frames and why it matters for occlusion or layout"}],
  "prompt_assessment": [{"quote": "verbatim substring of the original prompt",
@@ -56,7 +57,9 @@ color and type. Do not list static scenery as an entity.
 structures: at most three static background structures that hide part of an entity or
 bound the space the entities move in: a wall, fence or shelf row behind the action as
 kind wall; a counter, column, bench, pole or parked object in front of or beside the
-action as kind object. Omit sky, distant scenery and the support ground. Leave the list
+action as kind object. When an object is a row of separate thin members with gaps
+between them (poles, posts, pillars), give it as one object whose proportions cover
+the whole row and add "repeat" with the number of members and their shape. Omit sky, distant scenery and the support ground. Leave the list
 empty when no static structure matters.
 For category generic give "proportions": [length, height, depth] of the object's
 upright bounding box, length its longest horizontal side, and "upright": true when it
@@ -162,6 +165,10 @@ def normalize(doc, source_prompt, allowed_frames, frame_count):
                         evidence=str(row.get("evidence", "")).strip() or row["label"].strip())
             if row["kind"] == "object":
                 item["proportions"] = proportions(row.get("proportions")) or [1., 1., 1.]
+                repeat = row.get("repeat")
+                if (isinstance(repeat, dict) and type(repeat.get("count")) is int and 2 <= repeat["count"] <= 12
+                        and repeat.get("part") in ("cylinder", "box")):
+                    item["repeat"] = dict(count=repeat["count"], part=repeat["part"])
             structures.append(item)
         except (KeyError, TypeError, ValueError) as exc:
             rejected.append(dict(kind="structure", record=row, reason=str(exc)))
@@ -217,8 +224,10 @@ def observations(plan):
 REPRESENTATION = dict(person="two_hinge_human")
 
 
-def build_recipe(plan, metadata, keep=None, appearance=()):
-    """Semantic recipe; `keep` limits modeled entities without changing the parser request."""
+def build_recipe(plan, metadata, keep=None, appearance=(), representation=None):
+    """Semantic recipe; `keep` limits modeled entities without changing the parser request.
+    `representation` overrides the per-category default for individual entities."""
+    representation = representation or {}
     duration = int(np.clip(round(metadata["frames"] / metadata["fps"]), 4, 15))
     modeled = [e for e in plan["entities"] if keep is None or e["id"] in keep]
     return dict(schema="scene_data.recipe.v1", id=metadata["case"], seed=metadata["seed"],
@@ -226,7 +235,7 @@ def build_recipe(plan, metadata, keep=None, appearance=()):
                 source_prompt=metadata["prompt"], source_family=metadata.get("film", "imported source"),
                 expected_action="source_observed_motion", downstream_prompt=plan["control_prompt"],
                 scene_plan=dict(entities=[dict(id=e["id"], label=e["label"], observation=e["id"],
-                                               representation=REPRESENTATION.get(e["category"], "box"),
+                                               representation=representation.get(e["id"], REPRESENTATION.get(e["category"], "box")),
                                                motion="rigid",
                                                semantic_style=dict(role=e["role"], material=e["material"]))
                                           for e in modeled], relations=[]),

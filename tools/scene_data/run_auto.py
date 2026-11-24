@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from scene_baseline.storage import inside, new_run, read_json, reference, write_json
+from scene_baseline.storage import inside, new_run, read_json, reference, verify, write_json
 from tools.scene_data.plan_scene import build_recipe
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,7 +69,31 @@ def recipe_for(plan, metadata, annotations, observe_run):
         raise Blocked("blocked_no_candidate: " + ", ".join(e for e in primary if e not in selected) or "no entity")
     first = [e for e, c in selected.items()
              if read_json(observe_run / "sam" / e / "manifest.json")["candidate_ids"][:1] == [c]]
-    return build_recipe(plan, metadata, keep=set(selected), appearance=first), selected
+    representation = {e["id"]: "box" for e in plan["entities"]
+                      if e["category"] == "person" and e["id"] in selected
+                      and cut_off(observe_run, e["id"], selected[e["id"]])}
+    return build_recipe(plan, metadata, keep=set(selected), appearance=first,
+                        representation=representation), selected
+
+
+CUT_OFF = .5  # share of visible frames whose silhouette crosses the top or bottom image edge
+
+
+def cut_off(observe_run, entity, candidate):
+    """A person whose head or feet leave the frame in most views has no body column to
+    hinge; model it as a box (as the hand-built close passers-by were)."""
+    sam = read_json(observe_run / "sam" / entity / "manifest.json")
+    with np.load(verify(sam["data"]), allow_pickle=False) as archive:
+        ids = archive["ids"].tolist()
+        if candidate not in ids:
+            return False
+        masks = archive["masks"][ids.index(candidate)]
+    masks = masks > (.5 if masks.dtype.kind == "f" else 0)
+    shown = masks.reshape(len(masks), -1).sum(1) >= 64
+    if not shown.any():
+        return False
+    edge = masks[:, :2].any(axis=(1, 2)) | masks[:, -2:].any(axis=(1, 2))
+    return bool((edge & shown).sum() > CUT_OFF * shown.sum())
 
 
 def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, parent=None):
@@ -88,9 +112,10 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
     auto.pipeline(f"model_r{r}_source", *common, "--until", "source")
     run = model / f"{recipe['id']}_n50"
     compiled = out / f"compile_r{r}"
+    inherit = ["--inherit", out / f"annotate_r{r - 1}" / "annotations.json"] if r else []
     auto.module(f"compile_r{r}", "compile_hypotheses", "--source-run", run, "--annotations",
                 out / f"annotate_r{r}" / "annotations.json", "--plan", plan_dir / "plan.json",
-                "--recipe", model / "recipe.json", "--out", compiled)
+                "--recipe", model / "recipe.json", "--out", compiled, *inherit)
     report = read_json(compiled / "report.json")
     refill = None
     if report.get("refill"):
@@ -103,7 +128,7 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
         compiled = out / f"compile_r{r}_refill"
         auto.module(f"compile_r{r}_refill", "compile_hypotheses", "--source-run", run, "--annotations",
                     out / f"annotate_r{r}_refill" / "annotations.json", "--plan", plan_dir / "plan.json",
-                    "--recipe", model / "recipe.json", "--out", compiled)
+                    "--recipe", model / "recipe.json", "--out", compiled, *inherit)
         report = read_json(compiled / "report.json")
     flags = ["--resume", "--candidate-selection", compiled / "candidate_selection.json"]
     for kind in ("spatial", "structure", "interaction"):

@@ -433,7 +433,7 @@ def human_spatial(entity, rows, masks, seen, shown, h, w, report):
     return item
 
 
-def background_structures(rows, plan, taken, h, w):
+def background_structures(rows, plan, taken, h, w, occupied=None):
     """Walls from VLM overview regions; static objects as upright boxes from VLM corner points."""
     walls, shapes, report = [], [], {}
     for spec in plan.get("structures", []):
@@ -475,20 +475,42 @@ def background_structures(rows, plan, taken, h, w):
         keyframes = [dict(frame=t, evidence=f"VLM corners of {name} on overview frame {t}.",
                           corners=[dict(local=list(k), uv=v) for k, v in sorted(points.items())])
                      for t, points in sorted(corners.items()) if points]
+        repeat = spec.get("repeat")
         best = max(corners, key=lambda t: len(corners[t]))
         inside = np.array([v for v in corners[best].values() if all(0 <= c <= 1 for c in v)]
                           or list(corners[best].values()))
         anchor = np.clip(inside.mean(0), .01, .99)
+        if occupied is not None and len(inside) >= 3 and not repeat:
+            # Depth is read at the anchor pixel: take the hull pixel nearest its centroid
+            # that no entity covers, so a passing entity does not set the object's depth.
+            free = polygon_mask(np.clip(cv2.convexHull(np.float32(inside)).reshape(-1, 2), 0, 1), h, w) & ~occupied[best]
+            ys, xs = np.nonzero(free)
+            if len(xs):
+                target = anchor * [w, h] - .5
+                k = int(np.argmin((xs - target[0]) ** 2 + (ys - target[1]) ** 2))
+                anchor = np.clip((np.array([xs[k], ys[k]]) + .5) / [w, h], .01, .99)
         length, height, depth = spec["proportions"]
+        if repeat:
+            # A row of separate members (posts, poles, pillars) spaced along the long axis;
+            # the gaps stay empty instead of one solid block.
+            count, kind = repeat["count"], repeat["part"]
+            width = float(np.clip(depth / length, .01, .8 / count))
+            centers = np.linspace(-.5 + width / 2, .5 - width / 2, count)
+            parts = [dict(id=f"{kind}_{i}", kind=kind, center=[round(float(c), 4), 0, 0], size=[round(width, 4), 1, 1])
+                     for i, c in enumerate(centers)]
+        else:
+            parts = [dict(id="body", kind="box", center=[0, 0, 0], size=[1, 1, 1])]
         shape = dict(entity=name, orientation="upright", evidence=spec["evidence"] + " (VLM box corners)",
-                     parts=[dict(id="body", kind="box", center=[0, 0, 0], size=[1, 1, 1])],
+                     parts=parts,
                      dimension_ratios=[dict(axes=[1, 0], ratio=height/length, evidence="Planner proportions."),
                                        dict(axes=[2, 0], ratio=depth/length, evidence="Planner proportions.")],
                      unsegmented_background=True, material=spec["material"], keyframes=keyframes,
                      depth_anchor=dict(frame=int(best), uv=[round(float(c), 4) for c in anchor]))
         # Image hulls of the corner points stand in for the missing mask in the depth-order test.
-        shape["_regions"] = {t: np.clip(cv2.convexHull(np.float32(list(p.values()))).reshape(-1, 2), 0, 1)
-                             for t, p in corners.items() if len(p) >= 3}
+        # A repeated row is mostly gaps, so its hull is not its silhouette: no hull ordering.
+        shape["_regions"] = {} if repeat else {
+            t: np.clip(cv2.convexHull(np.float32(list(p.values()))).reshape(-1, 2), 0, 1)
+            for t, p in corners.items() if len(p) >= 3}
         shapes.append(shape)
         report[name] = dict(kind="object", corner_frames=sorted(corners), corners=total)
     return walls, shapes, report
@@ -561,10 +583,16 @@ def depth_order(masks, depth, walls, shape_regions, h, w, n):
             region = polygon_mask(hull, h, w)
             for e in names:
                 body = masks[e][t] & ~region
-                if body.sum() < MIN_AREA:
+                if masks[e][t].sum() < MIN_AREA:
                     continue
-                if boundary_order(region & ~masks[e][t], body, depth[t], kernel) == 1:
+                order = boundary_order(region & ~masks[e][t], body, depth[t], kernel)
+                if order == 1 and body.sum() >= MIN_AREA:
                     found[(shape, e)][t] = np.asarray(hull).round(4).tolist()
+                elif order == -1 or (masks[e][t] & region).sum() >= ORDER_MIN_PIXELS * 4:
+                    # Entity pixels seen inside the static object's outline are in front of it.
+                    polygon = polygon_of(masks[e][t], h, w)
+                    if polygon:
+                        found[(e, shape)][t] = polygon
     phases, report = [], {}
     for (front, back), frames in sorted(found.items()):
         report[f"{front}>{back}"] = sorted(frames)
@@ -590,13 +618,14 @@ def depth_order(masks, depth, walls, shape_regions, h, w, n):
                 near = cv2.dilate(body.astype(np.uint8), np.ones((31, 31), np.uint8)).astype(bool) & surface
                 if near.sum() < ORDER_MIN_PIXELS:
                     continue
-                if np.median(depth[t][body]) < (1 - ORDER_DEPTH) * np.median(depth[t][near]):
+                # The wall is only a backdrop unless the entity is measurably behind it.
+                if np.median(depth[t][body]) <= (1 + ORDER_DEPTH) * np.median(depth[t][near]):
                     frames.append(t)
             if frames:
                 report[f"{e}>{wall['id']}"] = frames
                 fronts.append(dict(kind="in_front_of", basis="observed", subject=e, object=wall["id"],
                                    evidence_frames=frames,
-                                   evidence=f"{e} is nearer than the surrounding {wall['id']} surface in VGGT "
+                                   evidence=f"{e} is not behind the surrounding {wall['id']} surface in VGGT "
                                             f"depth on frames {frames}."))
     if fronts:
         phases.append(dict(frames=[0, n - 1], relations=fronts,
@@ -747,7 +776,7 @@ def merge_candidates(run, entity, candidates, masks, geometry, out):
                 candidate=merged_id)
 
 
-def compile_run(run, annotations_path, plan_path, recipe_path, out):
+def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path=None):
     annotations, plan, recipe = read_json(annotations_path), read_json(plan_path), read_json(recipe_path)
     metadata = read_json(run / "run.json")
     geometry_path = run / "geometry/manifest.json"
@@ -757,6 +786,7 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out):
     rgb = np.load(verify(manifest["source_rgb"]), mmap_mode="r")
     video = run / "rgb.mp4"
     modeled = [e["id"] for e in recipe["scene_plan"]["entities"]]
+    representations = {e["id"]: e.get("representation", "box") for e in recipe["scene_plan"]["entities"]}
     categories = {e["id"]: e.get("category", "generic") for e in plan["entities"]}
     specs = {e["id"]: e for e in plan["entities"]}
     selections = {row["entity_id"]: row.get("candidate_ids") or [row["candidate_id"]]
@@ -764,7 +794,20 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out):
     rows = defaultdict(list)
     for row in annotations["observations"]:
         rows[row["entity_id"]].append(row)
-    report = dict(entities={}, skipped={})
+    inherited = {}
+    if inherit_path:
+        # A revision pass may drop static background marks it was not asked about;
+        # supports and structures absent from this pass keep the previous observations.
+        background = {s["id"] for s in plan.get("supports", [])} | {s["id"] for s in plan.get("structures", [])}
+        def owner(r):
+            return r["kind"], (r["part_id"] if r["kind"] == "support" else r["entity_id"])
+        present = {owner(r) for r in annotations["observations"]}
+        for row in read_json(inherit_path)["observations"]:
+            key = owner(row)
+            if row["kind"] in ("support", "region", "corner") and key[1] in background and key not in present:
+                rows[row["entity_id"]].append(row)
+                inherited[key[1]] = inherited.get(key[1], 0) + 1
+    report = dict(entities={}, skipped={}, inherited=inherited)
     spatial, rigid, signs_by, bound = [], {}, {}, {}
     all_masks = {entity: selected_masks(run, entity, selections[entity], (n, h, w))
                  for entity in modeled if entity in selections}
@@ -803,11 +846,11 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out):
             keys.append(dict(frame=t, box=box, anchor=anchor, evidence=note + "."))
         item = dict(id=entity, kind="box", keyframes=keys)
         category = categories.get(entity)
-        if category == "person":
+        if representations.get(entity) == "two_hinge_human":
             item = human_spatial(entity, rows[entity], masks, seen, shown, h, w, entity_report)
         if intervals:
             item["unseen_intervals"] = intervals
-        if category != "person" and template_for(category, specs.get(entity)):
+        if representations.get(entity) != "two_hinge_human" and template_for(category, specs.get(entity)):
             others = {e: m for e, m in all_masks.items() if e != entity}
             complete, partial, truncated = complete_frames(entity, masks, others, seen, shown, extents)
             entity_report.update(complete_frames=complete, incomplete_frames={str(k): v for k, v in partial.items()},
@@ -842,7 +885,9 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out):
     written["spatial"] = "spatial_hypotheses.json"
     all_rows = [r for values in rows.values() for r in values]
     layout = support_layout(all_rows, plan, set(modeled), h, w)
-    walls, shapes, background = background_structures(rows, plan, set(modeled) | {p["id"] for p in layout}, h, w)
+    occupied = np.any(list(all_masks.values()), axis=0) if all_masks else None
+    walls, shapes, background = background_structures(rows, plan, set(modeled) | {p["id"] for p in layout}, h, w,
+                                                      occupied)
     report["structures"] = background
     shape_regions = {s["entity"]: s.pop("_regions") for s in shapes}
     layout += walls
@@ -912,10 +957,12 @@ def main():
     parser.add_argument("--plan", required=True, type=Path)
     parser.add_argument("--recipe", required=True, type=Path, help="Frozen model_out/recipe.json")
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--inherit", type=Path, help="Earlier annotations whose support/structure marks fill gaps")
     args = parser.parse_args()
     start = time.perf_counter()
     out, report = compile_run(inside(args.source_run), inside(args.annotations), inside(args.plan),
-                              inside(args.recipe), args.out)
+                              inside(args.recipe), args.out,
+                              inside(args.inherit) if args.inherit else None)
     report["timing_s"] = time.perf_counter() - start
     write_json(out / "report.json", report)
     print(out / "report.json")

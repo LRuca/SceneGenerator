@@ -200,31 +200,122 @@ landmarks to orient the proxy. Return selections as an empty list and give the l
 observations on every crop, at least four per crop wherever visible. Contacts are optional."""
 
 
+MAX_IMAGES = 45  # endpoint rejects >50 images per request; keep headroom
+
+
+def image_batches(images, limit=MAX_IMAGES):
+    """Split views into requests of <= limit images. Crops of one entity stay together
+    (split by frame only when one entity alone exceeds the limit); each full-frame
+    overview rides with the crops of its frame, and unclaimed overviews (clip ends,
+    used for supports and structures) go to the first request."""
+    overview = {v["geometry_frame"]: i for i, v in images.items() if v.get("entity_id") is None}
+    units = {}
+    for image_id, view in images.items():
+        if view.get("entity_id") is not None:
+            units.setdefault(view["entity_id"], []).append(image_id)
+    chunks = []
+    for entity, ids in units.items():
+        ids = sorted(ids, key=lambda i: images[i]["geometry_frame"])
+        chunk = []
+        for image_id in ids:
+            frames = {images[i]["geometry_frame"] for i in chunk + [image_id]}
+            if chunk and len(chunk) + 1 + sum(f in overview for f in frames) > limit:
+                chunks.append(chunk)
+                chunk = []
+            chunk.append(image_id)
+        chunks.append(chunk)
+
+    def with_overviews(ids):
+        return set(ids) | {overview[images[i]["geometry_frame"]] for i in ids
+                           if images[i]["geometry_frame"] in overview}
+
+    batches = []
+    for chunk in sorted(chunks, key=len, reverse=True):
+        need = with_overviews(chunk)
+        for batch in batches:
+            if len(batch | need) <= limit:
+                batch |= need
+                break
+        else:
+            batches.append(set(need))
+    claimed = set().union(*batches) if batches else set()
+    rest = [i for i in overview.values() if i not in claimed]
+    if rest:
+        if not batches or len(batches[0]) + len(rest) > limit:
+            batches.insert(0, set())
+        batches[0] |= set(rest)
+    order = list(images)
+    return [sorted(b, key=order.index) for b in batches]
+
+
+def merge_results(results):
+    """Union of per-request answers: selections merged per entity (candidate IDs
+    unioned), observations de-duplicated on (entity, part, kind, image)."""
+    selections, observations, seen = {}, [], set()
+    for result in results:
+        for row in result["selections"]:
+            entity = row.get("entity_id")
+            if entity not in selections:
+                selections[entity] = dict(row)
+                continue
+            kept = selections[entity]
+            ids = (kept.get("candidate_ids") or ([kept["candidate_id"]] if kept.get("candidate_id") else []))
+            new = row.get("candidate_ids") or ([row["candidate_id"]] if row.get("candidate_id") else [])
+            merged = list(dict.fromkeys(ids + new))
+            if merged:
+                kept["candidate_id"] = kept.get("candidate_id") or merged[0]
+                if len(merged) > 1 or kept.get("candidate_ids"):
+                    kept["candidate_ids"] = merged
+            kept["image_ids"] = list(dict.fromkeys(kept.get("image_ids", []) + row.get("image_ids", [])))
+        for row in result["observations"]:
+            key = tuple(str(row.get(k)) for k in ("entity_id", "part_id", "kind", "image_id"))
+            if key not in seen:
+                seen.add(key)
+                observations.append(row)
+    merged = dict(results[0]) if results else {}
+    merged.update(selections=list(selections.values()), observations=observations)
+    return merged
+
+
 def request_annotations(packet, model, base_url, timeout, plan=None, feedback=None, confirmed=None):
-    candidates = [{k: item[k] for k in ("entity_id", "query", "candidate_ids")}
-                  for item in packet["observations"]]
-    context = dict(source_prompt=packet["source_prompt"], candidates=candidates)
-    system = PROMPT
-    if plan:
-        known = {item["entity_id"] for item in packet["observations"]}
-        context["entities"] = [{k: e[k] for k in ("id", "label", "category")}
-                               for e in plan["entities"] if e["id"] in known]
-        context["support_surfaces"] = [{k: e[k] for k in ("id", "label")} for e in plan["supports"]]
-        if plan.get("structures"):
-            context["structures"] = [{k: e[k] for k in ("id", "label", "kind")} for e in plan["structures"]]
-        system = PROMPT + "\n" + VOCABULARY
-    if feedback:
-        context["correction_from_review"] = feedback
-    if confirmed:
-        context["confirmed"] = confirmed
-        system = system + "\n" + REFILL
-    parts = [text_part(context)]
-    for image_id, view in packet["images"].items():
-        fields = ("source_frame", "geometry_frame", "time_s", "image_wh", "entity_id", "candidate_id")
-        parts.append(text_part(dict(image_id=image_id, **{k: view[k] for k in fields})))
-        parts.append(image_part(verify(view["image"])))
-    raw, _ = chat_json(system, parts, parse=parse_response, model=model, base_url=base_url, timeout=timeout)
-    return raw
+    """Returns (parsed merged result, raw responses). Large packets are sent in
+    several requests (endpoint image limit) and merged."""
+    batches = image_batches(packet["images"])
+    parsed, raws = [], []
+    for index, batch in enumerate(batches):
+        entities = {packet["images"][i].get("entity_id") for i in batch} - {None}
+        if not entities:  # overview-only request: keep all entities for supports/structures context
+            entities = {item["entity_id"] for item in packet["observations"]}
+        candidates = [{k: item[k] for k in ("entity_id", "query", "candidate_ids")}
+                      for item in packet["observations"] if item["entity_id"] in entities]
+        context = dict(source_prompt=packet["source_prompt"], candidates=candidates)
+        if len(batches) > 1:
+            context["request"] = (f"part {index + 1} of {len(batches)}; annotate only the entities "
+                                  "listed here, using only the images in this request")
+        system = PROMPT
+        if plan:
+            context["entities"] = [{k: e[k] for k in ("id", "label", "category")}
+                                   for e in plan["entities"] if e["id"] in entities]
+            context["support_surfaces"] = [{k: e[k] for k in ("id", "label")} for e in plan["supports"]]
+            if plan.get("structures"):
+                context["structures"] = [{k: e[k] for k in ("id", "label", "kind", "repeat") if k in e}
+                                         for e in plan["structures"]]
+            system = PROMPT + "\n" + VOCABULARY
+        if feedback:
+            context["correction_from_review"] = feedback
+        if confirmed:
+            context["confirmed"] = {e: v for e, v in confirmed.items() if e in entities}
+            system = system + "\n" + REFILL
+        parts = [text_part(context)]
+        for image_id in batch:
+            view = packet["images"][image_id]
+            fields = ("source_frame", "geometry_frame", "time_s", "image_wh", "entity_id", "candidate_id")
+            parts.append(text_part(dict(image_id=image_id, **{k: view[k] for k in fields})))
+            parts.append(image_part(verify(view["image"])))
+        raw, result = chat_json(system, parts, parse=parse_response, model=model, base_url=base_url, timeout=timeout)
+        raws.append(raw)
+        parsed.append(result)
+    return merge_results(parsed), raws
 
 
 def parse_response(raw):
@@ -490,11 +581,17 @@ def main():
         print(out / "input.json")
         return
     confirmed = {e: v["candidates"] for e, v in refill.items()} if refill else None
-    raw = request_annotations(packet, args.model, args.base_url, args.timeout, plan, feedback, confirmed)
+    merged, raws = request_annotations(packet, args.model, args.base_url, args.timeout, plan, feedback, confirmed)
     received = time.perf_counter()
+    usage = {}
+    for r in raws:
+        for k, v in (r.get("usage") or {}).items():
+            if isinstance(v, (int, float)):
+                usage[k] = usage.get(k, 0) + v
+    raw = dict(raws[0], usage=usage or raws[0].get("usage")) if len(raws) == 1 else dict(model=raws[0].get("model"), usage=usage, batches=raws)
     write_json(out / "response.json", raw)
     structures = {e["id"]: e["kind"] for e in (plan or {}).get("structures", [])}
-    result = normalize(parse_response(raw), packet, previous["selections"] if previous else None, structures)
+    result = normalize(merged, packet, previous["selections"] if previous else None, structures)
     result.update(schema="scene_data.annotations.v1", input=reference(out / "input.json"),
                   response=reference(out / "response.json"), model=raw.get("model"),
                   origin="vlm", usage=raw.get("usage"),

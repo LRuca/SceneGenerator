@@ -186,3 +186,55 @@ class ObjectSfmTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ImageBatchTest(unittest.TestCase):
+    def test_batches_respect_limit_and_keep_overviews(self):
+        from tools.scene_data.annotate import image_batches, merge_results
+        images = {}
+        for f in range(0, 60, 2):
+            images[f"full_g{f:03d}"] = dict(geometry_frame=f, entity_id=None)
+        for e in ("a", "b", "c"):
+            for f in range(0, 60, 2):
+                images[f"crop_{e}_g{f:03d}"] = dict(geometry_frame=f, entity_id=e)
+        batches = image_batches(images, limit=45)
+        self.assertTrue(all(len(b) <= 45 for b in batches))
+        self.assertEqual(set().union(*map(set, batches)), set(images))
+        for b in batches:
+            for i in b:
+                if images[i]["entity_id"]:
+                    self.assertIn(f"full_g{images[i]['geometry_frame']:03d}", b)
+        merged = merge_results([
+            dict(selections=[dict(entity_id="a", candidate_id="a:1", image_ids=["x"])], observations=[dict(entity_id="a", part_id="p", kind="landmark", image_id="x")]),
+            dict(selections=[dict(entity_id="a", candidate_id="a:2", image_ids=["y"])], observations=[dict(entity_id="a", part_id="p", kind="landmark", image_id="x")])])
+        self.assertEqual(merged["selections"][0]["candidate_ids"], ["a:1", "a:2"])
+        self.assertEqual(len(merged["observations"]), 1)
+
+
+class StructureRuleTests(unittest.TestCase):
+    def test_repeated_row_becomes_separate_members(self):
+        doc = plan_doc()
+        doc["structures"].append(dict(id="poles", label="row of poles", kind="object", proportions=[1, .6, .05],
+                                      repeat=dict(count=5, part="cylinder"), evidence="row"))
+        plan = plan_scene.normalize(doc, PROMPT, [0, 8], N)
+        spec = next(s for s in plan["structures"] if s["id"] == "poles")
+        self.assertEqual(spec["repeat"], dict(count=5, part="cylinder"))
+        rows = {"poles": [dict(entity_id="poles", part_id=f"corner_{c}", kind="corner", geometry_frame=0,
+                               geometry_point=[x * W, y * H])
+                          for c, x, y in (("nnp", .1, .9), ("pnp", .9, .9), ("npp", .1, .3), ("ppp", .9, .3))]}
+        _, shapes, _ = ch.background_structures(rows, dict(structures=[spec]), set(), H, W)
+        parts = shapes[0]["parts"]
+        self.assertEqual([p["kind"] for p in parts], ["cylinder"] * 5)
+        self.assertLess(parts[0]["size"][0], .2)
+        self.assertEqual(shapes[0]["_regions"], {})
+
+    def test_cut_off_person_is_a_box(self):
+        from tools.scene_data import run_auto
+        plan = plan_scene.normalize(plan_doc(), PROMPT, [0, 8], N)
+        with patch.object(run_auto, "cut_off", return_value=True), \
+                patch.object(run_auto, "read_json", return_value=dict(candidate_ids=["x"])):
+            recipe, _ = run_auto.recipe_for(plan, dict(case="c", seed=0, model="m", prompt=PROMPT, frames=N, fps=12.),
+                                            dict(selections=[dict(entity_id=e["id"], candidate_id="x")
+                                                             for e in plan["entities"]]), Path("."))
+        reps = {e["id"]: e["representation"] for e in recipe["scene_plan"]["entities"]}
+        self.assertEqual(reps["man"], "box")
