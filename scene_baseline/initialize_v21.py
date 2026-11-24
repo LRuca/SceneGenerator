@@ -46,8 +46,11 @@ def fit_spatial_human(spec, trajectory, a, mask, up, legacy_rotation=None):
 
 def initialize(plan_path,out):
     d=read_json(plan_path);gm=verify(d['geometry']);_,a=load_bundle(gm);n,H,W=a['depth'].shape;p=new_run(out)
-    allowed={'schema','actor','evidence','geometry','entities','relations','hinge_evidence_model','spatial_hypotheses'}
+    allowed={'schema','actor','evidence','geometry','entities','relations','hinge_evidence_model','spatial_hypotheses','camera_calibration'}
     if set(d)-allowed:raise ValueError('Unknown plan fields')
+    if d.get('camera_calibration'):
+        from .camera_calibration import apply_calibration
+        a = apply_calibration(a, d['geometry'], d['camera_calibration'])
     spatial={}
     if d.get('spatial_hypotheses'):
         from .temporal_occupancy import validate
@@ -304,6 +307,8 @@ def initialize(plan_path,out):
     hyp=dict(schema='scene_baseline.hypothesis.v1',actor=d['actor'],geometry_manifest_sha256=reference(gm)['sha256'],entities=entities,relations=d.get('relations',[]),tool_requests=[])
     write_json(p/'hypothesis.json',hyp);np.savez_compressed(p/'masks.npz',masks=np.array(masks),ids=np.array(ids));import_masks(gm,p/'hypothesis.json',p/'masks.npz',p/'masks')
     scene=dict(schema='scene_baseline.scene.v1',geometry_manifest=reference(gm),hypothesis=reference(p/'hypothesis.json'),masks_manifest=reference(p/'masks/manifest.json'),coordinate_frame='VGGT world',ground_normal=up.tolist(),entities=output,relations=d.get('relations',[]),stage='automatic_observation_initialization_requires_review',limitations=['single-view predicted geometry is not truth','hidden proportions and topology are explicit semantic priors','no inherited scene; optional source-bound agent image hypotheses are not measured hidden truth'])
+    if d.get('camera_calibration'):
+        scene['camera_calibration'] = d['camera_calibration']
     validate_scene(scene,n);write_json(p/'scene.json',scene);write_json(p/'initialization_provenance.json',dict(plan=reference(plan_path),source_geometry=reference(gm),observations=provenance,decisions=notes,inherited_scene=False,manual_pixel_coordinates=False,agent_image_hypotheses=d.get('spatial_hypotheses'),automatic_acceptance=False))
     print('INITIALIZED',p,flush=True);return p/'scene.json'
 

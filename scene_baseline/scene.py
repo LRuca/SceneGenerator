@@ -165,6 +165,9 @@ def initialize(manifest,hypothesis,masks_manifest,out):
 
 def load_scene(path):
     scene=read_json(path);m,a=load_bundle(verify(scene["geometry_manifest"]))
+    if scene.get("camera_calibration"):
+        from .camera_calibration import apply_calibration
+        a = apply_calibration(a, scene["geometry_manifest"], scene["camera_calibration"])
     if scene.get("camera_model"):
         from .structure_refinement import camera_arrays
         model=scene["camera_model"]

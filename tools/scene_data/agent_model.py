@@ -79,6 +79,12 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
             proposal['hinge_evidence_model']='shared_surface'
             result['initializer_policy']=dict(requested='joint_visibility',used='shared_surface',
                 reason='No numeric visibility pruning before agent inspection')
+        if not structure_hypotheses or structure['camera']['mode'] == 'estimated':
+            from scene_baseline.camera_calibration import calibrate_plan
+            calibrated = calibrate_plan(proposal, out/'camera_calibration')
+            result['camera_calibration'] = ref(out/'camera_calibration/report.json')
+            if calibrated is not None:
+                proposal['camera_calibration'] = calibrated
         write(out/'plan.json',proposal)
         source=initialize(out/'plan.json',out/'initial')
     except ValueError as exc:
