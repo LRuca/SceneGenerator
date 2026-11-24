@@ -97,7 +97,9 @@ def mask_crop(box, transform, width, height):
             min(width, int(np.ceil(right + padx))), min(height, int(np.ceil(bottom + pady))))
 
 
-def build_packet(source, masks_dir, entities, max_frames, out):
+def build_packet(source, masks_dir, entities, max_frames, out, refill=None):
+    """refill: {entity: {"candidates": [...], "frames": [...]}} limits crops to these
+    confirmed tracks and frames, for a second pass into a long gap between pose keys."""
     geometry = reference(source / "geometry/manifest.json")
     manifest, bundle = load_bundle(geometry["path"])
     rgb_path = verify(manifest["source_rgb"])
@@ -108,8 +110,11 @@ def build_packet(source, masks_dir, entities, max_frames, out):
     indices = bundle["frame_indices"]
     transforms = bundle["original_to_model"]
     _, height, width, _ = rgb.shape
-    reports, crops, overviews = [], [], {}
+    reports, crops, overviews, tracks = [], [], {}, {}
     paths = {path.parent.name: path for path in sorted(masks_dir.glob("*/manifest.json"))}
+    if refill:
+        entities = sorted(set(paths) & ({c.rsplit(":", 1)[0] for v in refill.values() for c in v["candidates"]}
+                                        | set(refill)))
     for entity in entities or sorted(paths):
         if entity not in paths:
             raise ValueError(f"No SAM manifest for {entity}")
@@ -126,19 +131,35 @@ def build_packet(source, masks_dir, entities, max_frames, out):
         reports.append(dict(entity_id=entity, query=report["query"], manifest=reference(path),
                             data=report["data"], candidate_ids=ids))
         for candidate_idx, (candidate, mask) in enumerate(zip(ids, masks), start=1):
+            tracks[candidate] = (len(reports), candidate_idx, mask)
+            if refill:
+                continue
             for frame, box in pick_frames(rgb, mask, indices, max_frames):
                 bbox = mask_crop(box, transforms[frame], width, height)
                 crop_id = f"crop_{len(reports):02d}_{candidate_idx:02d}_g{frame:03d}"
                 crops.append((frame, crop_id, bbox, entity, candidate))
                 overviews.setdefault(frame, []).append((crop_id, bbox))
+    for entity, item in sorted((refill or {}).items()):
+        for frame in item["frames"]:
+            for candidate in item["candidates"]:
+                report_idx, candidate_idx, mask = tracks[candidate]
+                if mask[frame].any():
+                    ys, xs = np.nonzero(mask[frame])
+                    box = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+                    bbox = mask_crop(box, transforms[frame], width, height)
+                    crop_id = f"crop_{report_idx:02d}_{candidate_idx:02d}_g{frame:03d}"
+                    crops.append((frame, crop_id, bbox, entity, candidate))
+                    overviews.setdefault(frame, []).append((crop_id, bbox))
+                    break
     if not reports:
         raise ValueError("No SAM entity manifests")
     if not crops:
         raise ValueError("No visible SAM candidate frames to annotate")
     # Full-frame views at both ends of the clip so support surfaces are traced
     # where the ground fit would otherwise be extrapolated.
-    for frame in (0, len(bundle["times_s"]) - 1):
-        overviews.setdefault(frame, [])
+    if not refill:
+        for frame in (0, len(bundle["times_s"]) - 1):
+            overviews.setdefault(frame, [])
 
     (out / "images").mkdir()
     images = {}
@@ -172,7 +193,13 @@ def build_packet(source, masks_dir, entities, max_frames, out):
                 source_wh=[width, height], geometry_wh=[bundle["depth"].shape[2], bundle["depth"].shape[1]])
 
 
-def request_annotations(packet, model, base_url, timeout, plan=None, feedback=None):
+REFILL = """This is a second pass. The entity candidates are already confirmed and are
+listed in context.confirmed. The earlier pass left a long stretch of frames without enough
+landmarks to orient the proxy. Return selections as an empty list and give the landmark
+observations on every crop, at least four per crop wherever visible. Contacts are optional."""
+
+
+def request_annotations(packet, model, base_url, timeout, plan=None, feedback=None, confirmed=None):
     candidates = [{k: item[k] for k in ("entity_id", "query", "candidate_ids")}
                   for item in packet["observations"]]
     context = dict(source_prompt=packet["source_prompt"], candidates=candidates)
@@ -185,6 +212,9 @@ def request_annotations(packet, model, base_url, timeout, plan=None, feedback=No
         system = PROMPT + "\n" + VOCABULARY
     if feedback:
         context["correction_from_review"] = feedback
+    if confirmed:
+        context["confirmed"] = confirmed
+        system = system + "\n" + REFILL
     parts = [text_part(context)]
     for image_id, view in packet["images"].items():
         fields = ("source_frame", "geometry_frame", "time_s", "image_wh", "entity_id", "candidate_id")
@@ -272,13 +302,16 @@ def normalize_observation(row, images, selected):
     return result
 
 
-def normalize(doc, packet):
+def normalize(doc, packet, fixed=None):
+    """fixed: selections already confirmed by an earlier pass; the reply's selections are ignored."""
     reports = {row["entity_id"]: row for row in packet["observations"]}
     images = packet["images"]
     selections, rejected, rows = {}, [], []
     owners = {c: item["entity_id"] for item in packet["observations"] for c in item["candidate_ids"]}
     claimed = set()
-    for row in doc["selections"]:
+    if fixed is not None:
+        selections = {row["entity_id"]: row for row in fixed}
+    for row in ([] if fixed is not None else doc["selections"]):
         try:
             entity, candidate = row["entity_id"], row["candidate_id"]
             report = reports[entity]
@@ -380,6 +413,8 @@ def main():
     parser.add_argument("--live", action="store_true", help="Send images to the specified VLM")
     parser.add_argument("--plan", type=Path, help="Scene plan with entity categories and support surfaces")
     parser.add_argument("--feedback", type=Path, help="Text file with one review correction")
+    parser.add_argument("--refill", type=Path, help="Compile report whose refill lists frames to annotate again")
+    parser.add_argument("--previous", type=Path, help="Annotations whose selections are kept and observations merged")
     args = parser.parse_args()
     if args.max_frames < 1:
         parser.error("--max-frames must be positive")
@@ -390,24 +425,46 @@ def main():
     entities = list(dict.fromkeys(args.entity)) if args.entity else None
     plan = read_json(args.plan) if args.plan else None
     feedback = inside(args.feedback).read_text().strip() if args.feedback else None
-    packet = build_packet(source, masks_dir, entities, args.max_frames, out)
+    if bool(args.refill) != bool(args.previous):
+        parser.error("--refill and --previous go together")
+    previous = read_json(args.previous) if args.previous else None
+    refill = None
+    if previous:
+        chosen = {row["entity_id"]: row.get("candidate_ids") or [row["candidate_id"]]
+                  for row in previous["selections"] if row.get("candidate_id")}
+        wanted = read_json(args.refill)["refill"]
+        refill = {e: dict(candidates=chosen[e], frames=frames) for e, frames in wanted.items() if e in chosen}
+        if not refill:
+            parser.error("Nothing to refill")
+    packet = build_packet(source, masks_dir, entities, args.max_frames, out, refill)
     write_json(out / "input.json", dict(**packet, instruction=PROMPT + ("\n" + VOCABULARY if plan else ""),
                                         requested_model=args.model, producer=reference(__file__),
-                                        plan=reference(args.plan) if plan else None, feedback=feedback))
+                                        plan=reference(args.plan) if plan else None, feedback=feedback,
+                                        refill=refill, previous=reference(args.previous) if previous else None))
     prepared = time.perf_counter()
     if not args.live:
         print(out / "input.json")
         return
-    raw = request_annotations(packet, args.model, args.base_url, args.timeout, plan, feedback)
+    confirmed = {e: v["candidates"] for e, v in refill.items()} if refill else None
+    raw = request_annotations(packet, args.model, args.base_url, args.timeout, plan, feedback, confirmed)
     received = time.perf_counter()
     write_json(out / "response.json", raw)
-    result = normalize(parse_response(raw), packet)
+    result = normalize(parse_response(raw), packet, previous["selections"] if previous else None)
     result.update(schema="scene_data.annotations.v1", input=reference(out / "input.json"),
                   response=reference(out / "response.json"), model=raw.get("model"),
                   origin="vlm", usage=raw.get("usage"),
                   timing_s=dict(prepare=prepared - start, completion=received - prepared),
                   annotation_scope="image_observations", verification="coordinate_contract_only")
     draw_review(packet, result, out)
+    if previous:
+        added = len(result["observations"])
+        keys = {tuple(r[k] for k in ("entity_id", "part_id", "kind", "source_frame")) for r in result["observations"]}
+        kept = [r for r in previous["observations"]
+                if tuple(r[k] for k in ("entity_id", "part_id", "kind", "source_frame")) not in keys]
+        result.update(observations=kept + result["observations"], refill_added=added,
+                      refill_frames={e: v["frames"] for e, v in refill.items()},
+                      rejected=previous.get("rejected", []) + result["rejected"],
+                      usage_previous=previous.get("usage"))
     write_json(out / "annotations.json", result)
     print(out / "annotations.json")
 

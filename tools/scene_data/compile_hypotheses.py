@@ -23,6 +23,8 @@ KEY_STEP = 4
 MAX_GAP = 2
 PHASE_PAD = 3
 MIN_AREA = 12
+KEY_GAP = 8          # longest run of visible frames a rigid pose may interpolate before 3-point keys are used
+REFILL_PER_ENTITY = 4
 
 
 def edges_box(mask, h, w):
@@ -128,10 +130,53 @@ def inside_box(point, mask_box, h, w, pad=.1):
     return x0 - dx <= u <= x1 + dx and y0 - dy <= v <= y1 + dy
 
 
-def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report):
+def complete_frames(entity, masks, others, seen, shown, extents):
+    """Frames whose mask is plausibly the whole silhouette: clear of the border, not touching
+    another modeled entity, no VLM extent for a hidden part and no sudden area drop."""
+    area = masks.sum(axis=(1, 2)).astype(float)
+    kernel = np.ones((5, 5), np.uint8)
+    out, reasons = [], {}
+    for t in np.flatnonzero(seen & shown):
+        nearby = area[max(0, t - 4):t + 5]
+        nearby = nearby[nearby > 0]
+        reason = None
+        if touches_border(masks[t]):
+            reason = "touches image border"
+        elif t in extents:
+            reason = "VLM extent marks a hidden part"
+        elif area[t] < .8 * np.median(nearby):
+            reason = "area drops below its neighbours"
+        else:
+            grown = cv2.dilate(masks[t].astype(np.uint8), kernel).astype(bool)
+            touching = [o for o, m in others.items() if (grown & m[t]).any()]
+            if touching:
+                reason = "touches " + ", ".join(sorted(touching))
+        if reason:
+            reasons[int(t)] = reason
+        else:
+            out.append(int(t))
+    return out, reasons
+
+
+def largest_gap(frames, shown):
+    """Longest run of visible frames without a key, with the key-free run bounds."""
+    best = (0, None)
+    for start, end in spans(shown):
+        inside_keys = [t for t in frames if start <= t <= end]
+        marks = [start - 1] + inside_keys + [end + 1]
+        if not inside_keys:
+            marks = [start - 1, end + 1]
+        for a, b in zip(marks[:-1], marks[1:]):
+            if b - a - 1 > best[0]:
+                best = (b - a - 1, (a + 1, b - 1))
+    return best
+
+
+def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report, complete=None):
     template = TEMPLATES[category]
     signs, measured = near_signs(rows, len(shown)) if template["sided_landmarks"] else ({}, {})
     report["near_sign_measured"] = {str(k): v for k, v in sorted(measured.items())}
+    pads = template.get("mask_pad", {})
     points, dropped = defaultdict(dict), []
     for row in rows:
         if row["kind"] != "landmark" or "geometry_point" not in row:
@@ -143,7 +188,8 @@ def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report):
             reason = "not a template landmark or side unresolved"
         elif not seen[t] or not shown[t]:
             reason = "frame without a visible mask"
-        elif not inside_box(row["geometry_point"], edges_box(masks[t], h, w), h, w):
+        elif not inside_box(row["geometry_point"], edges_box(masks[t], h, w), h, w,
+                            pads.get(row["part_id"].removesuffix("_near").removesuffix("_far"), .1)):
             reason = "point outside the confirmed mask box"
         uv = center_uv(row["geometry_point"], h, w)
         if reason is None and not all(0 <= c <= 1 for c in uv):
@@ -154,24 +200,73 @@ def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report):
             dropped.append(dict(frame=t, part_id=row["part_id"], reason=reason))
             continue
         points[t][tuple(local)] = dict(local=local, uv=uv, part=row["part_id"])
-    keys = []
-    for t in sorted(points):
+
+    def rank(t):
+        local = np.array([p["local"] for p in points[t].values()], float)
+        return int(np.linalg.matrix_rank(local - local.mean(0))) if len(local) > 1 else 0
+
+    def entry(t, sparse=False):
         chosen = list(points[t].values())
-        local = np.array([p["local"] for p in chosen], float)
-        if len(chosen) < 4 or np.linalg.matrix_rank(local - local.mean(0)) < 2:
-            dropped.append(dict(frame=t, part_id="*", reason=f"only {len(chosen)} usable or collinear points"))
-            continue
-        keys.append(dict(frame=int(t), points=[dict(local=p["local"], uv=p["uv"]) for p in chosen],
-                         evidence="VLM landmarks " + ", ".join(p["part"] for p in chosen)
-                                  + f" on geometry frame {t} inside the confirmed {entity} mask."))
-    report["rigid_keys"] = [k["frame"] for k in keys]
-    report["dropped_landmarks"] = dropped
+        item = dict(frame=int(t), points=[dict(local=p["local"], uv=p["uv"]) for p in chosen],
+                    evidence="VLM landmarks " + ", ".join(p["part"] for p in chosen)
+                             + f" on geometry frame {t} inside the confirmed {entity} mask.")
+        if sparse:
+            item["sparse"] = True
+        return item
+
+    # Graded evidence: four noncollinear points make a key; three noncollinear
+    # points become a key only inside a gap longer than KEY_GAP; every other
+    # annotated frame still constrains translation as an anchor.
+    strong = sorted(t for t in points if len(points[t]) >= 4 and rank(t) >= 2)
+    triples = sorted(t for t in points if len(points[t]) == 3 and rank(t) >= 2)
+    promoted = []
+    while True:
+        gap, bounds = largest_gap(strong + promoted, shown)
+        if gap <= KEY_GAP or bounds is None:
+            break
+        inside_gap = [t for t in triples if bounds[0] <= t <= bounds[1] and t not in promoted]
+        if not inside_gap:
+            break
+        middle = (bounds[0] + bounds[1]) / 2
+        promoted.append(min(inside_gap, key=lambda t: abs(t - middle)))
+    key_frames_ = sorted(strong + promoted)
+    keys = [entry(t, sparse=t in promoted) for t in key_frames_]
+    anchors = [entry(t) for t in sorted(points) if t not in key_frames_ and points[t]]
+    for t in sorted(points):
+        if t not in key_frames_:
+            dropped.append(dict(frame=int(t), part_id="*",
+                                reason=f"only {len(points[t])} usable or collinear points; kept as translation anchor"))
+    gap, bounds = largest_gap(key_frames_, shown)
+    report.update(rigid_keys=key_frames_, sparse_keys=sorted(promoted), anchor_frames=[a["frame"] for a in anchors],
+                  dropped_landmarks=dropped, max_key_gap=int(gap),
+                  max_key_gap_frames=list(bounds) if bounds else None)
     if not keys:
         return None, signs
     pose = dict(front_axis=template["front_axis"], size_ratio=list(template["size_ratio"]),
                 size_evidence=template["size_evidence"], keys=keys,
                 parts=[dict(id=p["id"], center=list(p["center"]), size=list(p["size"])) for p in template["parts"]])
+    if anchors:
+        pose["anchors"] = anchors
+    if template["grounded"]:
+        pose["upright"] = True
+    if complete:
+        pose.update(occupancy="per_frame", complete_frames=complete,
+                    complete_evidence="Compiler: mask clear of the image border and of other modeled entities, "
+                                      "no VLM hidden-extent box and no area drop against neighbouring frames.")
     return pose, signs
+
+
+def refill_frames(report, annotated, seen, shown):
+    """Unannotated observed frames spread through the longest key-free run, for one more VLM pass."""
+    gap, bounds = largest_gap(report.get("rigid_keys", []), shown)
+    if gap <= KEY_GAP or bounds is None:
+        return []
+    options = [t for t in range(bounds[0], bounds[1] + 1) if seen[t] and t not in annotated]
+    if not options:
+        return []
+    count = min(REFILL_PER_ENTITY, len(options))
+    targets = np.linspace(bounds[0], bounds[1], count + 2)[1:-1]
+    return sorted({int(min(options, key=lambda t: abs(t - x))) for x in targets})
 
 
 def support_layout(rows, plan, entity_ids, h, w):
@@ -307,11 +402,17 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out):
         rows[row["entity_id"]].append(row)
     report = dict(entities={}, skipped={})
     spatial, rigid, signs_by, bound = [], {}, {}, {}
+    all_masks = {entity: selected_masks(run, entity, selections[entity], (n, h, w))
+                 for entity in modeled if entity in selections}
+    annotated = defaultdict(set)
+    for row in annotations["observations"]:
+        annotated[row["entity_id"]].add(row["geometry_frame"])
+    refill = {}
     for entity in modeled:
         if entity not in selections:
             report["skipped"][entity] = "no confirmed SAM candidate"
             continue
-        masks = selected_masks(run, entity, selections[entity], (n, h, w))
+        masks = all_masks[entity]
         if len(selections[entity]) > 1:
             bound[entity] = masks
         seen, shown = visibility(masks)
@@ -341,11 +442,18 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out):
             item["unseen_intervals"] = intervals
         category = categories.get(entity)
         if category in TEMPLATES:
-            pose, signs = rigid_pose(entity, category, rows[entity], masks, seen, shown, h, w, entity_report)
+            others = {e: m for e, m in all_masks.items() if e != entity}
+            complete, partial = complete_frames(entity, masks, others, seen, shown, extents)
+            entity_report.update(complete_frames=complete, incomplete_frames={str(k): v for k, v in partial.items()})
+            pose, signs = rigid_pose(entity, category, rows[entity], masks, seen, shown, h, w, entity_report,
+                                     complete)
             signs_by[entity] = signs
             if pose:
                 item["rigid_pose"] = pose
                 rigid[entity] = (category, shown, frames)
+            wanted = refill_frames(entity_report, annotated[entity], seen, shown)
+            if wanted:
+                refill[entity] = wanted
         entity_report.update(keyframes=frames, unseen=[i["frames"] for i in intervals])
         report["entities"][entity] = entity_report
         spatial.append(item)
@@ -404,7 +512,7 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out):
                     selections={e: bound.get(e, selections[e][0]) for e in modeled if e in selections},
                     annotations=reference(annotations_path)))
     written["candidate_selection"] = "candidate_selection.json"
-    report.update(schema="scene_data.compile_report.v1", written=written, layout=surfaces,
+    report.update(schema="scene_data.compile_report.v1", written=written, layout=surfaces, refill=refill,
                   inputs=dict(run=str(run), annotations=reference(annotations_path), plan=reference(plan_path),
                               recipe=reference(recipe_path)), producer=reference(__file__))
     return out, report

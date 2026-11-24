@@ -92,6 +92,19 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
                 out / f"annotate_r{r}" / "annotations.json", "--plan", plan_dir / "plan.json",
                 "--recipe", model / "recipe.json", "--out", compiled)
     report = read_json(compiled / "report.json")
+    refill = None
+    if report.get("refill"):
+        # One more VLM pass into the longest stretch without pose keys, then compile again.
+        refill = report["refill"]
+        auto.module(f"annotate_r{r}_refill", "annotate", "--source-run", observe_run, "--out",
+                    out / f"annotate_r{r}_refill", "--plan", plan_dir / "plan.json", "--live",
+                    "--refill", compiled / "report.json", "--previous", out / f"annotate_r{r}" / "annotations.json")
+        auto.count(f"annotate_r{r}_refill", out / f"annotate_r{r}_refill" / "annotations.json")
+        compiled = out / f"compile_r{r}_refill"
+        auto.module(f"compile_r{r}_refill", "compile_hypotheses", "--source-run", run, "--annotations",
+                    out / f"annotate_r{r}_refill" / "annotations.json", "--plan", plan_dir / "plan.json",
+                    "--recipe", model / "recipe.json", "--out", compiled)
+        report = read_json(compiled / "report.json")
     flags = ["--resume", "--candidate-selection", compiled / "candidate_selection.json"]
     for kind in ("spatial", "structure", "interaction"):
         if kind in report["written"]:
@@ -104,6 +117,10 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
     return dict(round=r, model=str(model), status=result.get("status"), decision=review["decision"],
                 downgrades=review["downgrades"], selected=selected, compiled=report["written"],
                 rigid_keys={e: v.get("rigid_keys") for e, v in report["entities"].items()},
+                sparse_keys={e: v.get("sparse_keys") for e, v in report["entities"].items() if v.get("sparse_keys")},
+                complete_frames={e: len(v["complete_frames"]) for e, v in report["entities"].items()
+                                 if "complete_frames" in v},
+                refill=refill, compile=str(compiled),
                 skipped=report["skipped"], revision=decision.get("revision"),
                 control_prompt=decision.get("control_prompt"), analysis=decision.get("analysis"))
 

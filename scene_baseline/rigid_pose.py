@@ -14,8 +14,16 @@ def validate_pose(spec, shown):
         raise ValueError('Rigid front axis must be a signed local axis')
     if 'upright' in spec and type(spec['upright']) is not bool:
         raise ValueError('Upright guidance must be a boolean')
-    if spec.get('occupancy', 'completed') not in ('completed', 'fully_visible'):
-        raise ValueError('Rigid occupancy must be completed or fully_visible')
+    if spec.get('occupancy', 'completed') not in ('completed', 'fully_visible', 'per_frame'):
+        raise ValueError('Rigid occupancy must be completed, fully_visible or per_frame')
+    if spec.get('occupancy') == 'per_frame':
+        complete = spec.get('complete_frames')
+        if (not isinstance(complete, list) or complete != sorted(set(complete))
+                or any(type(t) is not int or not 0 <= t < len(shown) or not shown[t] for t in complete)
+                or not spec.get('complete_evidence')):
+            raise ValueError('Per-frame occupancy needs ordered visible complete frames and their evidence')
+    elif 'complete_frames' in spec:
+        raise ValueError('Complete frames are only read with per_frame occupancy')
     keys = spec.get('keys', [])
     frames = [key['frame'] for key in keys]
     if (not frames or frames != sorted(set(frames))
@@ -24,12 +32,28 @@ def validate_pose(spec, shown):
     for key in keys:
         local = np.asarray([p['local'] for p in key['points']], float)
         uv = np.asarray([p['uv'] for p in key['points']], float)
-        if (len(local) < 4 or local.shape != (len(local), 3) or uv.shape != (len(local), 2)
+        if 'sparse' in key and type(key['sparse']) is not bool:
+            raise ValueError('Sparse key flag must be a boolean')
+        if (len(local) < (3 if key.get('sparse') else 4) or local.shape != (len(local), 3)
+                or uv.shape != (len(local), 2)
                 or not np.isfinite(local).all() or not np.isfinite(uv).all()
                 or np.any(np.abs(local) > .5) or np.any((uv < 0) | (uv > 1))
                 or np.linalg.matrix_rank(local - local.mean(0)) < 2
                 or len(np.unique(local, axis=0)) != len(local) or not key.get('evidence')):
-            raise ValueError('Rigid pose key needs four distinct visible, noncollinear correspondences')
+            raise ValueError('Rigid pose key needs four (three when sparse) distinct visible, noncollinear correspondences')
+    anchors = spec.get('anchors', [])
+    anchor_frames = [anchor['frame'] for anchor in anchors]
+    if (anchor_frames != sorted(set(anchor_frames)) or set(anchor_frames) & set(frames)
+            or any(type(t) is not int or not 0 <= t < len(shown) or not shown[t] for t in anchor_frames)):
+        raise ValueError('Rigid anchors need ordered visible frames distinct from the keys')
+    for anchor in anchors:
+        local = np.asarray([p['local'] for p in anchor['points']], float)
+        uv = np.asarray([p['uv'] for p in anchor['points']], float)
+        if (not len(local) or local.shape != (len(local), 3) or uv.shape != (len(local), 2)
+                or not np.isfinite(local).all() or not np.isfinite(uv).all()
+                or np.any(np.abs(local) > .5) or np.any((uv < 0) | (uv > 1))
+                or len(np.unique(local, axis=0)) != len(local) or not anchor.get('evidence')):
+            raise ValueError('Rigid anchor needs distinct visible correspondences with evidence')
     if 'size_ratio' in spec:
         ratio = np.asarray(spec['size_ratio'], float)
         if ratio.shape != (3,) or not np.isfinite(ratio).all() or np.any(ratio <= 0) or not spec.get('size_evidence'):
@@ -44,6 +68,12 @@ def validate_pose(spec, shown):
         names.add(part['id'])
 
 
+def envelope_error(envelope, box, inside):
+    """Signed box error; with inside only a proxy smaller than the visible mask is penalised."""
+    error = envelope - box
+    return np.r_[np.maximum(error[:2], 0), np.minimum(error[2:], 0)] if inside else error
+
+
 def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
     """Landmarks resolve shape and orientation at sparse keys, then boxes follow translation."""
     import cv2
@@ -54,13 +84,27 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
     frames = np.array([key['frame'] for key in keys])
     camera = np.linalg.inv(a['c2w'])
     dense = np.zeros(len(shown), dtype=bool)
-    if spec.get('occupancy') == 'fully_visible' and mask is not None:
+    # per_frame: the compiler lists frames whose mask is the whole silhouette;
+    # the other visible frames only require the proxy to contain the visible mask.
+    per_frame = spec.get('occupancy') == 'per_frame'
+    contain = np.zeros(len(shown), dtype=bool)
+    listed = np.zeros(len(shown), dtype=bool)
+    if per_frame:
+        listed[spec['complete_frames']] = True
+    source_boxes = boxes
+    if spec.get('occupancy') in ('fully_visible', 'per_frame') and mask is not None:
         boxes = boxes.copy()
         for t in np.flatnonzero(shown):
             y, x = np.where(mask[t])
-            if len(x) and min(x.min(), y.min(), w-1-x.max(), h-1-y.max()) > 0:
+            if not len(x):
+                continue
+            inner = min(x.min(), y.min(), w-1-x.max(), h-1-y.max()) > 0
+            if inner and (listed[t] or not per_frame):
                 boxes[t] = np.r_[x.min(), y.min(), x.max(), y.max()]
                 dense[t] = True
+            elif per_frame:
+                boxes[t] = np.r_[x.min(), y.min(), x.max(), y.max()]
+                contain[t] = True
     up = rotation[:, 1]
     scene_scale = np.median(np.linalg.norm(centers[shown] - a['c2w'][shown, :3, 3], axis=1))
     local = [np.asarray([p['local'] for p in key['points']]) for key in keys]
@@ -79,22 +123,25 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
         uv = xyz @ a['K'][t].T
         return uv[:, :2] / np.maximum(xyz[:, 2:], 1e-6), xyz[:, 2]
 
+    sparse = np.array([bool(key.get('sparse')) for key in keys])
     candidates = []
     initial = []
-    for t, points, uv in zip(frames, local, pixels):
-        _, vectors, offsets = cv2.solvePnPGeneric(
-            np.ascontiguousarray(points * size0, dtype=float), np.ascontiguousarray(uv),
-            a['K'][t].astype(float), None, flags=cv2.SOLVEPNP_SQPNP)[:3]
+    for t, points, uv, few in zip(frames, local, pixels, sparse):
         options = [(centers[t], rotation)]
-        for vector, offset in zip(vectors, offsets):
-            root = a['c2w'][t, :3, :3] @ offset.ravel() + a['c2w'][t, :3, 3]
-            basis = a['c2w'][t, :3, :3] @ Rotation.from_rotvec(vector.ravel()).as_matrix()
-            if np.isfinite(root).all() and np.isfinite(basis).all():
-                options.append((root, basis))
-        if np.linalg.matrix_rank(points-points.mean(0)) == 2:
-            _, vectors, offsets = cv2.solvePnPGeneric(
-                np.ascontiguousarray(points * size0, dtype=float), np.ascontiguousarray(uv),
-                a['K'][t].astype(float), None, flags=cv2.SOLVEPNP_IPPE)[:3]
+        solvers = [cv2.SOLVEPNP_SQPNP]
+        if len(points) == 3:
+            # Three points admit up to four poses; all are kept and the envelope,
+            # upright guidance and temporal continuity choose between them.
+            solvers.append(cv2.SOLVEPNP_P3P)
+        elif np.linalg.matrix_rank(points-points.mean(0)) == 2:
+            solvers.append(cv2.SOLVEPNP_IPPE)
+        for solver in solvers:
+            try:
+                _, vectors, offsets = cv2.solvePnPGeneric(
+                    np.ascontiguousarray(points * size0, dtype=float), np.ascontiguousarray(uv),
+                    a['K'][t].astype(float), None, flags=solver)[:3]
+            except cv2.error:
+                continue
             for vector, offset in zip(vectors or (), offsets or ()):
                 root = a['c2w'][t, :3, :3] @ offset.ravel() + a['c2w'][t, :3, 3]
                 basis = a['c2w'][t, :3, :3] @ Rotation.from_rotvec(vector.ravel()).as_matrix()
@@ -106,6 +153,9 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
             errors = ((estimate-uv)/image_scale).ravel()
             behind = np.maximum(.01-depth/scene_scale, 0)
             cost = np.mean(errors**2) + np.sum(behind**2)
+            if few:
+                envelope = image((corners*size0) @ basis.T + root, t)[0]
+                cost += .5*np.mean(((np.r_[envelope.min(0), envelope.max(0)]-boxes[t])/image_scale)**2)
             if spec.get('upright'):
                 cost += .008*max(.65-up@basis[:, 1], 0)**2
                 cost += .004*(up@basis[:, 2])**2
@@ -155,7 +205,7 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
         for t, c, basis in zip(frames, roots, bases):
             uv, depth = image(offsets @ basis.T + c, t)
             envelope = np.r_[uv.min(0), uv.max(0)]
-            terms.extend(((envelope-boxes[t]) / image_scale * (.95 if dense[t] else .55),
+            terms.extend((envelope_error(envelope, boxes[t], contain[t]) / image_scale * (.95 if dense[t] else .55),
                           np.minimum(depth / scene_scale - .01, 0.)))
         if spec.get('upright'):
             upright = up @ bases
@@ -196,57 +246,87 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None):
         seed[span] += np.stack([np.interp(indices, ts, axis) for axis in delta.T], axis=1)
 
     offsets = np.einsum('nij,pj->npi', rotations, corners * shape)
-    weights = np.full(len(shown), .1)
-    weights[frames] = 1.5
     smooth = shown[:-2] & shown[1:-1] & shown[2:]
-    point_count = sum(len(points) for points in local)
-    # A complete silhouette is dense evidence for screen-space translation.
-    # It can override noisy offsets from sparse texture anchors or 3-D depth.
-    use_dense = dense.any()
-    world_smooth = 1.0 if use_dense else .5
-    envelope_weight = np.where(dense, 2., 1.)
-    landmark_weight = np.where(dense[frames], .22, 1.)
-    if use_dense:
-        weights[frames] = .5
+    anchors = spec.get('anchors', [])
+    anchor_frames = np.array([anchor['frame'] for anchor in anchors], dtype=int)
+    anchor_local = [np.asarray([p['local'] for p in anchor['points']]) for anchor in anchors]
+    anchor_pixels = [np.asarray([p['uv'] for p in anchor['points']]) * [w, h] - .5 for anchor in anchors]
 
-    def translation_residual(flat):
-        center = flat.reshape(-1, 3)
-        uv = project(offsets + center[:, None], a)
-        envelope = np.c_[uv.min(1), uv.max(1)]
-        error = np.c_[(envelope-boxes)/image_scale*envelope_weight[:, None],
-                      (center-seed)/scene_scale*weights[:, None]]
-        delta = np.diff(center, n=2, axis=0) / scene_scale
-        landmarks = [((image((points*shape)@basis.T + center[t], t)[0] - uv) / image_scale).ravel()
-                     for t, points, uv, basis in zip(frames, local, pixels, bases)]
-        terms = [(error*shown[:, None]).ravel(), (delta*smooth[:, None]*world_smooth).ravel()]
+    def track(dense, contain, boxes, held=None):
+        """Screen-space translation of every frame; held drops one key's landmarks for validation."""
+        use = [i for i in range(len(frames)) if i != held]
+        weights = np.full(len(shown), .1)
+        weights[frames[use]] = 1.5
+        # A complete silhouette is dense evidence for screen-space translation.
+        # It can override noisy offsets from sparse texture anchors or 3-D depth.
+        use_dense = dense.any()
+        world_smooth = 1.0 if use_dense else .5
+        envelope_weight = np.where(dense, 2., 1.)
+        landmark_weight = np.where(dense[frames], .22, 1.)
         if use_dense:
-            observed = dense[:-2] & dense[1:-1] & dense[2:]
-            screen_error = (envelope[:, :2]+envelope[:, 2:]-boxes[:, :2]-boxes[:, 2:])/(2*image_scale)
-            terms.append((np.diff(screen_error, n=2, axis=0)*observed[:, None]*2.).ravel())
-        return np.concatenate(terms + [error*weight for error, weight in zip(landmarks, landmark_weight)])
+            weights[frames[use]] = .5
 
-    stable_rows = len(shown)*7+max(0, len(shown)-2)*3
-    extra = max(0, len(shown)-2)*2 if use_dense else 0
-    sparsity = lil_matrix((stable_rows+extra+2*point_count, len(shown)*3), dtype=int)
-    sparsity[:stable_rows] = _sparsity(len(shown), 0, 3, 7)
-    for i in range(extra//2):
-        sparsity[stable_rows+2*i:stable_rows+2*i+2, 3*i:3*i+9] = 1
-    start = stable_rows+extra
-    for t, points in zip(frames, local):
-        stop = start+2*len(points)
-        sparsity[start:stop, 3*t:3*t+3] = 1
-        start = stop
-    tracking = least_squares(translation_residual, seed.ravel(),
-                             jac_sparsity=sparsity.tocsr(),
-                             max_nfev=45, loss='soft_l1', f_scale=.025)
-    result = tracking.x.reshape(-1, 3)
-    errors = [float(np.sqrt(np.mean((image((p*shape)@r.T + result[t], t)[0]-uv)**2)))
-              for t, p, uv, r in zip(frames, local, pixels, bases)]
+        def translation_residual(flat):
+            center = flat.reshape(-1, 3)
+            uv = project(offsets + center[:, None], a)
+            envelope = np.c_[uv.min(1), uv.max(1)]
+            screen = (envelope-boxes)/image_scale
+            inside = np.c_[np.maximum(screen[:, :2], 0), np.minimum(screen[:, 2:], 0)]
+            screen = np.where(contain[:, None], inside, screen)
+            error = np.c_[screen*envelope_weight[:, None], (center-seed)/scene_scale*weights[:, None]]
+            delta = np.diff(center, n=2, axis=0) / scene_scale
+            landmarks = [((image((local[i]*shape)@bases[i].T + center[frames[i]], frames[i])[0] - pixels[i])
+                          / image_scale).ravel() * landmark_weight[i] for i in use]
+            landmarks += [((image((points*shape)@rotations[t].T + center[t], t)[0] - uv) / image_scale).ravel()
+                          * (.22 if dense[t] else .6) for t, points, uv in zip(anchor_frames, anchor_local, anchor_pixels)]
+            terms = [(error*shown[:, None]).ravel(), (delta*smooth[:, None]*world_smooth).ravel()]
+            if use_dense:
+                observed = dense[:-2] & dense[1:-1] & dense[2:]
+                screen_error = (envelope[:, :2]+envelope[:, 2:]-boxes[:, :2]-boxes[:, 2:])/(2*image_scale)
+                terms.append((np.diff(screen_error, n=2, axis=0)*observed[:, None]*2.).ravel())
+            return np.concatenate(terms + landmarks)
+
+        stable_rows = len(shown)*7+max(0, len(shown)-2)*3
+        extra = max(0, len(shown)-2)*2 if use_dense else 0
+        rows = [(frames[i], len(local[i])) for i in use] + [(t, len(p)) for t, p in zip(anchor_frames, anchor_local)]
+        sparsity = lil_matrix((stable_rows+extra+2*sum(n for _, n in rows), len(shown)*3), dtype=int)
+        sparsity[:stable_rows] = _sparsity(len(shown), 0, 3, 7)
+        for i in range(extra//2):
+            sparsity[stable_rows+2*i:stable_rows+2*i+2, 3*i:3*i+9] = 1
+        start = stable_rows+extra
+        for t, count in rows:
+            stop = start+2*count
+            sparsity[start:stop, 3*t:3*t+3] = 1
+            start = stop
+        tracking = least_squares(translation_residual, seed.ravel(), jac_sparsity=sparsity.tocsr(),
+                                 max_nfev=45, loss='soft_l1', f_scale=.025)
+        return tracking.x.reshape(-1, 3), tracking.nfev
+
+    def key_error(result, i):
+        t = frames[i]
+        return float(np.sqrt(np.mean((image((local[i]*shape)@bases[i].T + result[t], t)[0]-pixels[i])**2)))
+
+    selection = None
+    if per_frame and dense.any() and len(frames) >= 3:
+        # Choose between complete-silhouette tracking and the plain envelope by
+        # leave-one-key-out landmark reprojection: only source annotations are used.
+        options = dict(per_frame=(dense, contain, boxes),
+                       envelope=(np.zeros_like(dense), np.zeros_like(contain), source_boxes))
+        scores = {name: [key_error(track(*option, held=i)[0], i) for i in range(len(frames))]
+                  for name, option in options.items()}
+        chosen = 'per_frame' if np.median(scores['per_frame']) <= np.median(scores['envelope']) else 'envelope'
+        selection = dict(chosen=chosen, policy='median leave-one-key-out landmark reprojection px',
+                         held_out_px={k: [round(v, 2) for v in vals] for k, vals in scores.items()})
+        dense, contain, boxes = options[chosen]
+    result, nfev = track(dense, contain, boxes)
+    errors = [key_error(result, i) for i in range(len(frames))]
     return result, shape, rotations, dict(
         policy='shared rigid dimensions, full envelope and visible landmark reprojection, visible-span SO(3) interpolation',
         keyframes=frames.tolist(), key_rms_px=errors, evaluations=fit.nfev,
         orientation_source=orientation_source.tolist(), front_axis=spec.get('front_axis'),
         source_points_uv={str(key['frame']): [point['uv'] for point in key['points']] for key in keys},
-        translation_evaluations=tracking.nfev, complete_mask_frames=np.flatnonzero(dense).tolist(),
+        translation_evaluations=nfev, complete_mask_frames=np.flatnonzero(dense).tolist(),
+        contained_mask_frames=np.flatnonzero(contain).tolist(), occupancy_selection=selection,
+        sparse_keyframes=frames[sparse].tolist(), anchor_frames=anchor_frames.tolist(),
         unkeyed_visible_spans=[int(span.start) for span in visible_spans(shown)
                                if not np.any((frames >= span.start) & (frames < span.stop))])

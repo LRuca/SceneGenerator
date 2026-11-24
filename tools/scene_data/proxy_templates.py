@@ -32,6 +32,9 @@ BICYCLE_RIDER = dict(
                    handlebar=[.22, -.015, 0], rider_hip=[-.19, .155, 0]),
     sided_contacts={},
     contacts=dict(leading_wheel="leading_wheel_volume", trailing_wheel="trailing_wheel_volume"),
+    # Thin spokes and tires are often left out of the instance mask, so hub
+    # points are accepted a little further outside the mask box.
+    mask_pad=dict(leading_hub=.35, trailing_hub=.35),
     grounded=False)
 
 TEMPLATES = dict(vehicle=VEHICLE, bicycle_rider=BICYCLE_RIDER)
