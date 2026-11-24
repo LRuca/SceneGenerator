@@ -286,6 +286,23 @@ auto_report 会记录各阶段耗时、token、commit，以及 `human_interventi
 - `rigid_pose` 中 `unkeyed_visible_spans` 为 int64，JSON 写不出：改为 int。
 - 道路 support 只覆盖中段帧：首帧和末帧的全帧视图一律加入，多边形要求画到图像边界。
 
+**第二阶段（2133a00）：逐帧完整性、分级关键帧、缺口补标**
+
+- **逐帧轮廓完整性**：在 compile 的 `complete_frames()` 中判定。以下几类帧不计为完整帧：碰到图像边界；VLM 给了 extent 标注；面积小于邻域中位数的 0.8 倍；掩码膨胀 5px 后接触到其他实体。
+  - 对应的 rigid_pose 设置为 `occupancy='per_frame'`。完整帧使用双侧轮廓约束；不完整帧只要求投影包住可见掩码，允许投影比掩码大。
+  - fit 内部会用留一关键帧的地标中位误差，在 `per_frame` 和 `envelope` 两者间自动选择，结果写入 `report.occupancy_selection`。这一步不使用 audit 数据。
+- **关键帧分级**：
+  - 地标 ≥4 点的帧作为强 key，用 PnP 求解。
+  - 最大关键帧缺口 > `KEY_GAP=8` 时，优先把靠近缺口中点的 3 点帧升级为 `sparse` key，用 P3P 求出多个解，再用包络代价消歧。
+  - 只有 1–2 点的帧作为 `anchors`，只参与平移残差。
+  - grounded 模板自动加上 `upright`。
+- **模板**：bicycle 的 leading_hub 和 trailing_hub 的 `mask_pad` 放宽到 0.35，因为轮心常落在细辐条区域、在掩码框之外。
+- **缺口补标**：compile 在 `report.refill` 中列出仍处于缺口的帧，每个实体最多 4 帧。run_auto 随后调用 `annotate --refill --previous`，沿用上一轮的 selection，只针对这些帧追加标注，再进入 `compile_rN_refill`。
+- **实测**：
+  - SUV 首轮 accept。按诊断评分，IoU 0.807，留出轮心误差 19.9px，均优于手工 model_ba（0.786 / 29.8px）。
+  - BMX 关键帧从 3 个增加到 10 个，但结论仍是 skip。剩余问题是俯仰没有表达出来，以及遮挡段缺少强 key。
+  - 环岛：碰边红车 15 帧均正确判为不完整；但红车只标到车顶单点，无法判侧、无刚体 key，末帧落位偏入画内；环岛岛体仍未建模。
+
 **边界**
 - revise 只能重标，不能修改拟合方式。
 - person/generic 没有刚体位姿和交互。

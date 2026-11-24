@@ -107,6 +107,12 @@ stdin or the environment, never a file), `HTTP(S)_PROXY` to reach Venus,
 wrapper is `$GAFU/conda/cache/scene-vlm-tmp/auto.sh SOURCE_RUN NAME`; set
 `GPU=` to pick devices.
 
+Second stage (2133a00):
+- **Per-frame silhouette completeness.** `complete_frames()` in compile marks a frame as complete unless it touches the image border, carries a VLM extent, has an area below 0.8 of the local median, or touches another entity's mask after a 5px dilation. Rigid pose uses `occupancy='per_frame'`: complete frames get the two-sided silhouette term, and the other frames only require the projection to contain the visible mask. Leave-one-key-out landmark error picks `per_frame` or `envelope` inside the fit and records the choice in `report.occupancy_selection`. No audit data is used.
+- **Graded keys.** Frames with 4 or more points are strong PnP keys. When the largest key gap exceeds `KEY_GAP=8`, 3-point frames are promoted to `sparse` keys, solved with P3P and disambiguated by the envelope cost. Frames with 1–2 points become translation-only `anchors`. Grounded templates are `upright`.
+- **Templates.** The bicycle hubs use a `mask_pad` of 0.35.
+- **Gap refill.** `report.refill` lists the gap frames, at most 4 per entity. `run_auto` then runs `annotate --refill --previous` and `compile_rN_refill` before the fit.
+
 Known limits: a revise can only re-annotate; it cannot change the fit.
 person/generic have no rigid pose and no interaction. No `occludes` relation
 is produced. Background structures other than support terrain are not
