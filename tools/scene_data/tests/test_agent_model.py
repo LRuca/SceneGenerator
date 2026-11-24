@@ -31,7 +31,12 @@ class AgentModelTests(unittest.TestCase):
             def components(scene,out):save(Path(out),{'summary':{'head':{'iou':0}}})
             def run(*args):
                 (root/'render').mkdir();(root/'render/identity.mp4').write_bytes(b'fixture')
-            with patch('runner.plan',return_value={'entities':[],'hinge_evidence_model':'joint_visibility'}), \
+            def calibrate(proposal, out):
+                save(out/'report.json', {'selected':'rotation'})
+                save(out/'camera.json', {'schema':'test calibration artifact'})
+                return {'path':str(out/'camera.json'), 'sha256':'fixture'}
+            with patch('scene_baseline.camera_calibration.calibrate_plan', side_effect=calibrate), \
+                 patch('runner.plan',return_value={'entities':[],'hinge_evidence_model':'joint_visibility'}), \
                  patch('scene_baseline.initialize_v21.initialize',side_effect=initialize), \
                  patch('scene_baseline.scene.load_scene',return_value=(scene,None,None)), \
                  patch('scene_baseline.fit_scene_v21.fit',side_effect=fit) as fitted, \
@@ -44,7 +49,9 @@ class AgentModelTests(unittest.TestCase):
             result=json.loads((root/'result.json').read_text())
             self.assertEqual(result['status'],'agent_review_required')
             self.assertFalse((root/'acceptance.json').exists())
-            self.assertEqual(json.loads((root/'plan.json').read_text())['hinge_evidence_model'],'shared_surface')
+            plan = json.loads((root/'plan.json').read_text())
+            self.assertEqual(plan['hinge_evidence_model'], 'shared_surface')
+            self.assertEqual(plan['camera_calibration']['path'], str(root/'camera_calibration/camera.json'))
 
     def test_unconstructable_observation_is_agent_handoff_without_a_fit(self):
         with tempfile.TemporaryDirectory() as folder:
