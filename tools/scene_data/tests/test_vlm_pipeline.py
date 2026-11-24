@@ -64,6 +64,9 @@ class PlanTests(unittest.TestCase):
         self.assertIsInstance(recipe["source_duration_s"], int)
         self.assertEqual(recipe["scene_plan"]["entities"], [])
         self.assertEqual(recipe["observations"], plan_scene.observations(plan))
+        fallbacks = recipe["observations"][0]["fallback_queries"]
+        self.assertIn("car", fallbacks)
+        self.assertNotIn(plan["entities"][0]["query"], fallbacks)
 
 
 def synthetic_run(root):

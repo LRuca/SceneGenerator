@@ -144,8 +144,18 @@ def normalize(doc, source_prompt, allowed_frames, frame_count):
                 query_frames_offered=allowed_frames, rejected=rejected)
 
 
+# Short category nouns retried by the segmenter only when the planned query finds nothing.
+GENERIC_QUERIES = {"vehicle": "car", "bicycle_rider": "bicycle and rider", "person": "person"}
+
+
+def fallback_queries(entity):
+    rows = [entity["label"], GENERIC_QUERIES.get(entity["category"])]
+    return [q for q in dict.fromkeys(rows) if q and q != entity["query"]]
+
+
 def observations(plan):
     return [dict(id=e["id"], label=e["label"], query=e["query"], query_frame=e["query_frame"],
+                 fallback_queries=fallback_queries(e),
                  role="actor" if e["role"] == "primary" else "prop", motion="rigid_dynamic", kind="box")
             for e in plan["entities"]]
 
