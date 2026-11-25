@@ -89,6 +89,39 @@ def station_direction(entity, forward):
     return 1 if np.median(votes) > 0 else -1
 
 
+def order_source_crossings(event, entities, up):
+    """Order overlapping source windows using the observed travel direction."""
+    crossings = event["crossings"]
+    if (not event.get("source_candidate") or len(crossings) < 2
+            or event["side"] not in ("near", "far") or event["axis"][-1] == "y"):
+        return
+    actor, obstacle = (entities[event[key]] for key in ("subject", "object"))
+    state = actor.get("deformation", {})
+    stations = state.get("landmarks", {})
+    names = [row.get("landmark") for row in crossings]
+    if "controls" not in state or not all(name in stations for name in names):
+        return
+    vector = np.asarray(obstacle["entity_to_world"][0])[:3, "xyz".index(event["axis"][-1])].copy()
+    vector -= (vector @ up)*up
+    if event["axis"].startswith("-"):
+        vector *= -1
+    if np.linalg.norm(vector) <= 1e-6:
+        return
+    direction = station_direction(actor, vector)
+    if direction is None:
+        return
+    ordered = sorted(crossings, key=lambda row: -direction*stations[row["landmark"]]["station"])
+    earliest = -np.inf
+    for row in ordered:
+        if row.get("side_only"):
+            continue
+        start, end = row["frames"]
+        earliest = max(earliest+.01, start)
+        if earliest >= end:
+            return
+    event["crossings"] = ordered
+
+
 def compatible_crossings(gates, stations, sign):
     """Find a consistent subset under gate order and front-to-rear station order."""
     ranked, side_only = [], {}
@@ -255,6 +288,9 @@ def shared_route(scene, events, diagnostics=None, *, relations=()):
 def bind_interactions(document, scene, arrays, tracks, *, use_shared_route=True, bindings=None):
     mapping, report = bindings if bindings is not None else bind_members(scene, arrays, tracks)
     route_diagnostics = []
+    entities = {entity["id"]: entity for entity in scene["entities"]}
+    up = np.asarray(scene.get("ground_normal", [0, 1, 0]), dtype=float)
+    up /= np.linalg.norm(up)
     result = deepcopy(document)
     for group in result["groups"]:
         candidates = []
@@ -278,6 +314,7 @@ def bind_interactions(document, scene, arrays, tracks, *, use_shared_route=True,
                     if part is None:
                         continue
                     event["object_part"] = part
+                order_source_crossings(event, entities, up)
                 candidates.append((phase, event))
             phase.pop("passage_events", None)
         source_choices = defaultdict(list)

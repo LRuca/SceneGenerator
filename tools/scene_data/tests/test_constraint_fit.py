@@ -5,7 +5,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from scene_baseline.camera_calibration import guard_local_poses
-from tools.scene_data.bind_scene_parts import compatible_crossings, shared_route, station_direction
+from tools.scene_data.bind_scene_parts import compatible_crossings, order_source_crossings, shared_route, station_direction
 from tools.scene_data.compile_hypotheses import human_spatial
 from tools.scene_data.observation_timeline import compile_transitions
 
@@ -110,6 +110,16 @@ class ConstraintFitTest(unittest.TestCase):
         phases, _ = shared_route(scene, events)
         self.assertEqual(phases[0]["passage_events"][0]["station_sign"], -1)
         self.assertEqual(station_direction(actor, np.array([-1., 0., 0.])), 1)
+
+    def test_overlapping_source_windows_follow_observed_body_station_order(self):
+        actor = dict(id="actor", renderable=[True]*5, entity_to_world=[np.eye(4).tolist()]*5,
+                     deformation=dict(controls=[[[1, 0, 0], [0, 0, 0]]]*5,
+                                      landmarks={"front": {"station": 0.}, "rear": {"station": 1.}}))
+        obstacle = dict(entity_to_world=[np.eye(4).tolist()])
+        event = dict(subject="actor", object="row", axis="x", side="near", source_candidate=True,
+                     crossings=[dict(landmark="rear", frames=[1, 4]), dict(landmark="front", frames=[1, 4])])
+        order_source_crossings(event, {"actor": actor, "row": obstacle}, np.array([0., 1., 0.]))
+        self.assertEqual([row["landmark"] for row in event["crossings"]], ["front", "rear"])
 
     def test_conflicting_timing_drops_only_the_weak_witness(self):
         gates = [dict(object_part="a", crossings=[dict(landmark="tip", frames=[5, 7], witness_strength=1),
