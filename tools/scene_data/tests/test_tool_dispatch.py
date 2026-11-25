@@ -21,8 +21,9 @@ class DispatchTests(unittest.TestCase):
     def test_spline_uses_box_carrier_and_keeps_a_holdout(self):
         self.dispatch.doc["representations"] = [
             dict(entity="body", representation="spline", evidence="The visible centerline bends.",
-                 section_width=.2,
-                 samples=[dict(frame=t, axis=[[.15, .4], [.3, .5], [.5, .52], [.75, .4]])
+                 section_width=.2, landmarks=[dict(id="front", station=.2, span=[0, .4])],
+                 samples=[dict(frame=t, axis=[[.15, .4], [.3, .5], [.5, .52], [.75, .4]],
+                               tracks={"front": [.3, .5]})
                           for t in (0, 2, 4, 6, 7)])]
         elements = [dict(id="body", kind="box", rigid_pose={})]
         self.assertEqual(self.dispatch.apply_representations(elements, {"body": self.mask}), {"body"})
@@ -30,6 +31,8 @@ class DispatchTests(unittest.TestCase):
         spec = elements[0]["axis_bend"]
         validate_hypothesis(spec, np.ones(8, bool))
         self.assertEqual({k["frame"] for k in spec["keys"]} | {k["frame"] for k in spec["review_keys"]}, {0, 2, 4, 6})
+        self.assertTrue(all(key["landmarks"] == ["front"] for key in spec["track_keys"]))
+        self.assertNotIn(spec["review_keys"][0]["frame"], [key["frame"] for key in spec["track_keys"]])
 
     def test_assembly_reuses_existing_rigid_contract(self):
         axes = [[-.4, -.1, 0.], [-.4, .1, 0.], [.4, .1, 0.], [.4, -.1, 0.]]

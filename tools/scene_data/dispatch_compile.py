@@ -31,6 +31,7 @@ class Dispatch:
         self.wh = np.array(model_hw[::-1])
         self.report = {"applied": {}, "unresolved": {}}
         self.doc, self.frames = {}, set()
+        self.spline_landmarks = {}
         if path:
             self.doc = read_json(path)
             packet = read_json(verify(self.doc["input"]))
@@ -77,7 +78,14 @@ class Dispatch:
         width = vector([row.get("section_width")], 1, 1e-5, .999)
         if width is None:
             return None
-        keys = {}
+        keys, tracks, landmarks = {}, {}, {}
+        for part in rows(row.get("landmarks"), 12):
+            name = part.get("id")
+            station = vector([part.get("station")], 1, 0, 1)
+            span = vector(part.get("span"), 2, 0, 1)
+            if (isinstance(name, str) and name and station is not None and span is not None
+                    and span[0] < span[1] and span[0] <= station[0] <= span[1]):
+                landmarks[name] = dict(station=float(station[0]), span=span.tolist(), evidence=evidence(row))
         for sample in rows(row.get("samples"), 16):
             t = sample.get("frame")
             pts = self.points(t, sample.get("axis"), 4, 10)
@@ -86,13 +94,28 @@ class Dispatch:
                     or not self.near_mask(pts, mask[t]) or np.any(np.linalg.norm(np.diff(pts, axis=0), axis=1) < 1e-6)):
                 continue
             keys[t] = dict(frame=t, axis=pts.tolist(), visible_span=span.tolist(), evidence=evidence(row))
+            seen = sample.get("tracks")
+            if isinstance(seen, dict):
+                track_points = {}
+                for name in sorted(landmarks, key=lambda name: landmarks[name]["station"]):
+                    station = landmarks[name]["station"]
+                    if station in track_points or not span[0] <= station <= span[1]:
+                        continue
+                    uv = self.point(t, seen.get(name))
+                    if uv is not None and self.near_mask(uv[None], mask[t]):
+                        track_points[station] = (name, uv.tolist())
+                if track_points:
+                    names, pixels = zip(*track_points.values())
+                    tracks[t] = dict(frame=t, landmarks=list(names), points=list(pixels), evidence=evidence(row))
         if len(keys) < 3:
             return None
         ordered = [keys[t] for t in sorted(keys)]
         review = ordered[len(ordered) // 2]
         plane = "ground" if row.get("plane") == "ground" else "view"
         return dict(model="spline", plane=plane, section_width=float(width[0]), keys=[k for k in ordered if k != review],
-                    review_keys=[review], length_mode="fixed", evidence=evidence(row),
+                    review_keys=[review], landmarks=landmarks,
+                    track_keys=[tracks[t] for t in sorted(tracks) if t != review["frame"]],
+                    length_mode="fixed", evidence=evidence(row),
                     expected_change="The body follows its observed curved centerline.")
 
     def assembly(self, row, mask, shown):
@@ -157,6 +180,7 @@ class Dispatch:
                 if spec:
                     item.pop("rigid_pose", None)
                     item["axis_bend"] = spec
+                    self.spline_landmarks[eid] = set(spec["landmarks"])
                     bent.add(eid)
             else:
                 spec = self.assembly(row, masks[eid], shown)
@@ -257,6 +281,11 @@ class Dispatch:
                     matches.sort(reverse=True)
                     if matches and matches[0][0] > .5 and (len(matches) == 1 or matches[0][0] - matches[1][0] > .15):
                         endpoints[k] = matches[0][1]
+            for endpoint, eid, fk in (("subject", front, "front_landmark"), ("object", back, "back_landmark")):
+                value = row.get(fk)
+                if isinstance(value, str) and value in self.spline_landmarks.get(eid, ()):
+                    endpoints[endpoint + "_part"] = "occupancy"
+                    endpoints[endpoint + "_landmark"] = value
             key = t, front, back, endpoints.get("subject_part"), endpoints.get("object_part")
             observed[key] = dict(kind="occludes", basis="observed", subject=front, object=back,
                                  evidence_frames=[t], source_regions=[dict(frame=t, polygon=points.tolist())],

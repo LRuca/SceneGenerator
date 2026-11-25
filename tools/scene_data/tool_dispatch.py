@@ -22,12 +22,17 @@ fractions of the full source image, not a crop. Do not use guessed hidden positi
 
 representations rows:
 - {entity, representation:"spline", evidence, section_width, samples:[
-  {frame, axis:[[x,y],...], visible_span:[start,end]}], plane:"ground"|"view"} when the object's lengthwise
+  {frame, axis:[[x,y],...], visible_span:[start,end], tracks:{landmark_id:[x,y]}}],
+  landmarks:[{id,station,span:[start,end]}], plane:"ground"|"view"} when the object's lengthwise
   body bends and the bend matters to the event. Trace 4–8 distinct ordered points
   along its visible centerline, consistently from the same physical end. Give a
   visible cross-section width as a fraction of image width. Use plane ground
   only when the body path stays near an observed planar support. Use at least three
   different frames and give the visible interval along the body from 0 to 1.
+  For parts with independent motion or occlusion, also name stable body landmarks,
+  their fixed fractions (station) along the complete axis and small neighboring
+  spans. Per frame, mark only visible landmark centers in tracks. A part that is
+  out of frame or hidden retains its station but has no image coordinate.
 - {entity, representation:"assembly", evidence, proportions:[length,height,depth],
   parts:[{id,center:[x,y,z],size:[x,y,z]}], landmarks:[
   {id,local:[x,y,z]}], samples:[{frame,points:{landmark_id:[x,y]}}]} when a rigid
@@ -36,10 +41,12 @@ representations rows:
   physical landmarks in at least three frames, four noncollinear points per pose
   when possible. Keep gaps empty. Existing templates remain the default.
 
-occlusions: [{frame,front,back,polygon:[[x,y],...], evidence}], a tight visible
+occlusions: [{frame,front,back,polygon:[[x,y],...], front_landmark, back_landmark, evidence}], a tight visible
 PATCH of the front object where it clearly hides the back object. Do not provide
 a polygon for mere adjacency or entire objects. Use part IDs in front_part and
-back_part only if listed as available in context. Use an explicit patch rather
+back_part only if listed as available in context. For a spline landmark, use
+front_landmark or back_landmark to name the affected part of its curved body.
+Use an explicit patch rather
 than guessing which repeated member crosses an object.
 
 axes: [{entity, frame, from_part, to_part, points:[[x,y],[x,y]],
