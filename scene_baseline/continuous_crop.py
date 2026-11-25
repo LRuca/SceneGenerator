@@ -13,6 +13,18 @@ def edge_coordinates(points, edge):
     return 1. - value if reverse else value
 
 
+def visible_crop(mask, edge, source_extent):
+    """Read contact and inward extent from the actually visible fragment."""
+    dimension = mask.shape[1-EDGES[edge][0]]
+    pixels = np.argwhere(mask)[:, ::-1]
+    if not len(pixels):
+        return None, False
+    inward = edge_coordinates((pixels+.5)/mask.shape[::-1], edge)
+    extent = float(np.quantile(inward, .98))
+    tolerance = max(.04, .20*source_extent)
+    return extent, bool(inward.min() <= 2/dimension and abs(extent-source_extent) <= tolerance)
+
+
 def crop_spans(masks):
     """Find sustained, directional edge contact in a positive instance track."""
     height, width = masks.shape[1:]

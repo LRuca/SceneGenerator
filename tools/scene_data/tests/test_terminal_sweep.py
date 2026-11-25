@@ -3,8 +3,9 @@ import unittest
 import numpy as np
 import torch
 
+from scene_baseline.geometry import box_matrix, part_mesh
 from scene_baseline.spline_joint import sampling_basis, swept_vertices
-from scene_baseline.terminal_sweep import choose_profiles, observed_success, tip_target
+from scene_baseline.terminal_sweep import choose_profiles, observed_success, silhouette_cost, tip_target
 
 
 class TerminalSweepTests(unittest.TestCase):
@@ -41,6 +42,20 @@ class TerminalSweepTests(unittest.TestCase):
         self.assertEqual(choose_profiles(rows, 1.), [0, 0, 0])
         rows[1][2][1] = -1.
         self.assertEqual(choose_profiles(rows, 1.), [0, 1, 0])
+
+    def test_crop_cost_accounts_for_the_scene_occluder(self):
+        intrinsics = np.array([[100., 0, 80], [0, 100., 45], [0, 0, 1.]])
+        bundle = dict(K=intrinsics[None], c2w=np.eye(4)[None], depth=np.ones((1, 90, 160)))
+        actor = dict(kind='box', canonical_to_world=box_matrix([-2.2, 0, 3.], [1.2, .8, .2]))
+        blocker = dict(kind='box', canonical_to_world=box_matrix([-1.1, 0, 2.], [.4, 1., .1]))
+        vertices, faces, _ = part_mesh(actor)
+        mask = np.zeros((90, 160), bool)
+        mask[30:59, :13] = True
+        options = np.ones(1, bool)
+        _, bare = silhouette_cost(vertices[None], faces, bundle, 0, mask, 'left', .075, [], options)
+        _, shown = silhouette_cost(vertices[None], faces, bundle, 0, mask, 'left', .075, [blocker], options)
+        self.assertFalse(bare[0])
+        self.assertTrue(shown[0])
 
     def test_replay_audit_rejects_wrong_order_and_preserves_prior_crop(self):
         events = [dict(kind='occludes', event={'enforce_local_order': True},

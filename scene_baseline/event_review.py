@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 import torch
 
-from .continuous_crop import EDGES, edge_coordinates, projected_edges
+from .continuous_crop import EDGES, projected_edges, visible_crop
 from .finite_barrier import annotate_span, sampled_penetration
 from .geometry import part_mesh, render_parts, scene_parts
 from .passage_events import crossing_report, observed_events
@@ -333,22 +333,16 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
                 t = row['frame']
                 parts_at_frame = parts(t, eid)
                 found = visible(t)[eid]
-                pixels = np.argwhere(found)[:, ::-1]
-                inward = edge_coordinates((pixels+.5)/shape[::-1],side)
-                shown = len(inward) > 0
-                extent = float(np.quantile(inward,.98)) if shown else None
+                extent, visible_matches = visible_crop(found, side, row['inward_extent'])
                 near = None
                 if parts_at_frame:
                     vertices = np.concatenate([part_mesh(part)[0] for part in parts_at_frame])
                     projected_near, _, valid = projected_edges(bundle,vertices[None],t,side)
                     near = float(projected_near[0]) if valid[0] else None
-                tolerance = max(.04,.20*row['inward_extent'])
                 clipped = near is not None and near <= 2/dimension
-                touching = shown and inward.min() <= 2/dimension
-                extent_matches = shown and abs(extent-row['inward_extent']) <= tolerance
-                samples.append(dict(frame=t, visible_pixels=len(inward), projected_edge=near,
+                samples.append(dict(frame=t, visible_pixels=int(found.sum()), projected_edge=near,
                                     source_inward_extent=row['inward_extent'], visible_inward_extent=extent,
-                                    matches=bool(clipped and touching and extent_matches)))
+                                    matches=bool(clipped and visible_matches)))
             rows.append(dict(kind='continuous_crop', entity=eid, event=crop,
                              frames=sorted(samples, key=lambda row: row['frame'])))
         for crop in spec.get('crop_spans', []):

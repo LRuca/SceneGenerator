@@ -5,9 +5,9 @@ import cv2
 import numpy as np
 import torch
 
-from .continuous_crop import EDGES, edge_coordinates, project_points
+from .continuous_crop import EDGES, edge_coordinates, project_points, visible_crop
 from .event_review import review
-from .geometry import scene_parts
+from .geometry import render_parts, scene_parts
 from .passage_events import swept_segment_depth
 from .route_corridor import evaluate_sweep
 from .scene import load_observations, load_scene, validate_scene
@@ -66,32 +66,34 @@ def make_meshes(points, state, offsets, taper):
     return vertices.numpy(), mesh_faces(len(basis))
 
 
-def silhouette_cost(vertices, faces, bundle, frame, mask, edge, source_extent):
+def silhouette_cost(vertices, faces, bundle, frame, mask, edge, source_extent, occluders, allowed):
     width = 160
     h, w = mask.shape
     height = max(1, round(width*h/w))
     expected = cv2.resize(mask.astype('uint8'), (width, height), interpolation=cv2.INTER_NEAREST_EXACT).astype(bool)
+    costs = np.full(len(vertices), np.inf)
+    matches = np.zeros(len(vertices), bool)
     if not expected.any():
-        return np.full(len(vertices), np.inf)
+        return costs, matches
+    transform = np.array([[width/w, 0, (width/w-1)/2], [0, height/h, (height/h-1)/2], [0,0,1]])
+    K = transform @ bundle['K'][frame]
+    camera = bundle['c2w'][frame]
+    background, _ = render_parts(occluders, K, camera, height, width)
     uv, depth = project_points(bundle, vertices, frame)
     bounds = edge_coordinates(uv, edge)
-    px = (uv * [width, height] - .5).clip(-8*width, 8*width).round().astype(np.int32)
-    inward = edge_coordinates((np.indices((height, width))[::-1].transpose(1, 2, 0)+.5)/[width, height], edge)
-    costs = np.full(len(vertices), np.inf)
-    for index, points in enumerate(px):
-        if (depth[index] <= 0).any() or bounds[index].min() > .015:
+    dimension = (width, height)[EDGES[edge][0]]
+    for index in np.flatnonzero(allowed):
+        if (depth[index] <= 0).any() or bounds[index].min() > 2/dimension:
             continue
-        image = np.zeros((height, width), dtype=np.uint8)
-        for polygon in points[faces]:
-            cv2.fillConvexPoly(image, polygon, 1)
-        predicted = image.astype(bool)
-        if not predicted.any():
-            continue
-        overlap = (predicted & expected).sum()
-        union = (predicted | expected).sum()
-        extent = np.quantile(inward[predicted], .98)
-        costs[index] = 1.-overlap/union + 2.*abs(extent-source_extent)
-    return costs
+        part = dict(kind='cage', vertices=vertices[index], faces=faces)
+        z, _ = render_parts([part], K, camera, height, width)
+        predicted = z < background
+        extent, matches[index] = visible_crop(predicted, edge, source_extent)
+        if extent is not None:
+            overlap = (predicted & expected).sum()
+            union = (predicted | expected).sum()
+            costs[index] = 1.-overlap/union + 2.*abs(extent-source_extent)
+    return costs, matches
 
 
 def choose_profiles(candidates, length):
@@ -147,7 +149,7 @@ def fit_profile(scene, entity, bundle, spans, masks, groups):
         if span['direction'] != 'exit':
             continue
         edge = span['side']
-        candidates, frames = [], []
+        candidates, frames, validation = [], [], []
         for sample in span['samples']:
             t = sample['frame']
             points = evaluate_sweep(route, route['times_s'][t], len(state['controls'][0])).numpy()
@@ -162,20 +164,26 @@ def fit_profile(scene, entity, bundle, spans, masks, groups):
                 options = proposals(end, target, depth[endpoint], t, bundle, masks[t].shape, length)
             delta, widths = np.asarray([v[0] for v in options]), np.asarray([v[1] for v in options])
             meshes, faces = make_meshes(points, state, delta, widths)
-            costs = silhouette_cost(meshes, faces, bundle, t, masks[t], edge, sample['inward_extent'])
             penetration = collision_cost(meshes, faces, solids)
+            allowed = penetration <= penetration[0]+.015
+            occluders = [part for part in scene_parts(scene, t) if part['entity_id'] != entity['id']]
+            costs, matches = silhouette_cost(meshes, faces, bundle, t, masks[t], edge,
+                                             sample['inward_extent'], occluders, allowed)
             costs += .12*np.linalg.norm(delta, axis=1)/length + .05*(1.-widths)
-            costs[penetration > penetration[0]+.015] = np.inf
             if not np.isfinite(costs[0]):
                 costs[0] = 3.
+            validation.append((costs.copy(), matches))
+            if matches.any():
+                costs[~matches] = np.inf
             candidates.append((delta, widths, costs))
             frames.append(t)
         if not candidates:
             continue
         chosen = choose_profiles(candidates, length)
-        for t, (delta, widths, costs), j in zip(frames, candidates, chosen):
+        for t, (delta, widths, _), (costs, matches), j in zip(frames, candidates, validation, chosen):
             offsets[t], taper[t] = delta[j], widths[j]
-            evidence.append(dict(frame=t, unchanged_score=float(costs[0]), selected_score=float(costs[j])))
+            evidence.append(dict(frame=t, unchanged_score=float(costs[0]), selected_score=float(costs[j]),
+                                 unchanged_matches=bool(matches[0]), selected_matches=bool(matches[j])))
     if np.all(taper == 1.):
         return None, evidence
     return dict(offsets=offsets.tolist(), taper=taper.tolist()), evidence
