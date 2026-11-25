@@ -13,7 +13,7 @@ from .spline_joint import sampling_basis, swept_vertices
 from .storage import new_run, read_json, reference, verify, write_json
 
 
-def ordered_progress(cost, grid, initial, times, length):
+def ordered_progress(cost, grid, initial, times, length, *, regularize_speed=False):
     """Minimize image error and changes to speed with one monotone sequence."""
     candidates = grid[None, :] - grid[:, None]
     speed = float(np.median(np.diff(initial) / np.diff(times)))
@@ -22,7 +22,8 @@ def ordered_progress(cost, grid, initial, times, length):
     for frame, step in enumerate(np.diff(initial), 1):
         interval = times[frame] - times[frame - 1]
         scale = max(length * .12, speed * interval)
-        transition = .04 * ((candidates - step) / scale) ** 2
+        expected = speed*interval if regularize_speed else step
+        transition = .04 * ((candidates - expected) / scale) ** 2
         transition[candidates < 0] = np.inf
         choices = score[:, None] + transition
         parents.append(choices.argmin(axis=0))
@@ -52,7 +53,7 @@ def lock_frames(report, entity, initial, cost, grid, active):
             continue
         protected.update(row['frame'] for row in entry['path_sides'] if row['signed_distance'] > 0)
         for crossing, hits in zip(event['crossings'], entry['crossings']):
-            if len(hits) != 1 or hits[0]['side_matches'] is False:
+            if crossing.get('side_only') or len(hits) != 1 or hits[0]['side_matches'] is False:
                 continue
             before, after = crossing['frames']
             threshold = np.interp(hits[0]['frame'], np.arange(len(initial)), initial)
@@ -63,6 +64,46 @@ def lock_frames(report, entity, initial, cost, grid, active):
     for frame in protected:
         cost[frame, grid != initial[frame]] = np.inf
     return sorted(protected)
+
+
+def crossing_windows(scene, report, entity, vertices):
+    """Build progress-grid constraints from named stations on the rendered sweep."""
+    rings = vertices.reshape(len(vertices), -1, 4, 3).mean(axis=2)
+    up = np.asarray(scene['ground_normal'])
+    entities = {row['id']: row for row in scene['entities']}
+    limits = []
+    landmarks = entity['deformation']['landmarks']
+    for row in report['passage_events']['after']:
+        event = row['event']
+        if event['subject'] != entity['id']:
+            continue
+        obstacle = entities[event['object']]
+        assembly = np.asarray(obstacle['entity_to_world'][0])
+        part = next(p for p in obstacle['parts'] if p['id']==event['object_part'])
+        position = (assembly @ np.asarray(part['canonical_to_entity']))[:3,3]
+        forward = assembly[:3, 'xyz'.index(event['axis'][-1])].copy()
+        forward -= (forward@up)*up
+        if event['axis'].startswith('-'):
+            forward *= -1
+        for crossing in event['crossings']:
+            if crossing.get('witness_strength', 0) < 2 or crossing.get('side_only'):
+                continue
+            name = crossing['landmark']
+            station = landmarks[name]['station']*(rings.shape[1]-1)
+            lo = int(station)
+            points = (1.-station+lo)*rings[:,lo] + (station-lo)*rings[:,min(lo+1,rings.shape[1]-1)]
+            along = (points-position) @ forward
+            first, last = crossing['frames']
+            limits.append((first,last,along,dict(obstacle=event['object'],part=event['object_part'],
+                                                landmark=name,frames=[first,last])))
+    return limits
+
+
+def enforce_crossing_windows(costs, windows):
+    for first,last,along,_ in windows:
+        costs[first,along > 0] = np.inf
+        costs[last,along <= 0] = np.inf
+    return costs
 
 
 def meshes(entity, progress):
@@ -145,15 +186,44 @@ def refine(scene_path, interaction_report, out):
             continue
         # Keep the original trajectory in the search and remain within its
         # swept extent. The continuous route can be sampled at new times.
-        grid = np.unique(np.r_[np.linspace(initial[0], initial[-1], 220), initial])
+        raw_events = [entry for entry in report['passage_events']['after']
+                      if entry['event']['subject'] == eid]
+        strong = any(c.get('witness_strength',0) >= 2 and not c.get('side_only')
+                     for entry in raw_events for c in entry['event']['crossings'])
+        span = np.linalg.norm(np.diff(np.asarray(route['points']),axis=0),axis=1).sum()
+        lo = max(length/2, initial[0]-length*.35) if strong else initial[0]
+        hi = min(span-length/2, initial[-1]+length*.35) if strong else initial[-1]
+        grid = np.unique(np.r_[np.linspace(lo, hi, 220), initial])
         _, vertices, faces = meshes(entity, grid)
         costs = image_costs(bundle, mask & active[:, None, None], vertices, faces)
         costs += .06 * ((grid - initial[:, None]) / length) ** 2
-        protected = lock_frames(report, eid, initial, costs, grid, active)
-        progress = ordered_progress(costs, grid, initial, times, length)
+        locked = costs.copy()
+        protected = lock_frames(report, eid, initial, locked, grid, active)
+        timing = 'no_strong_windows'
+        windows = crossing_windows(scene, report, entity, vertices) if strong else []
+        if windows:
+            choices = enforce_crossing_windows(locked.copy(), windows)
+            progress = ordered_progress(choices, grid, initial, times, length, regularize_speed=True)
+            timing = 'satisfied_with_protected_frames'
+            if not np.isfinite(choices[np.arange(len(progress)),np.searchsorted(grid,progress)]).all():
+                # Keep occlusion witnesses near their original progress. The
+                # unretimed sweep is also scored against all source events.
+                choices = costs.copy()
+                choices[protected] += .8*((grid-initial[protected,None])/length)**2
+                for t in np.flatnonzero(~active):
+                    choices[t, grid!=initial[t]] = np.inf
+                enforce_crossing_windows(choices, windows)
+                progress = ordered_progress(choices,grid,initial,times,length,regularize_speed=True)
+                timing = 'satisfied_with_soft_occlusion_lock'
+                if not np.isfinite(choices[np.arange(len(progress)),np.searchsorted(grid,progress)]).all():
+                    timing = 'infeasible_on_fixed_route'
+                    progress = initial
+        else:
+            progress = ordered_progress(locked, grid, initial, times, length)
         update_progress(entity, progress)
         diagnostics[eid] = dict(protected_frames=protected, progress_before=initial.tolist(),
-                                progress_after=progress.tolist(), mask_frames=np.flatnonzero(active).tolist())
+                                progress_after=progress.tolist(), mask_frames=np.flatnonzero(active).tolist(),
+                                timing=timing, strong_windows=[row[-1] for row in windows])
     validate_scene(result, len(bundle['times_s']))
     output = new_run(out)
     write_json(output/'scene.json', result)

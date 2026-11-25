@@ -225,13 +225,16 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
                 local_scene = refine(structural, local_variant, out/'recipe.json', run_dir/'rgb.mp4', local_fit, steps=FIT_STEPS)
                 common = json.loads(local_variant.read_text(encoding="utf-8"))['groups']
                 candidates = {'shared': retimed_scene, 'local': local_scene}
+                timing = json.loads(retiming_report.read_text(encoding="utf-8"))
+                if any(row.get('strong_windows') for row in timing['entities'].values()):
+                    candidates['shared_before_retiming'] = fitted_scene
                 selected_route, scores = compare_candidates(candidates, common, spatial)
                 write(out/'route_selection.json', dict(selected=selected_route, candidates=scores))
                 pre_interaction_dir.mkdir()
                 copyfile(candidates[selected_route], pre_interaction_dir/'scene.json')
                 retiming_report = None
                 fit_dir = pre_interaction_dir
-                report_dir = out/'interaction_fit' if selected_route == 'shared' else local_fit
+                report_dir = local_fit if selected_route == 'local' else out/'interaction_fit'
                 copyfile(report_dir/'report.json', fit_dir/'report.json')
                 groups = common
                 passage_phases = [item for group in groups for phase in group['phases']

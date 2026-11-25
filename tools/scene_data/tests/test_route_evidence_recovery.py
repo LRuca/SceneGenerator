@@ -1,0 +1,70 @@
+import unittest
+
+import numpy as np
+
+from scene_baseline.corridor_retiming import enforce_crossing_windows, ordered_progress
+from tools.scene_data.observed_passages import observed_passages
+from tools.scene_data.route_acceptance import assessment
+from tools.scene_data.route_evidence import identify_member, verify_axis
+
+
+def quad(x, w=.012):
+    return [[x-w,.05],[x+w,.05],[x+w,.94],[x-w,.94]]
+
+
+class RouteEvidenceRecovery(unittest.TestCase):
+    def test_color_ridge_requires_visible_pixels_and_consistent_patch(self):
+        rgb = np.zeros((100,200,3), np.float32)
+        rgb[:,37:44] = .9
+        rgb[:,24:29] = 1.
+        occupied = np.zeros(rgb.shape[:2], bool)
+        occupied[40:65,35:46] = True
+        hint = [np.array([[37,43],[44,43],[44,62],[37,62]])]
+        axis, _, support = verify_axis(rgb,occupied,np.array([[36.,0.],[36.,99.]]),16,5.,hint)
+        self.assertAlmostEqual(axis[0,0],40.,delta=3.)
+        self.assertGreater(support,15)
+        occupied[:,35:46] = True
+        self.assertIsNone(verify_axis(rgb,occupied,np.array([[36.,0.],[36.,99.]]),16,5.,hint))
+
+    def test_nearby_unambiguous_patch(self):
+        strips = [dict(id="first",polygon=quad(.2)),dict(id="second",polygon=quad(.4))]
+        region = [[.188,.4],[.212,.4],[.212,.6],[.188,.6]]
+        self.assertEqual(identify_member(region,strips,100,200),"first")
+        self.assertIsNone(identify_member(region,[strips[0],dict(strips[0],id="rival")],100,200))
+
+    def test_late_named_contact_constrains_side_without_claiming_crossing(self):
+        points = [dict(frame=0, landmarks=["front"], points=[[.49,.50]]),
+                  dict(frame=4, landmarks=["front"], points=[[.27,.50]]),
+                  dict(frame=6, landmarks=["front"], points=[[.208,.50]])]
+        actor = dict(id="actor",axis_bend=dict(model="spline",track_keys=points))
+        strips = {"row":{t:[dict(id="p0",polygon=quad(.2)),dict(id="p1",polygon=quad(.6))]
+                         for t in (0,4,6)}}
+        rel = {("row",6):[dict(subject="actor",object_part="p0",subject_landmark="front",
+                               polygon=[[.185,.4],[.220,.4],[.220,.6],[.185,.6]])]}
+        self.assertEqual(observed_passages([actor],strips,rel),[])
+        proof = {("row","p0",6)}
+        output = observed_passages([actor],strips,rel,allow_side_only=proof)
+        event = output[0]["passage_events"][0]
+        crossing = event["crossings"][0]
+        self.assertEqual((event["object_part"],event["side"],event["axis"]),("p0","near","-x"))
+        self.assertTrue(crossing["side_only"])
+        report = dict(kind="passage",event=event,crossings=[dict(location=crossing,hits=[],side_at_witness=True)])
+        self.assertEqual(assessment([report])["required_failures"],[])
+        report["crossings"][0]["side_at_witness"] = False
+        self.assertEqual(assessment([report])["required_failures"][0]["reason"],"wrong_or_unknown_side_at_witness")
+
+    def test_strong_timing_uses_same_progress_grid_as_rendered_sweep(self):
+        grid = np.linspace(0,1,101)
+        initial = np.array([0.,.1,.7,.8,.9,1.])
+        costs = (grid-initial[:,None])**2
+        windows = [(2,3,grid-.5,{}),(3,4,grid-.6,{})]
+        enforce_crossing_windows(costs,windows)
+        out = ordered_progress(costs,grid,initial,np.arange(6),1.,regularize_speed=True)
+        self.assertLessEqual(out[2],.5)
+        self.assertTrue(.5<out[3]<=.6)
+        self.assertGreater(out[4],.6)
+        self.assertTrue((np.diff(out)>=0).all())
+
+
+if __name__ == "__main__":
+    unittest.main()
