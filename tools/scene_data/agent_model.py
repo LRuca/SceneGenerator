@@ -296,7 +296,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
                         candidate = refine_terminal(candidate, common, spatial, stage/'terminal_sweep')
                     if refine_boundaries:
                         visibility = stage/'visibility'
-                        refine_visibility(candidate, spatial, visibility, scan_masks=True)
+                        refine_visibility(candidate, spatial, visibility, scan_masks=True, groups=common)
                         candidate = visibility/'scene.json'
                     finalized[name] = candidate
                 selected_route, scores = compare_candidates(finalized, common, spatial, finite_report=finite_report)
@@ -329,7 +329,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
             if has_corridor:
                 from scene_baseline.terminal_sweep import refine as refine_terminal
                 visibility_input = refine_terminal(visibility_input, groups, spatial, out/'terminal_sweep')
-            refine_visibility(visibility_input, spatial, visible_dir, scan_masks=True)
+            refine_visibility(visibility_input, spatial, visible_dir, scan_masks=True, groups=groups)
         result['visibility_policy'] = 'source_bound_local_geometry_transitions'
     if has_bend:
         from shutil import copyfile

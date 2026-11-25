@@ -98,6 +98,27 @@ class VisibilityTransitionTests(unittest.TestCase):
                            np.count_nonzero((baseline==0) & masks["body"][3]))
         self.assertEqual(fit_front["entity_to_world"][4][0][3],.06)
 
+    def test_revealed_fragment_fit_locks_observed_contact_frames(self):
+        from scene_baseline.occlusion_boundary import refine_fragments
+
+        body = entity("body", [[.85,-.27,5.]]*7, [.9,1.1,.3], [True]*7)
+        reference = entity("body", [[.85,0.,5.]]*7, [.9,1.1,.3], [True]*7)
+        front = entity("front", [[-.4,0,3.]]*7, [1.,2.,.2], [True]*7)
+        scene = dict(entities=[body,front])
+        width = self.size
+        _, labels = render_parts(scene_parts(dict(entities=[reference,front]),2),
+                                 self.K[2],self.cameras["c2w"][2],width,width)
+        mask = labels == 0
+        y, x = np.nonzero(mask)
+        box = (np.array([x.min(),y.min(),x.max()+1,y.max()+1])/width).tolist()
+        bracket = event("occluder","right",[(2,box),(3,box),(4,None)],"front")
+        updates = refine_fragments(scene,body,bracket,self.cameras,self.K,width,width,
+                                   {"body":np.repeat(mask[None],7,axis=0)}, {3})
+        self.assertTrue(updates)
+        self.assertEqual([row["frame"] for row in updates],[2])
+        self.assertGreater(updates[0]["source_iou_after"],updates[0]["source_iou_before"])
+        self.assertEqual(body["entity_to_world"][3][1][3],-.27)
+
     def test_partial_crop_retains_only_the_source_visible_component(self):
         traveler = entity('traveler', [[-2.5, 0, 5]]*7, [.5, .5, .4], [True]*7)
         traveler['parts'][0]['id'] = 'tip'

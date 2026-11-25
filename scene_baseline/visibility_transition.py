@@ -1,5 +1,6 @@
 """Fit local visibility changes to source-backed frame edges and occluders."""
 import copy
+from collections import defaultdict
 import time
 
 import numpy as np
@@ -229,7 +230,7 @@ def smooth_candidates(costs, shifts, predicted, scale, motion_direction=0):
     return shifts[chosen[::-1]]
 
 
-def fit_boundary(scene, entity, event, name, a, intrinsics, h, w, *, reserved_frames=None):
+def fit_boundary(scene, entity, event, name, a, intrinsics, h, w, *, reserved_frames=None, fixed_frames=()):
     roots = np.asarray(entity['entity_to_world'])
     samples = event['samples']
     frames = np.asarray([row['frame'] for row in samples])
@@ -283,7 +284,10 @@ def fit_boundary(scene, entity, event, name, a, intrinsics, h, w, *, reserved_fr
             span = interval(np.isfinite(depth), axis)
             near = span[0 if side < 0 else 1]+shifts-pad
             score += .10*np.abs(near-limit)/max(span[1]-span[0], 3)
-        costs.append(score+.12*(shifts/(.10*size))**2)
+        cost = score+.12*(shifts/(.10*size))**2
+        if frame != hidden and frame in fixed_frames:
+            cost[shifts != 0] = np.inf
+        costs.append(cost)
         directions.append(camera[:3,axis]*z/intrinsics[frame,axis,axis])
         predicted.append(float(np.mean(interval(np.isfinite(depth), axis)))-pad)
         contexts.append((camera, blocker, target))
@@ -446,7 +450,7 @@ def bridge_source_timeline(scene, entity, gap, observations, a, intrinsics, h, w
     return accepted
 
 
-def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
+def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False, groups=()):
     start = time.monotonic()
     source, _, a = load_scene(scene_path)
     scene = copy.deepcopy(source)
@@ -459,12 +463,20 @@ def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
     gaps = []
     specs = {spec['id']: spec for spec in hypotheses.get('entities', [])}
     masks = {}
-    blocker_updates = []
+    blocker_updates, fragment_updates = [], []
     if scan_masks:
         manifest = read_json(verify(scene['masks_manifest']))
         with np.load(verify(manifest['data']), allow_pickle=False) as data:
             masks = dict(zip(data['ids'].tolist(), data['masks']))
-    from .occlusion_boundary import refine_blockers
+    from .occlusion_boundary import refine_blockers, refine_fragments
+
+    contact_frames = defaultdict(set)
+    for group in groups:
+        for phase in group['phases']:
+            for rel in phase['relations']:
+                if rel['kind'] == 'supported_by' and rel.get('basis') == 'observed':
+                    for eid in (rel['subject'],rel['object']):
+                        contact_frames[eid].update(rel['evidence_frames'])
 
     for spec in specs.values():
         entity = entities[spec['id']]
@@ -476,9 +488,13 @@ def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
                 if entity['motion'] == 'static':
                     outcome = dict(status='static_root')
                 else:
-                    updates = refine_blockers(scene, entity, event, a, intrinsics, height, width, masks)
+                    updates = refine_blockers(scene, entity, event, a, intrinsics, height, width,
+                                              masks, protected=contact_frames)
                     blocker_updates.extend(updates)
-                    outcome = fit_boundary(scene, entity, event, name, a, intrinsics, height, width)
+                    outcome = fit_boundary(scene, entity, event, name, a, intrinsics, height, width,
+                                           fixed_frames=contact_frames[entity['id']])
+                    fragment_updates.extend(refine_fragments(scene, entity, event, a, intrinsics, height, width,
+                                                            masks, contact_frames[entity['id']]))
                 reports.append(dict(entity=entity['id'], transition=name, cause=event['cause'],
                                     side=event['side'], occluder=event.get('occluder'), **outcome))
             if (entity['motion'] != 'static' and ('disappearance' in invisible or 'reappearance' in invisible)
@@ -539,6 +555,6 @@ def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
     write_json(output/'scene.json', scene)
     write_json(output/'visibility_report.json', dict(input_scene=reference(scene_path),
         frames_hw=[height,width], transitions=reports, gaps=gaps, crop_spans=crop_reports,
-        blocker_updates=blocker_updates, review=review, seconds=time.monotonic()-start,
+        blocker_updates=blocker_updates, fragment_updates=fragment_updates, review=review, seconds=time.monotonic()-start,
         metrics_role='advisory_only'))
     return output/'scene.json'

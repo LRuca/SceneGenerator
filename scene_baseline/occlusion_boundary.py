@@ -39,7 +39,7 @@ def boundary_cost(front, back, target_front, target_back, axis, side):
     return float((1-own_iou) + .65*(1-back_iou) + .5*error), own_iou, back_iou
 
 
-def refine_blockers(scene, subject, event, arrays, intrinsics, height, width, masks):
+def refine_blockers(scene, subject, event, arrays, intrinsics, height, width, masks, *, protected=None):
     """Fit a rigid blocker's local screen translation without weakening source support."""
     if event['cause'] != 'occluder' or subject['id'] not in masks:
         return []
@@ -56,12 +56,13 @@ def refine_blockers(scene, subject, event, arrays, intrinsics, height, width, ma
         if (eid not in (event.get('occluders') or [event.get('occluder')]) or eid not in masks
                 or blocker['motion'] != 'rigid' or blocker.get('continuous_motion')):
             continue
+        fixed = (protected or {}).get(eid, ())
         roots = np.asarray(blocker['entity_to_world'], float)
         baseline = roots.copy()
         contexts = []
         for sample in event['samples']:
             t = sample['frame']
-            if (sample['visible_box'] is None or not blocker.get('exists',blocker['renderable'])[t]
+            if (sample['visible_box'] is None or t in fixed or not blocker.get('exists',blocker['renderable'])[t]
                     or not subject.get('exists', subject['renderable'])[t]):
                 continue
             observations = [cv2.resize(masks[name][t].astype('uint8'),(width,height),
@@ -128,3 +129,87 @@ def refine_blockers(scene, subject, event, arrays, intrinsics, height, width, ma
         if np.any(selected):
             blocker['entity_to_world'] = roots.tolist()
     return reports
+
+
+def fragment_cost(visible, observed, expected_box):
+    from .event_review import visible_box_match
+
+    if not visible.any():
+        return 5., 0., False
+    iou = mask_iou(visible, observed)
+    pixels = np.argwhere(visible)[:, ::-1]
+    h, w = visible.shape
+    bounds = np.array([pixels.min(0),pixels.max(0)+1])/[w,h]
+    box = np.asarray(expected_box).reshape(2,2)
+    error = abs(bounds-box) / np.maximum(box[1]-box[0], .025)
+    return float(1.-iou+.6*error.mean()), iou, visible_box_match(visible, expected_box)
+
+
+def refine_fragments(scene, subject, event, arrays, intrinsics, height, width, masks, protected):
+    """Refit a source-positive revealed fragment after fitting the blocker edge."""
+    eid = subject['id']
+    if event['cause'] != 'occluder' or eid not in masks or subject.get('continuous_motion'):
+        return []
+    if subject.get('deformation', {}).get('route'):
+        return []
+    from .visibility_transition import SIDES
+
+    axis = SIDES[event['side']][0]
+    size = np.array([width,height])
+    radius = size*np.where(np.arange(2)==axis, .05, .11)
+    offsets = np.stack(np.meshgrid(np.linspace(-1.,1.,9),np.linspace(-1.,1.,9)),axis=-1).reshape(-1,2)
+    zero = np.flatnonzero((offsets==0).all(axis=1))[0]
+    roots = np.asarray(subject['entity_to_world'],float)
+    contexts = {}
+    for sample in event['samples']:
+        t, box = sample['frame'], sample['visible_box']
+        if box is None or t in protected or not subject.get('exists',subject['renderable'])[t]:
+            continue
+        mask = cv2.resize(masks[eid][t].astype('uint8'),(width,height),
+                          interpolation=cv2.INTER_NEAREST_EXACT).astype(bool)
+        if not mask.any():
+            continue
+        camera,K = arrays['c2w'][t],intrinsics[t]
+        foreground = [part for part in scene_parts(scene,t) if part['entity_id'] != eid]
+        depth = render_parts(foreground,K,camera,height,width)[0]
+        z = (roots[t,:3,3]-camera[:3,3])@camera[:3,2]
+        if z <= 0:
+            continue
+        directions = camera[:3,:2]*(z*radius/K.diagonal()[:2])
+        original = roots[t,:3,3].copy()
+        trials = []
+        for offset in offsets:
+            roots[t,:3,3] = original+directions@offset
+            pose = dict(subject, entity_to_world=roots.tolist())
+            body = render_parts(scene_parts(dict(entities=[pose]),t),K,camera,height,width)[0]
+            trials.append(fragment_cost(body<depth,mask,box))
+        roots[t,:3,3] = original
+        values = np.asarray(trials)
+        scores = values[:,0]+.12*(offsets**2).sum(1)
+        scores[(values[:,1] < values[zero,1]-.005) | (values[:,2] < values[zero,2])] = np.inf
+        contexts[t] = (directions,scores,values)
+    if not contexts:
+        return []
+    hold = np.where(np.arange(len(offsets))==zero,0.,np.inf)
+    first,last = min(contexts)-1,max(contexts)+1
+    transition = .14*((offsets[:,None]-offsets[None])**2).sum(-1)
+    scores,parents = hold,[]
+    for t in range(first+1,last+1):
+        previous = scores[:,None]+transition
+        parents.append(previous.argmin(0))
+        scores = previous.min(0)+(contexts[t][1] if t in contexts else hold)
+    selected = [zero]
+    for parent in reversed(parents):
+        selected.append(int(parent[selected[-1]]))
+    changes = []
+    for t,index in zip(range(first,last+1),reversed(selected)):
+        if index == zero:
+            continue
+        directions,_,values = contexts[t]
+        roots[t,:3,3] += directions@offsets[index]
+        changes.append(dict(subject=eid,frame=t,shift_px=(offsets[index]*radius).tolist(),
+                            source_iou_before=float(values[zero,1]),source_iou_after=float(values[index,1]),
+                            source_box_matched=bool(values[index,2])))
+    if changes:
+        subject['entity_to_world'] = roots.tolist()
+    return changes
