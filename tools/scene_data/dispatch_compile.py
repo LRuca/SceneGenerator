@@ -69,15 +69,23 @@ class Dispatch:
         passages = list(plan.get("passages", []))
         used = set(walls) | set(subjects) | {p["id"] for p in passages}
         actions = {a["id"]: a for a in plan.get("actions", []) if "finite_crossing" in a["predicates"]}
-        planned = {(p["wall"], (p.get("traversal") or {}).get("subject")) for p in passages}
+        confirmed = set()
         for row in rows(self.doc.get("opening_observations"), 12):
             identifier = row.get("action")
             action = actions.get(identifier) if isinstance(identifier, str) else None
             if action is None or row.get("wall") != reference_for(action, "finite_crossing"):
                 continue
             wall, subject = row["wall"], action["subject"]
-            if not isinstance(wall, str) or wall not in walls or subject not in subjects or (wall,subject) in planned:
+            if not isinstance(wall, str) or wall not in walls or subject not in subjects or identifier in confirmed:
                 continue
+            existing = next((i for i,p in enumerate(passages) if p["id"] == row.get("id")), None)
+            available_ids = used.copy()
+            if existing is not None:
+                previous = passages[existing]
+                previous_subject = (previous.get("traversal") or {}).get("subject")
+                if previous["wall"] != wall or previous_subject not in (None,subject):
+                    continue
+                available_ids.remove(previous["id"])
             views = []
             for view in rows(row.get("views"), 12):
                 corners = view.get("uv")
@@ -89,10 +97,14 @@ class Dispatch:
             if isinstance(traversal, dict):
                 traversal = dict(traversal, subject=subject)
             normalized = normalize_passages([dict(row, traversal=traversal, views=views)],
-                                            walls, subjects, self.frames, used)
+                                            walls, subjects, self.frames, available_ids)
             if normalized:
-                passages.extend(normalized)
-                planned.add((wall,subject))
+                if existing is None:
+                    passages.extend(normalized)
+                    used.add(normalized[0]["id"])
+                else:
+                    passages[existing] = normalized[0]
+                confirmed.add(identifier)
         return passages
 
     def near_mask(self, uv, mask):

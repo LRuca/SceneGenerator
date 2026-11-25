@@ -40,6 +40,9 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(ids, {"aperture"})
         self.assertNotIn("mode", wall)
         self.assertEqual(phases[0]["relations"][0]["reference_structure"], "wall")
+        stale = dict(openings[0], views=[dict(frame=t,uv=corners) for t in (0,4)])
+        self.assertEqual(self.dispatch.opening_proposals(dict(plan, passages=[stale]),
+                                                       {"wall","other"}, {"actor"}), openings)
 
     def test_spline_uses_box_carrier_and_keeps_a_holdout(self):
         self.dispatch.doc["representations"] = [
