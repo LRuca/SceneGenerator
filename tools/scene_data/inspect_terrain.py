@@ -151,33 +151,68 @@ def missing_supports(plan, layout):
     return [surface for surface in plan.get("supports", ()) if surface["id"] not in existing]
 
 
-def support_refill(run, compiled, out, plan, annotations):
+def contact_points(annotations):
+    contacts = defaultdict(dict)
+    for row in annotations["observations"]:
+        surface = row.get("related_surface")
+        if row["kind"] == "contact" and isinstance(surface, str) and row.get("geometry_point") is not None:
+            contacts[surface].setdefault(row["geometry_frame"], row["geometry_point"])
+    return contacts
+
+
+def missing_contact_views(layout, contacts, n):
+    """Find measured contact intervals remote from all sampled support views."""
+    gaps = {}
+    radius = max(2, round(.10*n))
+    for surface in layout:
+        name = surface["id"]
+        if surface.get("role") != "ground" or name not in contacts:
+            continue
+        observed = {row["frame"] for row in surface["regions"]}
+        uncovered = [t for t in sorted(contacts[name]) if all(abs(t-frame) > radius for frame in observed)]
+        if len(uncovered) >= 2:
+            gaps[name] = uncovered
+    return gaps
+
+
+def support_request_frames(n, witnessed, gap=None):
+    if gap:
+        wanted = np.array(gap)[np.linspace(0, len(gap)-1, min(len(gap), 4)).round().astype(int)]
+        neighbor = max(1, round(.045*n))
+        before, after = max(0, wanted[0]-neighbor), min(n-1, wanted[-1]+neighbor)
+        frames = sorted({*map(int, wanted), before, after, *[max(0, t-neighbor) for t in wanted[1:-1]]})
+        return list(map(int, frames))
+    base = set(np.linspace(0, n-1, min(n, 7)).round().astype(int).tolist())
+    extra = sorted(set(witnessed)-base)
+    if len(extra) > 2:
+        extra = [extra[0], extra[-1]]
+    return sorted(base | set(extra))
+
+
+def support_refill(run, compiled, out, plan, annotations, *, extend=False):
     folder = new_run(out)
     doc = read_json(annotations)
-    targets = missing_supports(read_json(plan), read_json(compiled/"report.json")["layout"])
+    plan = read_json(plan)
+    targets = missing_supports(plan, read_json(compiled/"report.json")["layout"])
     arrays, excluded = source_arrays(run, compiled)
     n, h, w = excluded.shape
     scale = scene_depth_scale(arrays)
     source = reference(run/"rgb.mp4")
-    base_frames = set(np.linspace(0, n-1, min(n, 7)).round().astype(int).tolist())
-    contacts = defaultdict(dict)
-    for row in doc["observations"]:
-        if row["kind"] == "contact" and row.get("geometry_point") is not None:
-            t = row["geometry_frame"]
-            surface = row.get("related_surface")
-            if isinstance(surface, str):
-                contacts[surface].setdefault(t, row["geometry_point"])
+    contacts = contact_points(doc)
+    gaps = {}
+    if extend:
+        layout = read_json(compiled/"structure_hypotheses.json")["layout"]
+        gaps = missing_contact_views(layout, contacts, n)
+        targets = [surface for surface in plan.get("supports", ()) if surface["id"] in gaps]
     accepted, surfaces = [], {}
     costs = dict(prompt_tokens=0, completion_tokens=0, total_tokens=0)
     for surface in targets:
         name = surface["id"]
         witnessed = contacts[name]
-        extra = sorted(set(witnessed) - base_frames)
-        if len(extra) > 2:
-            extra = [extra[0], extra[-1]]
-        frames = sorted(base_frames | set(extra))
+        frames = support_request_frames(n, witnessed, gaps.get(name))
         hints = {t: ((np.asarray(witnessed[t]) + .5) / [w, h]).tolist() for t in frames if t in witnessed}
-        parts = [text_part(dict(surface=surface, frames=frames, approximate_contact_points=hints)),
+        parts = [text_part(dict(surface=surface, frames=frames, approximate_contact_points=hints,
+                                missing_contact_frames=gaps.get(name, []))),
                  *source_views(arrays, frames)]
         try:
             raw, response = chat_json(SUPPORT_PROMPT, parts)
@@ -189,7 +224,8 @@ def support_refill(run, compiled, out, plan, annotations):
             costs[key] += value
         rows = response.get("regions")
         regions = validated_regions(rows if isinstance(rows, list) else [], set(frames), arrays, excluded, scale=scale)
-        surfaces[name] = dict(status="supplemented" if regions else "no_verified_regions", accepted=regions)
+        surfaces[name] = dict(status="supplemented" if regions else "no_verified_regions",
+                              offered_frames=frames, missing_contact_frames=gaps.get(name, []), accepted=regions)
         for region in regions:
             t = region["frame"]
             accepted.append(dict(entity_id=name, part_id=name, kind="support", visibility="visible",
@@ -247,9 +283,10 @@ def main():
     parser.add_argument("--structure",type=Path)
     parser.add_argument("--plan",type=Path)
     parser.add_argument("--annotations",type=Path)
+    parser.add_argument("--extend-support", action="store_true")
     args = parser.parse_args()
     if args.plan and args.annotations:
-        support_refill(args.source_run, args.compiled, args.out, args.plan, args.annotations)
+        support_refill(args.source_run, args.compiled, args.out, args.plan, args.annotations, extend=args.extend_support)
     elif args.plan or args.annotations:
         parser.error("Support refill needs both --plan and --annotations")
     else:

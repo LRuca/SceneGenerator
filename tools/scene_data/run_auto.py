@@ -141,18 +141,35 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
                     annotations_path, "--plan", plan_dir / "plan.json", "--dispatch", dispatch_path,
                     "--recipe", model / "recipe.json", "--out", compiled, *inherit)
         report = read_json(compiled / "report.json")
-    from tools.scene_data.inspect_terrain import missing_supports
+    from tools.scene_data.inspect_terrain import contact_points, missing_contact_views, missing_supports
     support_inspection = None
-    if missing_supports(plan, report["layout"]):
-        inspection = out / f"support_inspection_r{r}"
-        auto.module(f"support_inspection_r{r}", "inspect_terrain", "--source-run", run,
+    support_extension = None
+    for extend in (False, True):
+        if extend:
+            if "structure" not in report["written"]:
+                continue
+            layout = read_json(compiled / report["written"]["structure"])["layout"]
+            contacts = contact_points(read_json(annotations_path))
+            geometry_frames = read_json(run / "geometry/manifest.json")["frames"]
+            if not missing_contact_views(layout, contacts, geometry_frames):
+                continue
+        elif not missing_supports(plan, report["layout"]):
+            continue
+        stage = f"support_extension_r{r}" if extend else f"support_inspection_r{r}"
+        inspection = out / stage
+        auto.module(stage, "inspect_terrain", "--source-run", run,
                     "--compiled", compiled, "--out", inspection, "--plan", plan_dir / "plan.json",
-                    "--annotations", annotations_path)
-        support_inspection = auto.count(f"support_inspection_r{r}", inspection / "report.json")["status"]
-        if support_inspection == "supplemented":
+                    "--annotations", annotations_path, *(["--extend-support"] if extend else []))
+        status = auto.count(stage, inspection / "report.json")["status"]
+        if extend:
+            support_extension = status
+        else:
+            support_inspection = status
+        if status == "supplemented":
             annotations_path = inspection / "annotations.json"
-            compiled = out / f"compile_r{r}_support_refill"
-            auto.module(f"compile_r{r}_support_refill", "compile_hypotheses", "--source-run", run,
+            suffix = "support_extension" if extend else "support_refill"
+            compiled = out / f"compile_r{r}_{suffix}"
+            auto.module(f"compile_r{r}_{suffix}", "compile_hypotheses", "--source-run", run,
                         "--annotations", annotations_path, "--plan", plan_dir / "plan.json",
                         "--dispatch", dispatch_path, "--recipe", model / "recipe.json", "--out", compiled, *inherit)
             report = read_json(compiled / "report.json")
@@ -233,7 +250,7 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
                 complete_frames={e: len(v["complete_frames"]) for e, v in report["entities"].items()
                                  if "complete_frames" in v},
                 refill=refill, member_inspection=member_inspection, support_inspection=support_inspection,
-                terrain_inspection=terrain_inspection, compile=str(compiled),
+                support_extension=support_extension, terrain_inspection=terrain_inspection, compile=str(compiled),
                 skipped=report["skipped"], revision=decision.get("revision"), failure=decision.get("failure"),
                 annotations=str(annotations_path), dispatch=reference(dispatch_path), event_checks=reference(checks),
                 control_prompt=decision.get("control_prompt"), analysis=decision.get("analysis"))

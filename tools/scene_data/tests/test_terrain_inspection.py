@@ -7,7 +7,7 @@ import numpy as np
 
 from scene_baseline.storage import read_json, write_json
 from tools.scene_data.compile_hypotheses import support_layout
-from tools.scene_data.inspect_terrain import support_refill, validated_regions
+from tools.scene_data.inspect_terrain import missing_contact_views, support_refill, support_request_frames, validated_regions
 
 
 class TerrainInspectionTests(unittest.TestCase):
@@ -67,3 +67,14 @@ class TerrainInspectionTests(unittest.TestCase):
             self.assertEqual(layout["id"], "floor")
             self.assertEqual([row["frame"] for row in layout["regions"]], [0, 1])
             self.assertEqual(read_json(root/"refill/report.json")["status"], "supplemented")
+
+
+    def test_support_extension_targets_contact_times_far_from_current_regions(self):
+        layout = [dict(id="floor", role="ground", regions=[dict(frame=t) for t in (0, 4, 8)])]
+        contacts = {"floor": {t: [42, 56] for t in (0, 4, 12, 25, 33, 41, 48)}}
+        gaps = missing_contact_views(layout, contacts, n=49)
+        self.assertEqual(gaps, {"floor": [25, 33, 41, 48]})
+        offered = support_request_frames(49, contacts["floor"], gaps["floor"])
+        self.assertTrue(set(gaps["floor"]) <= set(offered))
+        self.assertFalse(any(t < 12 for t in offered))
+        self.assertLessEqual(len(offered), 9)
