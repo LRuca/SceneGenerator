@@ -56,6 +56,56 @@ def verify_axis(rgb, excluded, axis, gate, width, hints=()):
     return center, max(3., min(float(widths[j])*.8, width*1.2)), int(support[i,j].sum())
 
 
+def verified_routes(document, tracks, bindings, specs):
+    """Build source axes under distinct aliases for physically verified members."""
+    document = deepcopy(document)
+    route_tracks = deepcopy(tracks)
+    route_bindings = deepcopy(bindings)
+    route_specs = dict(specs)
+    aliases = {}
+    replaced = {}
+    for eid, spec in specs.items():
+        rows = spec.get("verified_inventory", ())
+        if not rows or eid not in route_bindings:
+            continue
+        names = {row["member"] for row in rows}
+        mapping = route_bindings[eid]
+        stale = {key for key, part in mapping.items() if part in names}
+        replaced[eid] = stale
+        verified = {part: f"verified:{part}" for part in names}
+        aliases[eid] = {name: part for part, name in verified.items()}
+        route_bindings[eid] = {key: part for key, part in mapping.items() if key not in stale}
+        route_bindings[eid].update(aliases[eid])
+        frames = route_tracks[eid]
+        for frame in frames:
+            frames[frame] = [row for row in frames[frame] if row["id"] not in stale]
+        marks = [dict(row, member=verified[row["member"]]) for row in rows]
+        for row in marks:
+            top, bottom = np.asarray(row["axis"])
+            # Only the axis anchors propagation. Its placeholder width is
+            # replaced by RGB-supported width when checking a local patch.
+            pad = np.array([.003, 0.])
+            polygon = np.clip([top-pad, top+pad, bottom+pad, bottom-pad], 0, 1)
+            frames.setdefault(str(row["frame"]), []).append(
+                dict(id=row["member"], polygon=polygon.tolist()))
+        route_specs[eid] = dict(spec, member_evidence=[
+            *[row for row in spec["member_evidence"] if row["member"] not in stale], *marks])
+    for group in document["groups"]:
+        for phase in group["phases"]:
+            for relation in phase["relations"]:
+                if relation["kind"] != "occludes" or not relation.get("source_regions"):
+                    continue
+                for role in ("subject", "object"):
+                    if relation.get(f"{role}_part") in replaced.get(relation[role], ()):
+                        relation.pop(f"{role}_part")
+            if "passage_events" in phase:
+                phase["passage_events"] = [
+                    event for event in phase["passage_events"]
+                    if not (event.get("source_candidate") and
+                            event["object_part"] in replaced.get(event["object"], ()))]
+    return document, route_tracks, route_bindings, route_specs, aliases
+
+
 def project_tracks(scene, arrays, original, bindings, specs, wanted, hints, excluded):
     """Project bound static members, then verify their traces in the source image."""
     h, w = arrays["depth"].shape[1:]

@@ -195,15 +195,21 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         from scene_baseline.passage_events import observed_events
         document = json.loads(saved_interactions.read_text(encoding="utf-8"))
         bindings = bind_members(fitted_structure, arrays, tracks)
-        from tools.scene_data.route_evidence import recover
+        from tools.scene_data.route_evidence import recover, verified_routes
         import numpy as np
         mask_manifest = verify(fitted_structure['masks_manifest'])
         with np.load(verify(json.loads(mask_manifest.read_text(encoding="utf-8"))['data']),
                      allow_pickle=False) as archive:
             occupied = archive['masks'].any(axis=0)
+        document, route_tracks, route_bindings, route_specs, aliases = verified_routes(
+            document, tracks, bindings[0], checked_members)
         document, evidence_report = recover(
-            document, spatial, fitted_structure, arrays, tracks, bindings[0],
-            checked_members, occupied)
+            document, spatial, fitted_structure, arrays, route_tracks, route_bindings,
+            route_specs, occupied)
+        for eid, mapping in aliases.items():
+            bindings[0][eid].update(mapping)
+            bindings[1][eid]['verified_inventory_mapping'] = mapping
+        evidence_report['verified_inventory_mapping'] = aliases
         write(out/'route_evidence.json', evidence_report)
         if spatial.get('action_ledger'):
             from tools.scene_data.action_constraints import build_ledger

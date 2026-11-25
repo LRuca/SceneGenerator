@@ -231,6 +231,8 @@ def refine_scene(path, scene, arrays, tracks, out, member_specs=()):
                                   affected_bindings=changes)
             else:
                 updated["entities"][i] = candidate
+                checked_specs[eid]["verified_inventory"] = [
+                    row for row in independent if row["member"] in diagnostic["after_px"]]
     folder = new_run(out)
     write_json(folder/"report.json", dict(input_scene=reference(path), repeated_members=reports,
                                           physical_endpoints=ends, source_member_geometry=evidence_reports,
