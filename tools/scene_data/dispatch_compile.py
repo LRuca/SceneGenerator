@@ -132,7 +132,7 @@ class Dispatch:
             if (isinstance(name, str) and name and station is not None and span is not None
                     and span[0] < span[1] and span[0] <= station[0] <= span[1]):
                 landmarks[name] = dict(station=float(station[0]), span=span.tolist(), evidence=evidence(row))
-        for sample in rows(row.get("samples"), 16):
+        for sample in rows(row.get("samples"), 24):
             t = sample.get("frame")
             pts = self.points(t, sample.get("axis"), 4, 10)
             span = vector(sample.get("visible_span", [0., 1.]), 2, 0, 1)
@@ -163,6 +163,21 @@ class Dispatch:
                 if track_points:
                     names, pixels = zip(*track_points.values())
                     tracks[t] = dict(frame=t, landmarks=list(names), points=list(pixels), evidence=evidence(row))
+        added = {t for t in row.get("refill_frames", ()) if type(t) is int and t in self.frames and shown[t]}
+        for sample in rows(row.get("samples"), 24):
+            t = sample.get("frame")
+            if (type(t) is not int or t not in added or t in tracks
+                    or not isinstance(sample.get("tracks"), dict)):
+                continue
+            marks = []
+            for name, descriptor in sorted(landmarks.items(), key=lambda item: item[1]["station"]):
+                uv = self.point(t, sample["tracks"].get(name))
+                if uv is not None and self.near_mask(uv[None], mask[t]):
+                    marks.append((name, uv.tolist()))
+            if marks:
+                names, pixels = zip(*marks)
+                tracks[t] = dict(frame=t, landmarks=list(names), points=list(pixels),
+                                 evidence="Visible source stations from targeted spline refill.")
         if len(keys) < 3:
             return None
         ordered = [keys[t] for t in sorted(keys)]

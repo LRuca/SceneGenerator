@@ -178,7 +178,7 @@ def frame_budget(n, focus, pose_frames):
     return sorted(list(dict.fromkeys(focus + adjacent[:4] + overview + pose_frames))[:MAX_VIEWS])
 
 
-def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=None, previous_dispatch=None):
+def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=None, previous_dispatch=None, spline_refill=None):
     geometry = reference(run / "geometry/manifest.json")
     manifest, bundle = load_bundle(geometry["path"])
     rgb = np.load(verify(manifest["source_rgb"]), mmap_mode="r")
@@ -245,6 +245,15 @@ def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=
                     not missing_crossing)
         coverage = sorted(coverage, key=priority)[:3]
         focus = [t for action in coverage for t in action["frames"]][:10] + focus
+    requested_splines = []
+    if spline_refill:
+        if previous is None:
+            raise ValueError("Spline refill must extend an existing source dispatch")
+        request = read_json(spline_refill)
+        if request["geometry"] != geometry:
+            raise ValueError("Spline refill must bind the active source geometry")
+        requested_splines = request["targets"]
+        focus = [t for row in requested_splines for t in row["frames"]] + focus
     action_frames = [t for action in plan.get("actions", []) if "finite_crossing" in action["predicates"]
                      for t in action["frames"]]
     focus += action_frames[:8]
@@ -256,6 +265,11 @@ def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=
                    actions=plan.get("actions", []), scene_analysis=plan.get("analysis"),
                    failed_render_checks=prior, reviewer_failure=failure,
                    source_frames=frames)
+    if requested_splines:
+        context["spline_refill"] = requested_splines
+        ids = {row["entity"] for row in requested_splines}
+        context["current_splines"] = [row for row in previous["representations"]
+                                      if row.get("representation") == "spline" and row.get("entity") in ids]
     if coverage:
         context["action_evidence_gaps"] = [
             dict(id=a["id"],subject=a["subject"],reference=a["reference"],predicate_references=a.get("predicate_references",{}),
@@ -288,11 +302,23 @@ def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=
     instruction = PROMPT
     if coverage:
         instruction += "\nLook for the listed missing evidence in these source views. Leave ambiguous rows empty."
+    if requested_splines:
+        instruction += """
+For spline_refill, return only missing source samples for the listed frames,
+reusing each entity's existing landmark IDs. For each requested frame, find
+the centers of named landmarks directly visible. Omit hidden points. Return these
+samples as rows with frame and tracks under spline representations with the same
+entity ID. Leave all other arrays empty."""
     raw, reply = chat_json(instruction, parts)
     write_json(out / "response.json", raw)
     proposals = {key: list_of_dicts(reply.get(key), limit) for key, limit in
                  (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24), ("supports", 24),
                   ("member_ends", 32), ("finite_observations", 12), ("opening_observations", 12))}
+    if requested_splines:
+        from tools.scene_data.spline_refill import merge_samples
+        proposals = {name: list(previous.get(name, [])) if name != "representations" else
+                     merge_samples(previous.get(name, []), values, requested_splines)
+                     for name, values in proposals.items()}
     if previous:
         keys = {"representations": ("entity", "representation"),
                 "occlusions": ("frame", "front", "back", "front_part", "back_part"),
@@ -319,12 +345,14 @@ def main():
     parser.add_argument("--parent", type=Path)
     parser.add_argument("--action-refill", type=Path)
     parser.add_argument("--previous-dispatch", type=Path)
+    parser.add_argument("--spline-refill", type=Path)
     args = parser.parse_args()
     out = new_run(args.out)
     result = choose(inside(args.source_run), inside(args.plan), inside(args.annotations), out,
                     inside(args.parent) if args.parent else None,
                     action_refill=inside(args.action_refill) if args.action_refill else None,
-                    previous_dispatch=inside(args.previous_dispatch) if args.previous_dispatch else None)
+                    previous_dispatch=inside(args.previous_dispatch) if args.previous_dispatch else None,
+                    spline_refill=inside(args.spline_refill) if args.spline_refill else None)
     write_json(out / "dispatch.json", result)
 
 

@@ -154,6 +154,26 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
                     "--annotations", annotations_path, "--plan", plan_dir / "plan.json", "--dispatch", dispatch_path,
                     "--recipe", model / "recipe.json", "--out", compiled, *inherit)
         report = read_json(compiled / "report.json")
+    if all(kind in report["written"] for kind in ("spatial", "interaction")):
+        from tools.scene_data.spline_refill import targets
+        spatial = read_json(compiled / report["written"]["spatial"])
+        interactions = read_json(compiled / report["written"]["interaction"])
+        targeted = targets(spatial, interactions)
+        if targeted:
+            request = out / f"spline_refill_r{r}.json"
+            write_json(request, dict(geometry=spatial["geometry"], targets=targeted))
+            dispatch_dir = out / f"dispatch_r{r}_spline_refill"
+            auto.module(f"dispatch_r{r}_spline_refill", "tool_dispatch", "--source-run", observe_run,
+                        "--plan", plan_dir / "plan.json", "--annotations", annotations_path,
+                        "--out", dispatch_dir, "--spline-refill", request, "--previous-dispatch", dispatch_path,
+                        *parent_option)
+            dispatch_path = dispatch_dir / "dispatch.json"
+            auto.count(f"dispatch_r{r}_spline_refill", dispatch_path)
+            compiled = out / f"compile_r{r}_spline_refill"
+            auto.module(f"compile_r{r}_spline_refill", "compile_hypotheses", "--source-run", run,
+                        "--annotations", annotations_path, "--plan", plan_dir / "plan.json",
+                        "--dispatch", dispatch_path, "--recipe", model / "recipe.json", "--out", compiled, *inherit)
+            report = read_json(compiled / "report.json")
     structure = None
     member_inspection = None
     if "structure" in report["written"] and any(
