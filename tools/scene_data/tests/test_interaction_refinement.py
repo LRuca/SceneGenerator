@@ -14,6 +14,16 @@ from scene_baseline.geometry import box_matrix, scene_parts, render_parts
 
 
 class InteractionTests(unittest.TestCase):
+    def test_visibility_envelope_requires_a_witness_and_positive_inside_fragment(self):
+        from scene_baseline.ownership_evidence import clipped_observation_frames
+
+        masks = np.zeros((7, 30, 40), dtype=bool)
+        masks[:3, 8:25, 12:22] = True
+        masks[3, 19:25, 21:24] = True
+        masks[4, 19:25, 0:3] = True
+        masks[6, 19:25, 19:22] = True
+        self.assertEqual(clipped_observation_frames(masks, [0,1,2,3,4,5,5]), [3])
+
     def test_source_ray_counts_a_missing_proxy_and_a_nearer_blocker(self):
         import torch
         from scene_baseline.interaction_refinement import visible_owner_residual

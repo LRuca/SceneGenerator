@@ -1,6 +1,21 @@
 """Depth-order evidence within represented geometry; missing coverage stays separate."""
 import numpy as np
 
+
+def clipped_observation_frames(mask, witnessed):
+    """Use a positive, sharply clipped silhouette beside a measured occlusion."""
+    area = mask.sum(axis=(1, 2))
+    frames = []
+    for t in sorted(set(witnessed)):
+        nearby = area[max(0,t-4):t+5]
+        if area[t] < 12 or np.count_nonzero(nearby >= area[t]*2) < 2:
+            continue
+        if mask[t, 0].any() or mask[t, -1].any() or mask[t, :, 0].any() or mask[t, :, -1].any():
+            continue
+        frames.append(t)
+    return frames
+
+
 def source_owners(masks, ids, relations=()):
     """Keep only unambiguous source ownership, including structural regions."""
     from .structure_refinement import polygon_mask

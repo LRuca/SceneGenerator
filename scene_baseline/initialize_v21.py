@@ -302,12 +302,15 @@ def initialize(plan_path,out):
     if hinge_model=='joint_visibility':
         output.sort(key=lambda e:ids.index(e['id']));notes.sort(key=lambda e:ids.index(e['entity']))
     # Resolve only observed ownership priority; do not invent hidden masks.
+    # Keep the source silhouettes as evidence for clipped bodies. An assigned
+    # ownership map cannot distinguish absence from overlapping observations.
+    np.savez_compressed(p/'source_masks.npz', masks=np.asarray(masks), ids=np.asarray(ids))
     occupied=np.zeros((n,H,W),bool)
     for j in range(len(masks)):masks[j]&=~occupied;occupied|=masks[j]
     entities=[dict(id=e['id'],label=e['label'],motion=e['motion'],segmentation_prompt=e['label'],confidence=.5,parts=[dict(id=x['id'],kind=x['kind']) for x in e['parts']]) for e in output]
     hyp=dict(schema='scene_baseline.hypothesis.v1',actor=d['actor'],geometry_manifest_sha256=reference(gm)['sha256'],entities=entities,relations=d.get('relations',[]),tool_requests=[])
     write_json(p/'hypothesis.json',hyp);np.savez_compressed(p/'masks.npz',masks=np.array(masks),ids=np.array(ids));import_masks(gm,p/'hypothesis.json',p/'masks.npz',p/'masks')
-    scene=dict(schema='scene_baseline.scene.v1',geometry_manifest=reference(gm),hypothesis=reference(p/'hypothesis.json'),masks_manifest=reference(p/'masks/manifest.json'),coordinate_frame='VGGT world',ground_normal=up.tolist(),entities=output,relations=d.get('relations',[]),stage='automatic_observation_initialization_requires_review',limitations=['single-view predicted geometry is not truth','hidden proportions and topology are explicit semantic priors','no inherited scene; optional source-bound agent image hypotheses are not measured hidden truth'])
+    scene=dict(schema='scene_baseline.scene.v1',geometry_manifest=reference(gm),hypothesis=reference(p/'hypothesis.json'),masks_manifest=reference(p/'masks/manifest.json'),source_masks=reference(p/'source_masks.npz'),coordinate_frame='VGGT world',ground_normal=up.tolist(),entities=output,relations=d.get('relations',[]),stage='automatic_observation_initialization_requires_review',limitations=['single-view predicted geometry is not truth','hidden proportions and topology are explicit semantic priors','no inherited scene; optional source-bound agent image hypotheses are not measured hidden truth'])
     if d.get('camera_calibration'):
         scene['camera_calibration'] = d['camera_calibration']
     validate_scene(scene,n);write_json(p/'scene.json',scene);write_json(p/'initialization_provenance.json',dict(plan=reference(plan_path),source_geometry=reference(gm),observations=provenance,decisions=notes,inherited_scene=False,manual_pixel_coordinates=False,agent_image_hypotheses=d.get('spatial_hypotheses'),automatic_acceptance=False))

@@ -275,7 +275,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     from .scene import load_scene, load_observations, validate_scene
     from .geometry import scene_parts, render_parts
     from .joint_visibility_v20 import soft_hit
-    from .ownership_evidence import source_owners
+    from .ownership_evidence import clipped_observation_frames, source_owners
     from .continuous_crop import EDGES, validate_crop
     from .source_visibility_constraints import ordinal_residual
     from .temporal_occupancy import visible_spans
@@ -294,6 +294,15 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     groups = validate(document, recipe_path, source_video, verify(scene['geometry_manifest']),
                       {e['id'] for e in scene['entities']}, n, passages, walls)
     _, _, _, _, masks, ids = load_observations(verify(scene['geometry_manifest']), verify(scene['hypothesis']), verify(scene['masks_manifest']))
+    source_masks = masks
+    if scene.get('source_masks'):
+        from .contracts import validate_masks
+        with np.load(verify(scene['source_masks']), allow_pickle=False) as archive:
+            source_masks = archive['masks']
+            source_ids = archive['ids'].tolist()
+        validate_masks(source_masks, source_ids, a)
+        if source_ids != ids or np.any(masks & ~source_masks):
+            raise ValueError('Assigned masks must be subsets of the same source instances')
     p = new_run(out)
     torch.set_num_threads(8)
     start = time.monotonic()
@@ -816,6 +825,32 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         # Use the same exclusive source evidence as the scene-wide objective.
         target = sample_rays(region & owner_masks[front], 48)
         local_targets.append((rel, selectors, target))
+    clipped_targets = []
+    clipped_pairs = {}
+    for rel in source_relations:
+        if rel.get('enforce_local_order') and rel['object'] in ids and rel['object'] in adjustable:
+            pair = rel['subject'], rel['object']
+            clipped_pairs.setdefault(pair, set()).update(item['frame'] for item in rel['source_regions'])
+    if clipped_pairs:
+        import cv2
+        # Use a narrow band around the input amodal projection so a tiny source
+        # fragment does not turn the entire image into negative evidence.
+        radius = max(2, round(min(H,W)*.012))
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*radius+1, 2*radius+1))
+        for (front, back), witnessed in sorted(clipped_pairs.items()):
+            raw = source_masks[ids.index(back)]
+            negative = np.zeros_like(raw)
+            for t in clipped_observation_frames(raw, witnessed):
+                own = [part for part in scene_parts(scene, t) if part['entity_id'] == back]
+                if not own:
+                    continue
+                _, labels = render_parts(own, a['K'][t], a['c2w'][t], H, W)
+                seed = cv2.dilate((labels >= 0).astype(np.uint8), kernel)
+                visible_margin = cv2.dilate(raw[t].astype(np.uint8), kernel)
+                negative[t] = (seed != 0) & (visible_margin == 0)
+            target = sample_rays(negative, 96)
+            if len(target[0]):
+                clipped_targets.append((front, back, target))
     targets = {}
     for eid, mask in owner_masks.items():
         if eid not in states:
@@ -1148,6 +1183,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         zero = next(iter(allmat.values())).sum()*0
         occupancy = zero; prior = zero; smooth = zero; relation_loss = zero; visibility = zero; depth_order = zero
         ownership_regression = zero; section_fit = zero; track_fit = zero; crop_fit = zero
+        clipped_visibility = zero
         track_source_checks = []
         ray_source_checks = []
         witnessed_errors = []
@@ -1252,6 +1288,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         if local_targets:
             local_visibility = local_visibility / len(local_targets)
             local_order = local_order / len(local_targets)
+        for front, back, target in clipped_targets:
+            alpha, depth = sample_entity(allmat[back], back, *target)
+            blocker = sample_entity(allmat[front], front, *target)
+            lost, _ = visible_owner_residual(alpha, depth, [blocker], target[-1], scale)
+            clipped_visibility = clipped_visibility + (1-lost)
         for rel, gate in relations:
             kind = rel['kind'];eid = rel['subject']
             if kind == 'above':
@@ -1339,11 +1380,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         total = (8*route + 8*bilateral + 6*clearance + 24*corridor + .02*temporal
                  + 25*occupancy + 2*visibility + 4*ownership_regression + 10*depth_order + 10*relation_loss
                  + 2*local_visibility + 10*local_order + 4*section_fit + 20*track_fit + 10*support
-                 + 10*traversal + 40*foreground_loss + 35*crop_fit + .1*prior + .2*smooth)
+                 + 10*traversal + 40*foreground_loss + 35*crop_fit + 8*clipped_visibility + .1*prior + .2*smooth)
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
                            ownership_regression=ownership_regression, section_fit=section_fit, track_fit=track_fit, final_acceleration=temporal, solid_clearance=clearance, corridor=corridor, route=route, bilateral_overlap=bilateral, above=relation_loss, support=support,
                            local_visibility=local_visibility, local_depth_order=local_order,
                            traversal=traversal, foreground=foreground_loss, continuous_crop=crop_fit,
+                           clipped_visibility=clipped_visibility,
                            prior=prior, smooth=smooth), track_source_checks + ray_source_checks, witnessed_errors
 
     # Initialize bounded root offsets from source-labelled local depth order.
@@ -1603,6 +1645,9 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         producer=reference(__file__), output_scene=reference(p/'scene.json'), steps=steps, seconds=time.monotonic()-start,
         history=history, changes=changes, best_loss=best_loss, passages=passage_reports, foreground=foreground_reports,
         visibility_subjects=sorted(targets), local_occlusion=local_reports, passage_events=route_reports,
+        clipped_visibility=[dict(front=front, back=back, frames=target[0].tolist(),
+                                 rays=target[-1].sum(-1).tolist())
+                            for front, back, target in clipped_targets],
         corridors=corridor_report, source_preservation=dict(
             status=('preserved' if not best_key[0] else 'regression') if corridor_specs else 'not_applicable',
             track_entity_order=[eid for eid in sorted(corridor_specs) if len(states[eid]['track_frames'])],
