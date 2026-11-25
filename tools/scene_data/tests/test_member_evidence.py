@@ -1,0 +1,95 @@
+import unittest
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+from scene_baseline.member_geometry import refine, validate_members
+from tools.scene_data.inspect_members import choose_views, normalize
+
+
+def row_scene():
+    frames, h, w = 6, 180, 320
+    cameras = np.repeat(np.eye(4)[None], frames, axis=0)
+    cameras[:, 0, 3] = np.linspace(-.24,.24,frames)
+    intrinsics = np.repeat(np.array([[205,0,160], [0,205,90], [0,0,1.]])[None], frames, axis=0)
+    arrays = dict(depth=np.ones((frames,h,w)), c2w=cameras, K=intrinsics)
+    root = np.eye(4)
+    root[:3, :3] = np.diag([1,-1,-1])
+    root[:3, 3] = [.14,-.12,4.2]
+    true = root.copy()
+    true[:3, :3] = root[:3, :3] @ Rotation.from_euler("y", .55).as_matrix()
+    true[:3, 3] = [.04,.03,4.2]
+    parts, evidence = [], []
+    for i, (x, offset) in enumerate(zip([-1.,-.35,.35,1.], [0.,.12,-.10,0.])):
+        member = f"post_{i}"
+        matrix = np.diag([.05, 1.35, .05, 1.])
+        matrix[0, 3] = x
+        parts.append(dict(id=member, kind="box", canonical_to_entity=matrix.tolist()))
+        local = np.array([[x+offset,.45,0,1], [x+offset,-.55,0,1], [x+offset,.16,0,1]])
+        for t in range(frames):
+            points = local @ (np.linalg.inv(cameras[t]) @ true)[:3].T @ intrinsics[t].T
+            top, bottom, features = ((points[:,:2]/points[:,2:]+.5)/[w,h]).tolist()
+            # Only one end can be seen in some views. Partial spans are inequalities.
+            middle = ((np.asarray(top)+np.asarray(bottom))/2).tolist()
+            witness = dict(member=member, frame=t, evidence="visible source axis and recurring fitting",
+                           axis=[top,bottom], landmark=dict(name="fitting",point=features))
+            if t%2:
+                witness.update(bottom=bottom, axis=[middle,bottom])
+            else:
+                witness.update(top=top, axis=[top,middle])
+            evidence.append(witness)
+    return dict(parts=parts, entity_to_world=[root.tolist()]), arrays, evidence
+
+
+class MemberEvidenceTests(unittest.TestCase):
+    def test_recovers_perspective_and_nonuniform_spacing_with_partial_ends(self):
+        entity, arrays, evidence = row_scene()
+        validate_members(dict(entity, member_evidence=evidence), len(arrays["depth"]))
+        fitted, report = refine(entity, arrays, evidence)
+        self.assertTrue(report["applied"], report)
+        self.assertEqual(report["shared_landmarks"], ["fitting"])
+        self.assertEqual(report["held_out_frames"], [1, 4])
+        self.assertLess(max(report["after_px"].values()), 1.2)
+        centers = [p["canonical_to_entity"][0][3] for p in fitted["parts"]]
+        self.assertGreater(np.ptp(np.diff(centers)), .15)
+        self.assertGreater(abs(fitted["entity_to_world"][0][2][0]), .4)
+
+    def test_leave_conflicting_held_out_members_unchanged(self):
+        entity, arrays, evidence = row_scene()
+        for row in evidence:
+            if row["frame"] in [1,4]:
+                for point in [*row["axis"], row["landmark"]["point"], row.get("bottom",row.get("top"))]:
+                    point[0] += .20
+        _, report = refine(entity, arrays, evidence)
+        self.assertFalse(report["applied"])
+        self.assertIn(report["reason"], ("held_out_error_did_not_improve", "held_out_member_regressed"))
+
+    def test_view_choice_favors_unanchored_member(self):
+        frames = {}
+        for t in range(5):
+            frames[t] = [
+                dict(id="first", polygon=[[.1,.05],[.12,.05],[.12,.92],[.1,.92]]),
+                dict(id="second", polygon=[[.39,.2],[.41,.2],[.41,.8],[.39,.8]], observed_ends=True),
+            ]
+        occupied = np.zeros((5,100,200), bool)
+        occupied[0,:,12:28] = True
+        picked = choose_views(frames, occupied, np.array([200,100]),
+                             np.repeat(np.eye(4)[None],5,axis=0), budget=1)
+        self.assertEqual(list(picked), ["first"])
+        self.assertNotIn(0, [v["frame"] for v in picked["first"]])
+
+    def test_visible_axis_only_when_end_is_cropped(self):
+        image = np.zeros((120,240,3), np.uint8)
+        image[:104,47:53] = 220
+        view = dict(frame=4, member="a", axis=np.array([[48,0],[48,105]]),
+                    lo=np.array([30,0]), hi=np.array([72,120]), pad=18.)
+        row = dict(axis=[[.45,.03],[.45,.85]], top=[.45,0], bottom=[.45,.87], evidence="bright narrow strip")
+        result = normalize(row, view, image, np.zeros((120,240),bool))
+        self.assertIsNotNone(result)
+        self.assertNotIn("top", result)
+        self.assertIn("bottom", result)
+        self.assertAlmostEqual(result["axis"][0][0], .2083, delta=.013)
+
+
+if __name__ == "__main__":
+    unittest.main()

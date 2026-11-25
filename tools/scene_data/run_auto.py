@@ -141,10 +141,22 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
                     annotations_path, "--plan", plan_dir / "plan.json", "--dispatch", dispatch_path,
                     "--recipe", model / "recipe.json", "--out", compiled, *inherit)
         report = read_json(compiled / "report.json")
+    structure = None
+    member_inspection = None
+    if "structure" in report["written"] and any(
+            shape.get("depth_anchor", {}).get("mode") == "scale_only"
+            for shape in read_json(compiled / report["written"]["structure"])["shapes"]):
+        inspection = out / f"member_inspection_r{r}"
+        auto.module(f"member_inspection_r{r}", "inspect_members", "--source-run", run,
+                    "--compiled", compiled, "--out", inspection)
+        member_inspection = auto.count(f"member_inspection_r{r}", inspection / "report.json")["status"]
+        if member_inspection == "supplemented":
+            structure = inspection / "structure_hypotheses.json"
     flags = ["--resume", "--candidate-selection", compiled / "candidate_selection.json"]
     for kind in ("spatial", "structure", "interaction"):
         if kind in report["written"]:
-            flags += [f"--{kind}-hypotheses", compiled / report["written"][kind]]
+            path = structure if kind == "structure" and structure else compiled / report["written"][kind]
+            flags += [f"--{kind}-hypotheses", path]
     auto.pipeline(f"model_r{r}_fit", *common, *flags)
     result = read_json(model / "result.json")
     checks = out / f"event_checks_r{r}.json"
@@ -160,7 +172,7 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
                 sparse_keys={e: v.get("sparse_keys") for e, v in report["entities"].items() if v.get("sparse_keys")},
                 complete_frames={e: len(v["complete_frames"]) for e, v in report["entities"].items()
                                  if "complete_frames" in v},
-                refill=refill, compile=str(compiled),
+                refill=refill, member_inspection=member_inspection, compile=str(compiled),
                 skipped=report["skipped"], revision=decision.get("revision"), failure=decision.get("failure"),
                 annotations=str(annotations_path), dispatch=reference(dispatch_path), event_checks=reference(checks),
                 control_prompt=decision.get("control_prompt"), analysis=decision.get("analysis"))

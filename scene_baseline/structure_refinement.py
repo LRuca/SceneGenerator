@@ -123,6 +123,9 @@ def validate(doc, geometry, source_video, shape, entity_ids):
             size, center = np.asarray(part['size'], float), np.asarray(part['center'], float)
             if part['kind'] not in ('box', 'plane', 'cylinder', 'sphere', 'cone') or size.shape != (3,) or center.shape != (3,) or not np.isfinite(np.r_[size, center]).all() or np.any(size <= 0):
                 raise ValueError('Invalid dimensionless semantic part')
+        if 'member_evidence' in spec:
+            from .member_geometry import validate_members
+            validate_members(spec, n)
         for ratio in spec.get('dimension_ratios', []):
             axes=ratio.get('axes', [])
             if len(axes)!=2 or any(type(v) is not int or v not in (0,1,2) for v in axes) or axes[0]==axes[1] or not np.isfinite(ratio.get('ratio',0)) or ratio.get('ratio',0)<=0 or not ratio.get('evidence'):
@@ -788,6 +791,10 @@ def refine(scene_path, hypothesis_path, source_video, out):
         if 'depth_anchor' in spec:
             report['depth_anchor'] = dict(kind='shared_scale_depth' if depth_gauge else 'source_point_camera_depth',
                                           **spec['depth_anchor'])
+        if spec.get('member_evidence'):
+            from .member_geometry import refine as refine_members
+            fitted, report['member_geometry'] = refine_members(fitted, a, spec['member_evidence'])
+            fitted['initialization']['source_member_geometry'] = report['member_geometry']['applied']
         replacements[eid] = fitted
         shape_reports.append(report)
     scene['entities']=[replacements.pop(e['id'],e) for e in scene['entities']]+layouts+list(replacements.values())

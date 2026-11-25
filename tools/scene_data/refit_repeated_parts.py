@@ -126,7 +126,8 @@ def refine_scene(path, scene, arrays, tracks, out):
     updated = dict(scene, entities=[])
     reports = []
     for entity in scene["entities"]:
-        if entity["id"] in tracks and entity["motion"] == "static":
+        if (entity["id"] in tracks and entity["motion"] == "static"
+                and not entity["initialization"].get("source_member_geometry")):
             entity, report = refine_members(entity, arrays, tracks[entity["id"]])
             if report:
                 reports.append(report)
@@ -137,7 +138,7 @@ def refine_scene(path, scene, arrays, tracks, out):
         mapping, _ = bind_members(updated, arrays, tracks)
         for i, entity in enumerate(updated["entities"]):
             eid = entity["id"]
-            if eid in mapping:
+            if eid in mapping and not entity["initialization"].get("source_member_geometry"):
                 updated["entities"][i], ends[eid] = refine_endpoints(entity, arrays, tracks[eid], mapping[eid])
     folder = new_run(out)
     write_json(folder/"report.json", dict(input_scene=reference(path), repeated_members=reports,
