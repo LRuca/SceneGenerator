@@ -380,10 +380,24 @@ class Dispatch:
                      source_contacts=[dict(frame=t, uv=uv.tolist())], evidence=evidence(row))]))
         return phases
 
+    def observed_support_region(self, uv, frame, outlines, shape):
+        """Validate named static support against a same-frame or stable bracketed outline."""
+        from scene_baseline.structure_refinement import polygon_mask
+
+        if frame in outlines:
+            return self.near_mask(uv[None], polygon_mask(outlines[frame], *shape))
+        before = max((t for t in outlines if t < frame), default=None)
+        after = min((t for t in outlines if t > frame), default=None)
+        if before is None or after is None:
+            return False
+        left, right = (polygon_mask(outlines[t], *shape) for t in (before, after))
+        overlap = (left & right).sum()
+        union = (left | right).sum()
+        return bool(union and overlap >= .6*union and self.near_mask(uv[None], left & right))
+
     def part_support_phases(self, actions, subjects, targets, masks, regions):
         """Compile source-visible bottom-to-top contact between modeled parts."""
         from tools.scene_data.action_constraints import covers
-        from scene_baseline.structure_refinement import polygon_mask
 
         by_id = {action["id"]: action for action in actions}
         support = {}
@@ -401,13 +415,10 @@ class Dispatch:
             if not self.near_mask(uv[None], masks[entity][t]):
                 continue
             if target in masks:
-                target_mask = masks[target][t]
+                supported = self.near_mask(uv[None], masks[target][t])
             else:
-                outline = regions.get(target, {}).get(t)
-                if outline is None:
-                    continue
-                target_mask = polygon_mask(outline, *masks[entity].shape[1:])
-            if not self.near_mask(uv[None], target_mask):
+                supported = self.observed_support_region(uv, t, regions.get(target, {}), masks[entity].shape[1:])
+            if not supported:
                 continue
             support.setdefault((entity, part, target, target_part), {})[t] = (uv.tolist(), evidence(row))
         phases = []

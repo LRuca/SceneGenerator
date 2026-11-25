@@ -68,6 +68,14 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(ledger[0]["coverage"]["contact"]["status"], "compiled")
         self.assertFalse(refill_needed(ledger))
 
+        stable = self.dispatch.part_support_phases([action], actors, surfaces, {"parcel": self.mask},
+                                                   {"bench": {2: outline, 6: outline}})
+        self.assertEqual(len(stable), 1)
+        shifted = (np.asarray(outline)+[.3, 0]).tolist()
+        conflicting = self.dispatch.part_support_phases([action], actors, surfaces, {"parcel": self.mask},
+                                                        {"bench": {2: outline, 6: shifted}})
+        self.assertEqual(conflicting, [])
+
     def test_spline_uses_box_carrier_and_keeps_a_holdout(self):
         self.dispatch.doc["representations"] = [
             dict(entity="body", representation="spline", evidence="The visible centerline bends.",
