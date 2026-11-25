@@ -317,6 +317,10 @@ def lift_box(boxes, a, mask, rotation, shown=None):
         y, x = np.nonzero(mask[t])
         if len(x):
             open_sides[t] = [x.min() <= 1, y.min() <= 1, x.max() >= w-2, y.max() >= h-2]
+    border = np.array([0., 0., w - 1., h - 1.])
+    # Tracked boxes can drift inward even on frames where the source mask reaches
+    # the border. Use the camera raster boundary for the open side on those frames.
+    boxes = np.where(open_sides, border, boxes)
     widths = ((boxes[:, 2]-boxes[:, 0])*surface/a['K'][:, 0, 0])[shown]
     heights = ((boxes[:, 3]-boxes[:, 1])*surface/a['K'][:, 1, 1])[shown]
     whole = ~open_sides[shown].any(1)
@@ -336,7 +340,7 @@ def lift_box(boxes, a, mask, rotation, shown=None):
         # Depth is a weak lifting prior; image occupancy is the task constraint.
         signed = predicted-boxes
         one_sided = np.concatenate([np.maximum(signed[:, :2], 0), np.minimum(signed[:, 2:], 0)], -1)
-        error = np.c_[np.where(open_sides, one_sided, signed)/max(h, w), (centers-centers0)/scale*.1]
+        error = np.c_[np.where(open_sides, 8 * one_sided, signed)/max(h, w), (centers-centers0)/scale*.1]
         return np.r_[(error*shown[:, None]).ravel(), (np.diff(centers, n=2, axis=0)*smooth[:, None]).ravel()/scale*.5]
     fit = least_squares(residual, np.r_[np.log([width, height]), centers0.ravel()],
         jac_sparsity=_sparsity(n, 2, 3, 7), max_nfev=60, loss='soft_l1', f_scale=.03)

@@ -154,7 +154,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-run", required=True, type=Path, help="Existing source run with run.json/rgb.npy/rgb.mp4")
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--views", type=int, default=8)
+    parser.add_argument("--views", type=int, default=12)
     parser.add_argument("--no-package", action="store_true")
     args = parser.parse_args()
     start = time.perf_counter()

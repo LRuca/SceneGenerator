@@ -20,7 +20,7 @@ from tools.scene_data.vlm_client import BASE_URL, MODEL, chat_json, image_part, 
 
 MATERIALS = ("neutral", "wood", "plastic", "metal", "fabric", "fur", "stone")
 ROLES = ("primary", "key_prop", "support")
-MAX_ENTITIES = 4
+MAX_ENTITIES = 8
 PROMPT = """You plan a simplified single-view 3D proxy scene from a short video. You receive the
 original text prompt and evenly spaced frames, each labeled with its geometry_frame index.
 Describe only what the frames show.
@@ -31,6 +31,7 @@ Return one JSON object:
  "entities": [{"id": "lowercase_snake_case", "label": "short noun phrase",
                "query": "short noun phrase for an open-vocabulary video segmenter",
                "query_frame": <one of the supplied geometry_frame values>,
+               "additional_visible_frames": [<up to two supplied frames where this same entity is clearly visible>],
                "category": "vehicle"|"bicycle_rider"|"person"|"generic",
                "role": "primary"|"key_prop"|"support",
                "material": "neutral"|"wood"|"plastic"|"metal"|"fabric"|"fur"|"stone",
@@ -48,12 +49,17 @@ Return one JSON object:
                         "status": "supported"|"contradicted"|"unknown", "evidence": "..."}],
  "control_prompt": "one or two sentences describing the visible action and camera for a video generator"}
 
-entities: at most four people, animals, vehicles or moved objects that matter to the
+entities: at most eight people, animals, vehicles or moved objects that matter to the
 action, occlusion or composition, most important first, exactly one with role primary.
 A person riding a bicycle or motorcycle is one entity with category bicycle_rider.
 Cars, vans, trucks and buses are vehicle. Choose query_frame where that entity is
-large, sharp and unoccluded. The query must single out that entity, for example by
-color and type. Do not list static scenery as an entity.
+large, sharp and unoccluded. The query must single out that entity by its most
+visible appearance and type, using a short noun phrase without action or other
+objects. List separately trackable actors and props when their joint motion
+matters. Check for brief crossing actors, changes of direction and reappearances
+across the full sequence. Use additional_visible_frames for an early appearance
+and a later appearance separated from query_frame where this entity is distinctly
+visible. Only report frames with direct visual evidence. Do not list static scenery as an entity.
 structures: at most three static background structures that hide part of an entity or
 bound the space the entities move in: a wall, fence or shelf row behind the action as
 kind wall; a near mound, crest, ledge or slope of the terrain that hides the lower part
@@ -128,6 +134,10 @@ def normalize(doc, source_prompt, allowed_frames, frame_count):
                         role=row.get("role") if row.get("role") in ROLES else "key_prop",
                         material=row.get("material") if row.get("material") in MATERIALS else "neutral",
                         evidence=str(row.get("evidence", "")).strip())
+            extra = row.get("additional_visible_frames")
+            if isinstance(extra, list):
+                item["additional_visible_frames"] = list(dict.fromkeys(
+                    t for t in extra if type(t) is int and t in allowed_frames and t != frame))[:2]
             if row["category"] == "generic":
                 ratio = proportions(row.get("proportions"))
                 if ratio:
@@ -217,7 +227,7 @@ def fallback_queries(entity):
 
 def observations(plan):
     return [dict(id=e["id"], label=e["label"], query=e["query"], query_frame=e["query_frame"],
-                 fallback_queries=fallback_queries(e),
+                 fallback_queries=fallback_queries(e), additional_visible_frames=e.get("additional_visible_frames", []),
                  role="actor" if e["role"] == "primary" else "prop", motion="rigid_dynamic", kind="box")
             for e in plan["entities"]]
 
@@ -255,7 +265,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-run", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--views", type=int, default=8)
+    parser.add_argument("--views", type=int, default=12)
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--base-url", default=BASE_URL)
     parser.add_argument("--timeout", default=180, type=float)

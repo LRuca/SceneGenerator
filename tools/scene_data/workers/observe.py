@@ -58,7 +58,7 @@ def main():
                 entities=[]
                 for e in c['entities']:
                     query={'woman':'woman','man':'man','railing':'railing','ground':'floor'}.get(e['id'],e['query']) if a.generic_queries else e['query']
-                    entities.append(dict(id=e['id'],label=e['label'],motion='static' if e['motion']=='static' else 'rigid',target_motion=e['motion'],segmentation_prompt=query,fallback_queries=e.get('fallback_queries',[]),confidence=.5,query_frame=e.get('query_frame',0),query_frame_policy=e.get('query_frame_policy','fixed'),query_parent=e.get('query_parent'),candidate_association=e.get('candidate_association'),parts=[dict(id=e['id']+'_proxy',kind=e['kind'],role=e['role'])]))
+                    entities.append(dict(id=e['id'],label=e['label'],motion='static' if e['motion']=='static' else 'rigid',target_motion=e['motion'],segmentation_prompt=query,fallback_queries=e.get('fallback_queries',[]),additional_visible_frames=e.get('additional_visible_frames',[]),confidence=.5,query_frame=e.get('query_frame',0),query_frame_policy=e.get('query_frame_policy','fixed'),query_parent=e.get('query_parent'),candidate_association=e.get('candidate_association'),parts=[dict(id=e['id']+'_proxy',kind=e['kind'],role=e['role'])]))
                 hyp=dict(schema='scene_baseline.hypothesis.v1',actor='semantic recipe vocabulary; not proof of observed presence',geometry_manifest_sha256=reference(run/'geometry/manifest.json')['sha256'],entities=entities,relations=[],tool_requests=[])
                 write_json(p/'hypothesis.json',hyp)
                 predictor=build_sam3_video_predictor(checkpoint_path='/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/baseline/weights/facebook/sam3/sam3.pt',gpus_to_use=[0],compile=False)
@@ -81,7 +81,19 @@ def main():
                             ent['query_frame'],frame_selection=parent_visibility_frame(parent_mask)
                         elif ent['query_frame_policy']!='fixed':raise ValueError('Unsupported query frame policy')
                         attempts=[];previous_tracks=[];agreements=[];identity_unresolved=False;attempt_dir=dest/'attempts';attempt_dir.mkdir()
-                        for attempt_index,(query,query_frame) in enumerate(query_attempt_schedule(ent['segmentation_prompt'],ent['fallback_queries'],ent['query_frame'],len(z['depth']))):
+                        schedule = query_attempt_schedule(ent['segmentation_prompt'], ent['fallback_queries'],
+                                                          ent['query_frame'], len(z['depth']))
+                        anchors = [t for t in ent['additional_visible_frames'][:2] if type(t) is int and 0 <= t < len(z['depth'])]
+                        base_complete = False
+                        extra_masks, extra_ids = [], []
+                        scheduled = [(q, t, False) for q, t in schedule]
+                        scheduled += [(ent['segmentation_prompt'], t, True) for t in anchors]
+                        for attempt_index, (query, query_frame, additional) in enumerate(scheduled):
+                            if additional:
+                                if identity_unresolved or any(track[:, query_frame].any() for track in [base_masks, *extra_masks]):
+                                    continue
+                            elif base_complete:
+                                continue
                             attempt=attempt_dir/f'{attempt_index:02d}';attempt.mkdir()
                             session=predictor.handle_request(dict(type='start_session',resource_path=str(frames)))['session_id']
                             try:
@@ -93,14 +105,17 @@ def main():
                                     for j,oid in enumerate(r['out_obj_ids'].tolist()):instances.setdefault(int(oid),np.zeros(native.shape[:3],bool))[t]=np.asarray(raw_masks[j],bool).squeeze()
                             finally:
                                 predictor.handle_request(dict(type='close_session',session_id=session));session=None
-                            keys=sorted(instances);ids=[ent['id']+':candidate_'+str(k) for k in keys]
+                            keys = sorted(instances)
+                            suffix = f'_anchor_{query_frame}' if additional else ''
+                            ids = [f"{ent['id']}:candidate_{k}{suffix}" for k in keys]
                             native_masks=np.stack([instances[k] for k in keys]) if keys else np.empty((0,*native.shape[:3]),bool)
                             np.savez_compressed(attempt/'native_masks.npz',masks=native_masks,ids=np.array(ids,dtype='U100'))
                             masks=map_native_masks(native_masks,z['depth'].shape[1:],z['original_to_model'])
                             np.savez_compressed(attempt/'masks.npz',masks=masks,ids=np.array(ids,dtype='U100'))
                             attempt_frame_selection={**frame_selection,'selected_frame':query_frame,'planned_frame':ent['query_frame'],'fallback_policy':'bounded canonical anchors after absent/unique sparse evidence'}
                             evidence=dict(query=query,native_data=reference(attempt/'native_masks.npz'),coordinate_mapping=reference(p/'coordinate_mapping.json'),propagation_requests=[{k:v for k,v in req.items() if k!='session_id'} for req in propagation_requests('',query_frame,len(z['depth']))],query_frame_selection=attempt_frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(attempt/'masks.npz'),policy='canonical fallback after absent or unique sparse evidence; cross-query identity agreement required')
-                            if len(ids)==1:
+                            evidence['additional_visible_anchor'] = additional
+                            if len(ids)==1 and not additional:
                                 current_agreements=[attempt_identity_agreement(old,masks[0]) for old in previous_tracks]
                                 agreements.extend(current_agreements)
                                 if any(not r['passed'] for r in current_agreements):identity_unresolved=True
@@ -108,9 +123,20 @@ def main():
                                 evidence['cross_attempt_identity']=current_agreements
                             write_json(attempt/'manifest.json',evidence)
                             attempts.append(reference(attempt/'manifest.json'))
-                            if identity_unresolved or not needs_more_query_evidence(ids,evidence['visible_frames']):break
+                            if additional:
+                                covered = masks[:, query_frame].any(axis=(1, 2))
+                                extra_masks.append(masks[covered])
+                                extra_ids.extend(candidate for candidate, keep in zip(ids, covered) if keep)
+                            else:
+                                base_masks, base_ids = masks, ids
+                                base_query, base_selection, base_attempt = query, attempt_frame_selection, attempts[-1]
+                                base_complete = identity_unresolved or not needs_more_query_evidence(ids, evidence['visible_frames'])
+                        # Separate identities survive as candidates for visual review. The re-query
+                        # cannot replace a track or independently certify any mask.
+                        masks = np.concatenate([base_masks, *extra_masks], axis=0)
+                        ids = base_ids + extra_ids
                         np.savez_compressed(dest/'masks.npz',masks=masks,ids=np.array(ids,dtype='U100'))
-                        report=dict(entity=ent['id'],query=query,primary_query=ent['segmentation_prompt'],query_attempts=attempts,selected_attempt=attempts[-1],query_frame_selection=attempt_frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(dest/'masks.npz'),status='pending_current_chat_visual_identity_review')
+                        report=dict(entity=ent['id'],query=base_query,primary_query=ent['segmentation_prompt'],query_attempts=attempts,selected_attempt=base_attempt,query_frame_selection=base_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(dest/'masks.npz'),status='pending_current_chat_visual_identity_review')
                         report['cross_attempt_identity']=agreements
                         if identity_unresolved:
                             report.update(status='blocked_observation_evidence',evidence_issue={'issue':'unresolved_cross_query_identity','attempts':attempts})

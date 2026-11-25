@@ -82,6 +82,8 @@ def key_frames(seen, shown, masks, extra=()):
             if options:
                 inner = [t for t in options if not touches_border(masks[t])]
                 keys.add((inner or options)[0])
+        if observed:
+            keys.update((observed[0], observed[-1]))
         keys.update(t for t in extra if start <= t <= end and seen[t])
     return sorted(int(t) for t in keys)
 
@@ -667,6 +669,25 @@ def member_strips(corners, parts, width, positions=None):
     return strips
 
 
+def interpolate_strips(frames):
+    """Propagate each observed member within its annotated time interval."""
+    result = dict(frames)
+    tracks = defaultdict(list)
+    for t, members in sorted(frames.items()):
+        for member in members:
+            tracks[member["id"]].append((t, np.asarray(member["polygon"])))
+    for identifier, keys in tracks.items():
+        for (start, first), (end, last) in zip(keys, keys[1:]):
+            for t in range(start + 1, end):
+                # Existing observations take precedence for this member.
+                if any(m["id"] == identifier for m in result.get(t, ())):
+                    continue
+                alpha = (t - start) / (end - start)
+                polygon = ((1 - alpha) * first + alpha * last).round(4).tolist()
+                result[t] = [*result.get(t, ()), dict(id=identifier, polygon=polygon)]
+    return result
+
+
 MEMBER_MIN_WIDTH = .012
 
 
@@ -1035,10 +1056,11 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     inherited = {}
     if inherit_path:
         # A revision pass may drop static background marks it was not asked about;
-        # supports and structures absent from this pass keep the previous observations.
+        # preserve observations at frames and corners that it did not relabel.
         background = {s["id"] for s in plan.get("supports", [])} | {s["id"] for s in plan.get("structures", [])}
         def owner(r):
-            return r["kind"], (r["part_id"] if r["kind"] == "support" else r["entity_id"])
+            return (r["kind"], r["part_id"] if r["kind"] == "support" else r["entity_id"],
+                    r["geometry_frame"], r["part_id"] if r["kind"] == "corner" else None)
         present = {owner(r) for r in annotations["observations"]}
         for row in read_json(inherit_path)["observations"]:
             key = owner(row)
@@ -1131,13 +1153,21 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     report["structures"] = background
     shape_regions = {s["entity"]: s.pop("_regions") for s in shapes}
     strips = {s["entity"]: s.pop("_strips") for s in shapes}
-    strips = {k: v for k, v in strips.items() if v}
+    strips = {k: interpolate_strips(v) for k, v in strips.items() if v}
     order_phases, order_report = depth_order(all_masks, bundle["depth"], walls, shape_regions, h, w, n, strips)
     report["depth_order"] = order_report
     for plane in walls:
         if plane["id"] in order_report["backdrops"]:
             plane["mode"] = "perspective"
             plane["bounds"] = plane["regions"]
+        if plane["role"] == "surface":
+            # Fit the near face where its boundary actually hides an actor. A
+            # wide outline away from the event can sample a different terrain face.
+            frames = {t for entity in all_masks for t in order_report.get(f"{plane['id']}>{entity}", [])}
+            local = [row for row in plane["regions"] if row["frame"] in frames]
+            if len(local) >= 2:
+                plane["regions"] = plane["bounds"] = local
+                background[plane["id"]]["fit_frames"] = sorted(frames)
     layout += walls
     if layout or shapes:
         structure = dict(schema="scene_baseline.structure_hypotheses.v1", source_video=reference(video),

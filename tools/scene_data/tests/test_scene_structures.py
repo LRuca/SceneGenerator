@@ -255,6 +255,13 @@ class StructureGeometryTests(unittest.TestCase):
         self.assertGreater(heights[0], heights[-1])  # the far end is shorter in the image
         self.assertTrue(all(w > 0 for w in widths))
 
+    def test_interpolate_strips_between_observations_only(self):
+        first = [[.1, .2], [.2, .2], [.2, .8], [.1, .8]]
+        last = [[.3, .2], [.4, .2], [.4, .8], [.3, .8]]
+        got = ch.interpolate_strips({1: [dict(id="post", polygon=first)], 3: [dict(id="post", polygon=last)]})
+        self.assertEqual(set(got), {1, 2, 3})
+        self.assertEqual(got[2][0]["polygon"], [[.2, .2], [.3, .2], [.3, .8], [.2, .8]])
+
     def test_snap_members_moves_onto_seen_ridges(self):
         h, w = 100, 200
         image = np.full((h, w, 3), 200, np.uint8)
@@ -291,7 +298,7 @@ class StructureGeometryTests(unittest.TestCase):
         for t in range(n):
             x0 = 30 + 5 * t
             mask[t, 10:30, x0:w] = True
-            boxes.append([x0, 10, w - 1, 29])
+            boxes.append([x0, 10, w - 5, 29])
         centers, size, _ = lift_box(np.array(boxes, float), a, mask, np.eye(3))
         right = (centers[:, 0] + size[0] / 2) / (centers[:, 2] - size[2] / 2) * 50 + 30
         self.assertTrue(np.all(right >= w - 1.5))

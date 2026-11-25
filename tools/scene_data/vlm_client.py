@@ -55,6 +55,8 @@ def chat(system, parts, model=MODEL, base_url=BASE_URL, timeout=180, retries=Non
     """One completion with bounded retry; transient failures wait base*2^k (<=300 s) and retry."""
     from openai import APIError, OpenAI
 
+    if not base_url or not model:
+        raise ValueError("The VLM model and provider endpoint must be explicit")
     if not os.environ.get("OPENAI_API_KEY", "").strip():
         raise RuntimeError("Set OPENAI_API_KEY for the Venus request")
     retries = RETRIES if retries is None else retries

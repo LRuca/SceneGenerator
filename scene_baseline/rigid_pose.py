@@ -140,6 +140,25 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None, rgb=N
     scene_scale = np.median(np.linalg.norm(centers[shown] - a['c2w'][shown, :3, 3], axis=1))
     local = [np.asarray([p['local'] for p in key['points']]) for key in keys]
     pixels = [np.asarray([p['uv'] for p in key['points']]) * [w, h] - .5 for key in keys]
+    # A well-observed pair far apart along the local longitudinal axis directly
+    # constrains heading and pitch in the image, even for a planar landmark set.
+    axis_pairs = []
+    for points, uv, key in zip(local, pixels, keys):
+        eligible = []
+        for left, right in itertools.combinations(range(len(points)), 2):
+            offset = np.abs(points[right] - points[left])
+            distance = np.linalg.norm(uv[right] - uv[left])
+            weights = [key['points'][j].get('weight', 1.) for j in (left, right)]
+            if offset[0] >= .4 and max(offset[1:]) < .05 and distance >= 4 and min(weights) >= 1:
+                eligible.append((distance, left, right))
+        axis_pairs.append(max(eligible)[1:] if eligible else None)
+
+    def axis_error(estimate, uv, pair):
+        if pair is None:
+            return np.empty(0)
+        left, right = pair
+        return ((estimate[right] - estimate[left]) - (uv[right] - uv[left])) / image_scale
+
     # Points on parts that move relative to the body (a rider's head) carry a weight below one.
     point_weight = [np.repeat(np.asarray([p.get('weight', 1.) for p in key['points']], float), 2) for key in keys]
     unit_corners = np.array(list(itertools.product([-.5, .5], repeat=3)))
@@ -159,7 +178,7 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None, rgb=N
     sparse = np.array([bool(key.get('sparse')) for key in keys])
     candidates = []
     initial = []
-    for t, points, uv, few in zip(frames, local, pixels, sparse):
+    for t, points, uv, few, pair in zip(frames, local, pixels, sparse, axis_pairs):
         options = [(centers[t], rotation)]
         solvers = [cv2.SOLVEPNP_SQPNP]
         if len(points) == 3:
@@ -185,7 +204,7 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None, rgb=N
             estimate, depth = image((points*size0) @ basis.T + root, t)
             errors = ((estimate-uv)/image_scale).ravel()
             behind = np.maximum(.01-depth/scene_scale, 0)
-            cost = np.mean(errors**2) + np.sum(behind**2)
+            cost = np.mean(errors**2) + np.sum(behind**2) + np.sum(axis_error(estimate, uv, pair)**2)
             if few:
                 envelope = image((corners*size0) @ basis.T + root, t)[0]
                 cost += .5*np.mean((envelope_error(np.r_[envelope.min(0), envelope.max(0)], boxes[t],
@@ -228,10 +247,11 @@ def fit_pose(spec, a, boxes, centers, size, rotation, shown, *, mask=None, rgb=N
     def residual(value):
         shape, roots, bases = decode(value)
         terms = []
-        for t, points, uv, c, basis, pw in zip(frames, local, pixels, roots, bases, point_weight):
+        for t, points, uv, c, basis, pw, pair in zip(frames, local, pixels, roots, bases, point_weight, axis_pairs):
             predicted, depth = image((points * shape) @ basis.T + c, t)
             terms.extend((((predicted - uv) / image_scale).ravel() * pw,
-                          np.minimum(depth / scene_scale - .01, 0.)))
+                          np.minimum(depth / scene_scale - .01, 0.),
+                          2 * axis_error(predicted, uv, pair)))
         # The local landmarks can span a small fraction of the object.
         # Keep the shared dimensions and pose consistent with the full
         # image envelope while they are still adjustable.
