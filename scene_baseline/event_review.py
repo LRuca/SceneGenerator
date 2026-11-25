@@ -221,11 +221,11 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
                         point = relative[i] + fraction*(relative[i+1]-relative[i])
                         x = float(point@passage['right'])
                         y = float(point@up)*passage['width']
-                        height = passage.get('height')
+                        opening_height = passage.get('height')
                         locations.append(dict(frame=float(first+i+fraction),signed_distance=0.,
                                               lateral_offset=x,height_above_threshold=y,crossing_sample=True,
                                               within_opening=bool(abs(x)<=.5 and
-                                                  (height is None or 0<=y<=height))))
+                                                  (opening_height is None or 0<=y<=opening_height))))
                     locations.sort(key=lambda row:row['frame'])
                     rows.append(dict(kind=kind,event=relation,frames=locations))
                     continue
