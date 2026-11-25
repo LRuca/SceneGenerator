@@ -116,6 +116,7 @@ class Dispatch:
                     review_keys=[review], landmarks=landmarks,
                     track_keys=[tracks[t] for t in sorted(tracks) if t != review["frame"]],
                     length_mode="fixed", evidence=evidence(row),
+                    select_plane=True, off_plane_evidence=str(row.get("off_plane_evidence") or "")[:600],
                     expected_change="The body follows its observed curved centerline.")
 
     def assembly(self, row, mask, shown):
@@ -248,6 +249,25 @@ class Dispatch:
         self.report["structure_frames"] = sorted({row["geometry_frame"] for row in output})
         return output
 
+    def support_phases(self, humans, surfaces, masks):
+        phases = []
+        for row in self.doc.get("supports", []):
+            entity, support, t = (row.get(k) for k in ("entity", "surface", "frame"))
+            if (not isinstance(entity, str) or entity not in humans or not isinstance(support, str)
+                    or support not in surfaces or not evidence(row)):
+                continue
+            uv = self.point(t, row.get("point"))
+            if uv is None or not self.near_mask(uv[None], masks[entity][t]):
+                continue
+            local = np.argwhere(masks[entity][t])
+            if not len(local) or uv[1] * self.wh[1] < np.percentile(local[:, 0], 75):
+                continue
+            phases.append(dict(frames=[t, t], evidence=evidence(row), relations=[
+                dict(kind="supported_by", subject=entity, subject_part="foot_support", object=support,
+                     object_part="surface", subject_anchor=[0, -.5, 0], basis="observed",
+                     evidence_frames=[t], evidence=evidence(row))]))
+        return phases
+
     def occlusion_phases(self, masks, solid, parts, phases, strips=None):
         from .compile_hypotheses import polygon_mask
         valid = set(masks) | set(solid)
@@ -263,7 +283,19 @@ class Dispatch:
                 continue
             region = polygon_mask(points, h, w)
             neighborhood = cv2.dilate(region.astype(np.uint8), np.ones((17, 17), np.uint8)).astype(bool)
-            if any(not (masks[e][t] & neighborhood).any() for e in (front, back) if e in masks):
+            if back in masks and not (masks[back][t] & neighborhood).any():
+                if row.get("back_fully_hidden") is not True or masks[back][t].sum() >= 12:
+                    continue
+                visible = np.flatnonzero(masks[back].sum(axis=(1, 2)) >= 12)
+                before, after = visible[visible < t], visible[visible > t]
+                if not len(before) or not len(after):
+                    continue
+                lo, hi = before[-1], after[0]
+                centers = [np.argwhere(masks[back][k]).mean(0) for k in (lo, hi)]
+                y, x = np.rint(centers[0] + (centers[1]-centers[0]) * (t-lo)/(hi-lo)).astype(int)
+                if not neighborhood[y, x]:
+                    continue
+            if front in masks and not (masks[front][t] & neighborhood).any():
                 continue
             if front in masks and not (masks[front][t] & region).any():
                 continue

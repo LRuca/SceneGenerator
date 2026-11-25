@@ -86,6 +86,7 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'interaction_hypotheses':out/'interaction_hypotheses.json',
         'structure_hypotheses':out/'structure_hypotheses.json',
         'candidate_selection':out/'candidate_selection.json',
+        'fit_checkpoints':out/'fit_checkpoints.json',
         'structure_diagnostics':out/'structure/report.json',
         'structure_feedback':out/'structure_feedback/feedback.json',
         'structure_overlay':out/'structure_feedback/overlay.mp4',
@@ -112,6 +113,12 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
             path = out/('passage_'+stage)/name
             if path.is_file():
                 evidence['passage_'+stage+'/'+name] = ref(path)
+    for path in sorted((out/'scene_views').glob('frame_*.jpg')):
+        evidence['scene_views/'+path.name] = ref(path)
+    for filename in ('contact.jpg', 'manifest.json', 'views.mp4'):
+        path = out/'scene_views'/filename
+        if path.is_file():
+            evidence['scene_views/'+filename] = ref(path)
     sam=source_dir/'sam'
     for path in sorted(sam.rglob('*')) if sam.is_dir() else []:
         if path.is_file() and path.suffix in ('.jpg','.png','.json'):

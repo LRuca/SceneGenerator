@@ -15,6 +15,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     from scene_baseline.review_scene_v16 import review
     from scene_baseline.component_quality import evaluate
     out=Path(out);run_dir=Path(run_dir)
+    parent_packet = {}
     if revision_parent is not None:
         previous=validate_decision(revision_parent,require_accept=False)
         if previous['decision']!='revise' or previous['repair_attempt']>=1:raise ValueError('No unused agent-authorized repair')
@@ -25,7 +26,10 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         seedance_submission_allowed=False,training_accepted=False,
         execution_budget=dict(candidate_fits=1,fit_steps=FIT_STEPS,fit_resolution=FIT_RESOLUTION,max_repairs=1),
         metrics_role='advisory_only',automatic_retry=False)
+    from tools.scene_data.fit_checkpoints import Checkpoints
+    checkpoints = Checkpoints(out, parent_packet)
     def finish():
+        checkpoints.save()
         write(out/'result.json',result);prepare(out,recipe,result,run_dir,revision_parent)
         print('AGENT REVIEW REQUIRED',out,flush=True)
     passage_ids = set()
@@ -81,12 +85,24 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
                 reason='No numeric visibility pruning before agent inspection')
         if not structure_hypotheses or structure['camera']['mode'] == 'estimated':
             from scene_baseline.camera_calibration import calibrate_plan
-            calibrated = calibrate_plan(proposal, out/'camera_calibration')
-            result['camera_calibration'] = ref(out/'camera_calibration/report.json')
-            if calibrated is not None:
-                proposal['camera_calibration'] = calibrated
+            camera_dir = out/'camera_calibration'
+            fields = ('observation', 'head_observation', 'base_observation', 'lid_observation')
+            excluded = [{field: e[field] for field in fields if field in e}
+                        for e in proposal['entities'] if e['motion'] != 'static']
+            checkpoints.run('camera', [proposal['geometry'], excluded], camera_dir,
+                            lambda: calibrate_plan(proposal, camera_dir),
+                            required=['report.json'], optional=['camera.json'])
+            result['camera_calibration'] = ref(camera_dir/'report.json')
+            if (camera_dir/'camera.json').is_file():
+                proposal['camera_calibration'] = ref(camera_dir/'camera.json')
         write(out/'plan.json',proposal)
-        source=initialize(out/'plan.json',out/'initial')
+        source = out/'initial/scene.json'
+        initializer_inputs = dict(proposal)
+        if 'spatial_hypotheses' in initializer_inputs:
+            initializer_inputs['spatial_hypotheses'] = spatial['entities']
+        checkpoints.run('initialize', initializer_inputs, source.parent,
+                        lambda: initialize(out/'plan.json', source.parent),
+                        required=['scene.json'], optional=['report.json'])
     except ValueError as exc:
         result.update(reason=str(exc),candidate_available=False,construction_issue='observation_or_initialization')
         finish();return
@@ -126,17 +142,25 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     fit_dir = out/'fit_before_visibility' if refine_boundaries else visible_dir
     retiming_report = None
     coarse = out/'occupancy_fit' if interaction_hypotheses or structure_hypotheses else fit_dir
-    if selected:
-        fit(source,coarse,steps=FIT_STEPS,resolution=FIT_RESOLUTION,device='cuda',lr=.002,
-            entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.})
-    else:
-        coarse.mkdir();write(coarse/'scene.json',scene)
-        write(coarse/'report.json',dict(scope='Coarse proxy; spatial-hypothesis entities use their joint temporal/reprojection solve, not fragment surface fitting',steps=0))
+    def fit_occupancy():
+        if selected:
+            fit(source,coarse,steps=FIT_STEPS,resolution=FIT_RESOLUTION,device='cuda',lr=.002,
+                entity_ids=selected,joint_visibility=True,term_weights={'depth_order':20.})
+        else:
+            coarse.mkdir();write(coarse/'scene.json',scene)
+            write(coarse/'report.json',dict(scope='Spatial-hypothesis entities use their joint temporal/reprojection solve',steps=0))
+    checkpoints.run('occupancy', [ref(source), selected, FIT_STEPS, FIT_RESOLUTION], coarse, fit_occupancy,
+                    required=['scene.json', 'report.json'])
     if structure_hypotheses:
         from scene_baseline.structure_refinement import refine as refine_structure
-        structural=refine_structure(coarse/'scene.json',saved_structure,run_dir/'rgb.mp4',out/'structure')
+        structural = out/'structure/scene.json'
+        checkpoints.run('structure', [ref(coarse/'scene.json'), ref(saved_structure), ref(run_dir/'rgb.mp4')],
+                        structural.parent,
+                        lambda: refine_structure(coarse/'scene.json',saved_structure,run_dir/'rgb.mp4',structural.parent),
+                        required=['scene.json', 'report.json'])
         result['structure_policy']='source_bound_layout_oriented_assemblies_v1'
-    else:structural=coarse/'scene.json'
+    else:
+        structural=coarse/'scene.json'
     if joint_bends:
         from scene_baseline.arc_box import fit_scene
         structural = fit_scene(structural, joint_bends, out/'initial_bend', initialize_only=True)
@@ -191,6 +215,19 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if groups or spatial:
         from scene_baseline.event_review import review as review_events
         review_events(out/'fit/scene.json', groups, spatial, out/'final_events.json')
+    if 'source_observations' in spatial:
+        from scene_baseline.passage_views import export as export_views
+        from tools.scene_data.observation_timeline import review_focus
+        events = json.loads((out/'final_events.json').read_text())['events']
+        subjects, obstacles, focus, detailed = review_focus(
+            spatial['source_observations'], bend_entities, groups, events)
+        modeled, _, _ = load_scene(out/'fit/scene.json')
+        known = {e['id'] for e in modeled['entities']}
+        subjects = (subjects or {e['id'] for e in modeled['entities'] if e['motion'] != 'static'} or known) & known
+        if subjects:
+            export_views(out/'fit/scene.json', passage_phases, out/'scene_views', source,
+                         subjects=subjects, obstacles=obstacles & known, focus=focus,
+                         video=detailed or bool(passage_phases))
     review(source,out/'fit/scene.json',out/'review')
     evaluate(out/'fit/scene.json',out/'components.json')
     run(GF,'-m','scene_baseline.render_proxy','--scene',out/'fit/scene.json','--out',out/'render','--width',256)

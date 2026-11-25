@@ -69,7 +69,7 @@ def encode(frame, width=1280):
     return data.tobytes()
 
 
-def build_parts(packet, folder, focus=()):
+def build_parts(packet, folder, focus=(), *, diagnostic_views=False):
     evidence = packet["evidence"]
     context = dict(guidance=packet.get("guidance"), requested_source_prompt=packet.get("requested_source_prompt"),
                    proposed_control_prompt=packet.get("proposed_control_prompt"),
@@ -109,6 +109,17 @@ def build_parts(packet, folder, focus=()):
                 capture.release()
         if frames:
             inspected.append(VIDEO)
+    if diagnostic_views:
+        frames = [key for key in evidence if key.startswith('scene_views/frame_')]
+        selected = list(dict.fromkeys(
+            [f'scene_views/frame_{t:04d}.jpg' for t in focus if f'scene_views/frame_{t:04d}.jpg' in evidence]
+            + frames))[:4]
+        if selected:
+            parts.append(text_part("Top and side panels are virtual diagnostics of the candidate. "
+                                   "Ground source claims in the source-camera images."))
+        for key in selected:
+            parts += [text_part(key), image_part(verify(evidence[key]))]
+            inspected.append(key)
     return parts, inspected
 
 
@@ -166,7 +177,7 @@ def main():
                    "The stage is one of " + ", ".join(STAGES) + ". Choose entity only from this list: "
                    + ", ".join(checks["entities"]) + ". Frames is an array of integers, use zero-based "
                    "frame numbers from the supplied comparison. Use null for an uncertain stage.")
-    parts, inspected = build_parts(packet, folder, focus)
+    parts, inspected = build_parts(packet, folder, focus, diagnostic_views=True)
     if not inspected:
         raise ValueError("No visual evidence to review")
     write_json(folder / "input.json", dict(schema="scene_data.review_input.v1",

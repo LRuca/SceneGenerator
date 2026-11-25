@@ -100,6 +100,8 @@ def validate(document, geometry, shape, entity_ids):
                     raise ValueError('Invalid coarse body hypothesis')
                 if not set(key.get('inferred', [])) <= set(LANDMARKS):
                     raise ValueError('Unknown inferred body landmark')
+                if not set(key.get('unobserved', [])) <= set(key.get('inferred', [])):
+                    raise ValueError('Occluded body points must be among inferred landmarks')
     return {e['id']: e for e in entities}
 
 
@@ -233,7 +235,17 @@ def propagate(spec, a, mask):
         guide = interpolate(frames, values, n)
         observations = []
         weights = np.full(n, .1)
+        unavailable = {key['frame'] for key in keys if name in key.get('unobserved', ())}
+        if unavailable:
+            available = [(t, point) for t, point in zip(frames, values) if t not in unavailable]
+            if available:
+                usable_frames, usable_values = zip(*available)
+                guide = interpolate(usable_frames, usable_values, n)
+            for t in unavailable:
+                weights[t] = 0.
         for key, point in zip(keys, values):
+            if key['frame'] in unavailable:
+                continue
             inferred = name in key.get('inferred', [])
             observations.append((key['frame'], point, 2. if inferred else 20.))
             if not inferred:
@@ -244,7 +256,7 @@ def propagate(spec, a, mask):
                 observations += tracked
         tracks.append(joint_smooth(guide, observations))
         confidence.append(weights)
-        counts[name] = len(observations)-len(keys)
+        counts[name] = len(observations)-len(keys)+len(unavailable)
     points = np.stack(tracks, 1)
     report = dict(keyframes=frames, track_observations=counts,
         method='bidirectional mask-supported LK patches and one offline weighted trajectory solve',
@@ -394,8 +406,34 @@ def lift_human(points, spec, a, mask, rotation, landmark_weights=None, depth=Non
     smooth = shown[:-2] & shown[1:-1] & shown[2:]
     depth = visible_depth(a, mask) if depth is None else depth
     shin = np.linalg.norm(points[:, 2]-points[:, 3], axis=1)
-    height0 = float(np.median((shin*depth/a['K'][:, 1, 1])[shown])/.26)
-    keys = spec['keyframes'];frames = [k['frame'] for k in keys]
+    sizes = shin*depth/a['K'][:, 1, 1]/.26
+    keys = spec['keyframes']
+    if any(key.get('unobserved') for key in keys):
+        available = np.zeros((n, 4), dtype=bool)
+        for key in keys:
+            hidden = set(key.get('unobserved', ()))
+            available[key['frame']] = [name not in hidden for name in LANDMARKS]
+        complete = shown & available[:, 2] & available[:, 3]
+        upper = shown & available[:, 0] & available[:, 1]
+        if complete.any():
+            sizes = sizes[complete]
+        elif upper.any():
+            # Body model's head/waist segment, independent of truncated legs.
+            torso = np.linalg.norm(points[:, 0]-points[:, 1], axis=1)
+            sizes = (torso*depth/a['K'][:, 1, 1]/.38)[upper]
+        else:
+            # Broad head-width prior using the upper part of the visible mask.
+            widths = []
+            for t in np.flatnonzero(shown):
+                yy, xx = np.nonzero(mask[t])
+                if len(yy):
+                    head = xx[yy <= yy.min() + max(1, .15*np.ptp(yy))]
+                    widths.append((np.ptp(head)+1)*depth[t]/a['K'][t,0,0]/.16)
+            sizes = widths or sizes[shown]
+    else:
+        sizes = sizes[shown]
+    height0 = max(float(np.median(sizes)), 1e-6)
+    frames = [k['frame'] for k in keys]
     angles0 = interpolate(frames, [k['angles'] for k in keys], n)
     scale = np.median(depth)
     rotations = np.broadcast_to(rotation, (n, 3, 3))

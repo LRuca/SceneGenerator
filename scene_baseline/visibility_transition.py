@@ -372,6 +372,55 @@ def bridge_occlusion(scene, entity, gap, a, intrinsics, h, w):
     return 'plausible_behind_same_occluder'
 
 
+def bridge_source_timeline(scene, entity, gap, observations, a, intrinsics, h, w):
+    """Try a bracketed rigid trajectory supported by multiple source occluders."""
+    from scipy.spatial.transform import Rotation, Slerp
+
+    start, end = gap['frames']
+    first, last = start - 1, end + 1
+    if (gap['basis'] != 'unresolved_path' or first < 0 or last >= len(observations)
+            or entity['motion'] != 'rigid' or 'continuous_motion' in entity
+            or not observations[first]['visible_pixels'] or not observations[last]['visible_pixels']):
+        return 'unresolved_path'
+    frame_blockers = [{r['subject'] for r in row['occluders']} for row in observations]
+    # A single isolated report must not turn a long mask gap into rendered occupancy.
+    anchored = [t for t in range(first, last + 1) if frame_blockers[t]]
+    if not anchored or anchored[0] > start or anchored[-1] < end:
+        return 'no_bracketing_source_occlusion'
+    blockers = {other['id']: other for other in scene['entities'] if other['id'] != entity['id']}
+    shapes = np.asarray(entity['entity_to_world']).copy()
+    elapsed = a['times_s'][start:end+1]
+    endpoints = a['times_s'][[first, last]]
+    u = (elapsed - endpoints[0]) / np.diff(endpoints)[0]
+    shapes[start:end+1, :3, 3] = (1-u[:, None])*shapes[first, :3, 3] + u[:, None]*shapes[last, :3, 3]
+    shapes[start:end+1, :3, :3] = Slerp(
+        endpoints, Rotation.from_matrix(shapes[[first, last], :3, :3]))(elapsed).as_matrix()
+    shown = list(entity['renderable'])
+    shown[start:end+1] = [True]*(end-start+1)
+    proposal = dict(entity, entity_to_world=shapes.tolist(), renderable=shown, exists=shown)
+    accepted = []
+    for t in range(start, end + 1):
+        adjacent = [index for index in anchored if abs(t-index) <= 1]
+        names = set().union(*(frame_blockers[index] for index in adjacent)) & blockers.keys()
+        if not names:
+            return 'no_local_source_occlusion'
+        camera = a['c2w'][t]
+        body, _ = render_parts(scene_parts(dict(entities=[proposal]), t), intrinsics[t], camera, h, w)
+        front_parts = scene_parts(dict(entities=[blockers[eid] for eid in sorted(names)]), t)
+        depth, labels = render_parts(front_parts, intrinsics[t], camera, h, w)
+        silhouette = np.isfinite(body)
+        if not silhouette.any() or np.any(body[silhouette] < depth[silhouette]):
+            return 'interpolation_visible_or_offscreen'
+        accepted.append(dict(frame=t, occluders=sorted({front_parts[j]['entity_id']
+                                                       for j in np.unique(labels[silhouette]) if j >= 0})))
+    entity['entity_to_world'] = proposal['entity_to_world']
+    entity['renderable'] = shown
+    if 'exists' in entity:
+        entity['exists'] = shown
+        entity['state_source'][start:end+1] = ['source_bracketed_occlusion_interpolation']*(end-start+1)
+    return accepted
+
+
 def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
     start = time.monotonic()
     source, _, a = load_scene(scene_path)
@@ -398,6 +447,15 @@ def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
             if entity['motion'] != 'static' and ('disappearance' in invisible or 'reappearance' in invisible):
                 status = bridge_occlusion(scene, entity, invisible, a, intrinsics, height, width)
                 gaps.append(dict(entity=entity['id'], frames=invisible['frames'], status=status))
+    source_observations = hypotheses.get('source_observations', {})
+    for eid, observations in source_observations.items():
+        for gap in specs[eid].get('unseen_intervals', []):
+            if gap.get('disappearance') or gap.get('reappearance'):
+                continue
+            outcome = bridge_source_timeline(scene, entities[eid], gap, observations, a, intrinsics, height, width)
+            gaps.append(dict(entity=eid, frames=gap['frames'],
+                             status=outcome if isinstance(outcome, str) else 'source_bracketed_occlusion',
+                             owners=None if isinstance(outcome, str) else outcome))
     crop_reports = []
     for eid, spec in specs.items():
         for crop in spec.get('crop_spans', []):

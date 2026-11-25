@@ -1,4 +1,6 @@
 """Fixed, synchronized diagnostic views of the source-bound proxy."""
+from contextlib import nullcontext
+
 import numpy as np
 from PIL import Image, ImageDraw
 import imageio.v2 as imageio
@@ -9,10 +11,11 @@ from .storage import new_run, reference, write_json
 from . import spline_box
 
 
-def export(scene_path, phases, out, comparison_scene=None):
+def export(scene_path, phases, out, comparison_scene=None, *, subjects=(), obstacles=(),
+           focus=(), video=True):
     scene, _, bundle = load_scene(scene_path)
-    subjects = {event['subject'] for _, event in phases}
-    obstacles = {event['object'] for _, event in phases}
+    subjects = set(subjects) | {event['subject'] for _, event in phases}
+    obstacles = set(obstacles) | {event['object'] for _, event in phases}
     ids = subjects | obstacles
     up = np.asarray(scene['ground_normal'], dtype=float)
     up = up / np.linalg.norm(up)
@@ -22,16 +25,28 @@ def export(scene_path, phases, out, comparison_scene=None):
         forward = np.eye(3)[np.abs(up).argmin()]
         forward -= (forward @ up)*up
     forward /= np.linalg.norm(forward)
-    # Align the fixed views with the first reviewed obstacle's travel axis.
-    event = phases[0][1]
-    obstacle = next(entity for entity in scene['entities'] if entity['id'] == event['object'])
-    pose = np.asarray(obstacle['entity_to_world'][0])
-    travel = pose[:3, 'xyz'.index(event['axis'][-1])]
+    reference_scene = load_scene(comparison_scene)[0] if comparison_scene else scene
+    if phases:
+        event = phases[0][1]
+        obstacle = next(entity for entity in scene['entities'] if entity['id'] == event['object'])
+        pose = np.asarray(obstacle['entity_to_world'][0])
+        travel = pose[:3, 'xyz'.index(event['axis'][-1])]
+        if event['axis'].startswith('-'):
+            travel = -travel
+    else:
+        travel = np.zeros(3)
+        for entity in reference_scene['entities']:
+            if entity['id'] not in subjects or entity['motion'] == 'static':
+                continue
+            root = np.asarray(entity['entity_to_world'])[np.asarray(entity['renderable']), :3, 3]
+            if len(root) < 2:
+                continue
+            delta = root[-1] - root[0]
+            if np.linalg.norm(delta) > np.linalg.norm(travel):
+                travel = delta
     travel = travel - (travel @ up)*up
     if np.linalg.norm(travel) > 1e-6:
         forward = travel / np.linalg.norm(travel)
-        if event['axis'].startswith('-'):
-            forward = -forward
     right = np.cross(up, forward)
     width, height = 360, 220
 
@@ -58,17 +73,22 @@ def export(scene_path, phases, out, comparison_scene=None):
         source_width = round(w*source_height/h)
     transform = np.array([[source_width/w,0,(source_width/w-1)/2],
                           [0,source_height/h,(source_height/h-1)/2],[0,0,1.]])
-    baseline = frames_for(load_scene(comparison_scene)[0]) if comparison_scene else []
+    baseline = frames_for(reference_scene) if comparison_scene else []
     # Include fitted motion when it extends beyond the initial projection.
-    points = np.concatenate([vertices for frame in (baseline + frames) for _, vertices, _ in frame])
+    vertices = [vertices for frame in (baseline + frames) for _, vertices, _ in frame]
+    if not vertices:
+        return None
+    points = np.concatenate(vertices)
     entity_colors = {eid: ['#c185ed','#70bdff','#f9ae63'][i%3] for i,eid in enumerate(sorted(subjects))}
     views = [('Top | horizontal route', np.stack((forward,right),1), up),
              ('Side | travel and height', np.stack((forward,-up),1), right)]
     out = new_run(out)
-    focus_frames = sorted({t for _,event in phases for c in event['crossings']
-                           for t in (c['frames'][0],sum(c['frames'])//2,c['frames'][1])})
-    focus_frames = focus_frames[:6] if len(focus_frames)<=6 else [focus_frames[i] for i in
-                  np.linspace(0,len(focus_frames)-1,6).round().astype(int)]
+    events = [t for _, event in phases for c in event['crossings']
+              for t in (c['frames'][0], sum(c['frames']) // 2, c['frames'][1])]
+    focus_frames = list(dict.fromkeys(t for t in [*focus, *events] if 0 <= t < len(frames)))[:6]
+    if not focus_frames:
+        focus_frames = np.linspace(0, len(frames) - 1, min(len(frames), 3)).round().astype(int).tolist()
+    focus_frames.sort()
     layout = []
     for label, basis, depth in views:
         q = points @ basis
@@ -81,6 +101,15 @@ def export(scene_path, phases, out, comparison_scene=None):
         label,basis,depth,scale,shift = view
         im = Image.new('RGB',(width,height),'#19232d')
         draw = ImageDraw.Draw(im)
+        if baseline:
+            for eid, vertices, _ in baseline[t]:
+                if eid not in subjects:
+                    continue
+                xy = vertices @ basis * scale + shift
+                center = xy.mean(0)
+                px, py = center
+                draw.line((px-4, py, px+4, py), fill='white')
+                draw.line((px, py-4, px, py+4), fill='white')
         polygons = []
         for eid,vertices,faces in frame:
             xy = vertices @ basis * scale + shift
@@ -103,14 +132,21 @@ def export(scene_path, phases, out, comparison_scene=None):
                         px, py = point
                         draw.ellipse((px-2,py-2,px+2,py+2),fill='white')
                         draw.text((px+2,py+4),name,fill='white')
-        draw.text((9,8),label,fill='white')
+        for eid, vertices, _ in frame:
+            if eid in subjects:
+                center = vertices.mean(0) @ basis * scale + shift
+                draw.text(tuple(center + [3, -13]), eid, fill=entity_colors[eid])
+        draw.text((9,8),label + (' | + initial' if baseline else ''),fill='white')
         return im
 
     rows = []
     times = bundle['times_s']
-    with imageio.get_writer(out/'views.mp4',fps=1/np.median(np.diff(times)) if len(times)>1 else 12,
-                             codec='libx264',pixelformat='yuv420p',macro_block_size=1) as writer:
-        for t, frame in enumerate(frames):
+    output = (imageio.get_writer(out/'views.mp4',fps=1/np.median(np.diff(times)) if len(times)>1 else 12,
+                                codec='libx264',pixelformat='yuv420p',macro_block_size=1)
+              if video else nullcontext())
+    with output as writer:
+        for t in range(len(frames)) if video else focus_frames:
+            frame = frames[t]
             row = Image.new('RGB',(4*width,height),'#19232d')
             image = Image.fromarray((bundle['rgb'][t]*255).clip(0,255).astype(np.uint8))
             image.thumbnail((width,height-26))
@@ -126,13 +162,17 @@ def export(scene_path, phases, out, comparison_scene=None):
             ImageDraw.Draw(row).text((width+9,8),'Proxy | source camera',fill='white')
             for i,view in enumerate(layout,2):
                 row.paste(panel(t,frame,view),(i*width,0))
-            writer.append_data(np.asarray(row))
+            if writer:
+                writer.append_data(np.asarray(row))
             if t in focus_frames:
                 rows.append(row)
+                row.save(out/f'frame_{t:04d}.jpg', quality=88)
     sheet = Image.new('RGB',(4*width,height*len(rows)))
     for i,row in enumerate(rows):
         sheet.paste(row,(0,i*height))
     sheet.save(out/'contact.jpg',quality=90)
     write_json(out/'manifest.json',dict(scene=reference(scene_path),
         comparison_scene=reference(comparison_scene) if comparison_scene else None,
-        frames=focus_frames, panels=['source','source_camera_proxy','top','side'], provenance='Top and side are virtual views of the fitted proxy, not additional source cameras.'))
+        frames=focus_frames, video=video, basis=dict(up=up.tolist(), forward=forward.tolist()),
+        panels=['source','source_camera_proxy','top','side'], provenance='Top and side are virtual views of the fitted proxy, not additional source cameras.'))
+    return out/'manifest.json'

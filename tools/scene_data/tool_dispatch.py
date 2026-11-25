@@ -15,7 +15,7 @@ from tools.scene_data.vlm_client import chat_json, image_part, text_part, usage
 STAGES = ("observation", "landmarks", "representation", "structure", "interaction", "visibility")
 MAX_VIEWS = 16
 PROMPT = """Select existing geometry tools for a coarse white model of these source frames.
-Return one JSON object with arrays representations, occlusions, axes, wall_regions.
+Return one JSON object with arrays representations, occlusions, axes, wall_regions, supports.
 Use only supplied entity IDs, geometry frame numbers and source images. Every row
 needs an evidence string explaining what is actually visible. Positions are [x,y]
 fractions of the full source image, not a crop. Do not use guessed hidden positions.
@@ -27,7 +27,11 @@ representations rows:
   body bends and the bend matters to the event. Trace 4–8 distinct ordered points
   along its visible centerline, consistently from the same physical end. Give a
   visible cross-section width as a fraction of image width. Use plane ground
-  only when the body path stays near an observed planar support. Use at least three
+  when the main body follows a planar support. Trace the main body axis; keep
+  independently moving ends and appendages out of the axis trace (use visible_span
+  to mark the untraced portion). If plane is view, add off_plane_evidence explaining
+  the departure of the main body relative to a visible support, with source frames.
+  Use at least three
   different frames and give the visible interval along the body from 0 to 1.
   For parts with independent motion or occlusion, also name stable body landmarks,
   their fixed fractions (station) along the complete axis and small neighboring
@@ -47,7 +51,14 @@ a polygon for mere adjacency or entire objects. Use part IDs in front_part and
 back_part only if listed as available in context. For a spline landmark, use
 front_landmark or back_landmark to name the affected part of its curved body.
 Use an explicit patch rather
-than guessing which repeated member crosses an object.
+than guessing which repeated member crosses an object. If the back object disappears
+and reappears across a blocker, mark only directly visible blocker patches on frames
+you can connect to that bracket, and flag back_fully_hidden when the silhouette is absent.
+Where blockers hand off, mark both and avoid extrapolating boundary evidence to nearby frames.
+
+supports: [{entity, surface, frame, point:[x,y], evidence}], for directly visible
+foot contact of an articulated person with one of the listed support surfaces.
+Describe the contact and mark the actual visible foot, omitting ambiguous cases.
 
 axes: [{entity, frame, from_part, to_part, points:[[x,y],[x,y]],
         extra_landmarks:{landmark_id:[x,y]}, evidence}].
@@ -198,15 +209,15 @@ def choose(run, plan_path, annotations_path, out, parent=None):
     raw, reply = chat_json(PROMPT, parts)
     write_json(out / "response.json", raw)
     proposals = {key: list_of_dicts(reply.get(key), limit) for key, limit in
-                 (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24))}
+                 (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24), ("supports", 24))}
     if previous:
         keys = {"representations": ("entity", "representation"),
                 "occlusions": ("frame", "front", "back", "front_part", "back_part"),
                 "axes": ("frame", "entity", "from_part", "to_part"),
-                "wall_regions": ("frame", "entity")}
+                "wall_regions": ("frame", "entity"), "supports": ("frame", "entity", "surface")}
         for name, fields in keys.items():
             present = {tuple(repr(row.get(f)) for f in fields) for row in proposals[name]}
-            proposals[name] += [row for row in previous[name]
+            proposals[name] += [row for row in previous.get(name, [])
                                 if tuple(repr(row.get(f)) for f in fields) not in present]
         refs = prior_packet["images"] | refs
         frames = sorted(set(previous["frames"]) | set(frames))

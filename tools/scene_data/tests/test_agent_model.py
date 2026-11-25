@@ -5,7 +5,7 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from agent_model import model,FIT_STEPS,FIT_RESOLUTION
 from test_agent_review import save,fixture,assessment
-from agent_review import record
+from agent_review import record,ref
 
 
 class AgentModelTests(unittest.TestCase):
@@ -25,7 +25,9 @@ class AgentModelTests(unittest.TestCase):
             source=root/'initial/scene.json'
             scene=dict(entities=[dict(id='person',motion='deformable',initialization=dict(representation='two_hinge_human'))])
             def initialize(plan,out):save(source,scene);return source
-            def fit(path,out,**kwargs):save(Path(out)/'scene.json',scene)
+            def fit(path,out,**kwargs):
+                save(Path(out)/'scene.json',scene)
+                save(Path(out)/'report.json',{})
             def review(before,after,out):
                 save(Path(out)/'review.json',{'issues':[{'issue':'failed_metric'}]});(Path(out)/'after.jpg').write_bytes(b'fixture')
             def components(scene,out):save(Path(out),{'summary':{'head':{'iou':0}}})
@@ -35,8 +37,9 @@ class AgentModelTests(unittest.TestCase):
                 save(out/'report.json', {'selected':'rotation'})
                 save(out/'camera.json', {'schema':'test calibration artifact'})
                 return {'path':str(out/'camera.json'), 'sha256':'fixture'}
+            save(root/'geometry.json', {})
             with patch('scene_baseline.camera_calibration.calibrate_plan', side_effect=calibrate), \
-                 patch('runner.plan',return_value={'entities':[],'hinge_evidence_model':'joint_visibility'}), \
+                 patch('runner.plan',return_value={'entities':[],'hinge_evidence_model':'joint_visibility','geometry':ref(root/'geometry.json')}), \
                  patch('scene_baseline.initialize_v21.initialize',side_effect=initialize), \
                  patch('scene_baseline.scene.load_scene',return_value=(scene,None,None)), \
                  patch('scene_baseline.fit_scene_v21.fit',side_effect=fit) as fitted, \

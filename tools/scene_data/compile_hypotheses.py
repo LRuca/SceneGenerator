@@ -25,7 +25,7 @@ PHASE_PAD = 3
 MIN_AREA = 12
 MIN_KEY_GAP = 3      # shorter key-free runs never need a key
 MAX_KEY_GAP = 16     # longer key-free runs always need a key
-SHAPE_TOL = (.15, .12)  # silhouette log-aspect and principal-axis (rad) deviation from interpolation that needs a key
+SHAPE_TOL = (.15, .12, .04, .04)  # silhouette log-aspect and principal-axis (rad) deviation from interpolation that needs a key
 REFILL_PER_ENTITY = 4
 SIDES = ("left", "top", "right", "bottom")
 
@@ -204,14 +204,15 @@ def complete_frames(entity, masks, others, seen, shown, extents):
 
 
 def shape_features(mask):
-    """Log aspect ratio and principal-axis angle of a silhouette."""
+    """Aspect, axis angle and image motion of a visible silhouette."""
     ys, xs = np.nonzero(mask)
     if len(xs) < MIN_AREA:
         return None
     aspect = np.log((np.ptp(xs) + 1) / (np.ptp(ys) + 1))
     cov = np.cov(np.c_[xs, ys].T)
     angle = .5 * np.arctan2(2 * cov[0, 1], cov[0, 0] - cov[1, 1])
-    return np.array([aspect, angle])
+    h, w = mask.shape
+    return np.array([aspect, angle, xs.mean() / w, ys.mean() / h])
 
 
 def gap_profile(keys, shown, features):
@@ -232,12 +233,14 @@ def gap_profile(keys, shown, features):
                 if f is None or (fa is None and fb is None):
                     continue
                 if fa is not None and fb is not None:
-                    predicted = fa + (fb - fa) * (t - a) / (b - a)
+                    fraction = (t - a) / (b - a)
+                    predicted = fa + (fb - fa) * fraction
+                    predicted[1] = fa[1] + ((fb[1] - fa[1] + np.pi / 2) % np.pi - np.pi / 2) * fraction
                 else:
                     predicted = fa if fa is not None else fb
                 delta = np.abs(f - predicted)
-                delta[1] = min(delta[1], np.pi - delta[1])
-                deviation[t] = float(np.max(delta / SHAPE_TOL))
+                delta[1] = abs((f[1] - predicted[1] + np.pi / 2) % np.pi - np.pi / 2)
+                deviation[t] = float(np.max(delta / SHAPE_TOL[:len(delta)]))
             # A visible span without any key has no pose at all: it always needs one.
             unkeyed = not inside_keys
             gaps.append(dict(bounds=(a + 1, b - 1), length=b - a - 1, deviation=deviation, unkeyed=unkeyed,
@@ -365,6 +368,32 @@ def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report, complet
 HUMAN_RATIO = dict(waist=.54, knee=.79)  # hip and knee heights between head top and ankle (manual default)
 HUMAN_ANGLES = [.06, -.06]
 HUMAN_KEY_GAP = 8
+
+
+def mark_human_occlusions(item, frames, h, w):
+    """Mask-derived points behind an observed foreground patch have zero image weight."""
+    for key in item["keyframes"]:
+        row = frames[key["frame"]]
+        if not key["inferred"]:
+            continue
+        inferred = set(key["inferred"])
+        hidden = set()
+        if "bottom" in row["possible_crop_sides"]:
+            hidden.update(inferred & {"knee", "ankle"})
+        if "top" in row["possible_crop_sides"]:
+            hidden.update(inferred & {"head"})
+        for relation in row["occluders"]:
+            if "polygon" not in relation:
+                continue
+            polygon = np.asarray(relation["polygon"], np.float32)
+            for name in inferred:
+                x, y = key["landmarks"][name]
+                # Allow one local boundary bandwidth for quantization of the
+                # abutting visible silhouette and occluder patch.
+                if cv2.pointPolygonTest(polygon, (x, y), True) >= -2 / min(h, w):
+                    hidden.add(name)
+        if hidden:
+            key["unobserved"] = sorted(hidden)
 
 
 def mask_extremes(mask, h, w):
@@ -847,9 +876,9 @@ def depth_order(masks, depth, walls, shape_regions, h, w, n, strips=None):
             endpoints["subject_part"] = front_part
         if back_part:
             endpoints["object_part"] = back_part
-        for group in cluster(frames, 2 * PHASE_PAD):
-            start, end = max(0, group[0] - PHASE_PAD), min(n - 1, group[-1] + PHASE_PAD)
-            pick = sorted({group[int(round(k))] for k in np.linspace(0, len(group) - 1, min(ORDER_REGIONS, len(group)))})
+        for group in cluster(frames, 1):
+            start, end = group[0], group[-1]
+            pick = group
             phases.append(dict(frames=[start, end], evidence=f"{front} hides part of {back} near frames {group}.",
                                relations=[dict(kind="occludes", basis="observed", subject=front, object=back,
                                                evidence_frames=pick,
@@ -961,11 +990,15 @@ def refill_frames(report, annotated, seen, shown, completeness):
         start, end = gap["frames"]
         options = [t for t in range(start, end + 1) if seen[t] and t not in annotated and completeness.get(t, 0) > 0]
         if not options:
+            # Smaller fragments can guide a new source-image query without
+            # qualifying as measured pose keys.
+            options = [t for t in range(start, end + 1) if seen[t] and t not in annotated]
+        if not options:
             continue
         deviation = {int(k): v for k, v in gap["deviation"].items()}
         middle = (start + end) / 2
         # Departure dominates; for a flat profile the run's middle halves it best.
-        score = lambda t: (deviation.get(t, 0.) + .1 * (1 - abs(t - middle) / max(end - start, 1))) * completeness[t]
+        score = lambda t: (deviation.get(t, 0.) + .1 * (1 - abs(t - middle) / max(end - start, 1))) * max(completeness.get(t, 0), .1)
         ranked = sorted(options, key=score, reverse=True)
         count = min(REFILL_PER_ENTITY - len(wanted), max(1, gap["length"] // (MIN_KEY_GAP + 1)))
         spacing = max(1, gap["length"] // (count + 1))
@@ -1131,6 +1164,7 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
                 inherited[key[1]] = inherited.get(key[1], 0) + 1
     report = dict(entities={}, skipped={}, inherited=inherited)
     spatial, rigid, signs_by, bound = [], {}, {}, {}
+    source_visibility = {}
     all_masks = {entity: selected_masks(run, entity, selections[entity], (n, h, w))
                  for entity in modeled if entity in selections}
     valid_parts, allowances = {}, {}
@@ -1171,6 +1205,7 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
         extents = {r["geometry_frame"]: r["geometry_box_xyxy"] for r in rows[entity]
                    if r["kind"] == "extent" and "geometry_box_xyxy" in r}
         intervals = unseen_intervals(masks, seen, shown, entity)
+        source_visibility[entity] = (seen, intervals)
         frames = key_frames(seen, shown, masks, extents)
         keys = []
         for t in frames:
@@ -1226,12 +1261,6 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     out = new_run(out)
     bound = {e: merge_candidates(run, e, selections[e], masks, geometry, out) for e, masks in bound.items()}
     written = {}
-    spatial_doc = dict(schema="scene_baseline.spatial_hypotheses.v1", source_video_sha256=sha256(video),
-                       entities=spatial, **common)
-    from scene_baseline.temporal_occupancy import validate as validate_spatial
-    validate_spatial(spatial_doc, geometry, (n, h, w), modeled)
-    write_json(out / "spatial_hypotheses.json", spatial_doc)
-    written["spatial"] = "spatial_hypotheses.json"
     all_rows = [r for values in rows.values() for r in values]
     layout = support_layout(all_rows, plan, set(modeled), h, w)
     occupied = np.any(list(all_masks.values()), axis=0) if all_masks else None
@@ -1266,6 +1295,22 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     solid = {p["id"] for p in layout + walls if p.get("mode") != "perspective"} | {s["entity"] for s in shapes}
     order_phases = [*order_phases, *dispatch.occlusion_phases(active_masks, solid, part_ids, order_phases, strips)]
     order_phases = [phase for phase in order_phases if phase["relations"]]
+    from tools.scene_data.observation_timeline import frame_observations, relation_timeline
+    order_phases, occlusions = relation_timeline(order_phases, n)
+    observations = {}
+    for item in spatial:
+        eid = item["id"]
+        seen, intervals = source_visibility[eid]
+        frames = frame_observations(eid, all_masks[eid], seen, intervals, occlusions)
+        observations[eid] = frames
+        if item["kind"] == "two_hinge_human":
+            mark_human_occlusions(item, frames, h, w)
+    spatial_doc = dict(schema="scene_baseline.spatial_hypotheses.v1", source_video_sha256=sha256(video),
+                       entities=spatial, source_observations=observations, **common)
+    from scene_baseline.temporal_occupancy import validate as validate_spatial
+    validate_spatial(spatial_doc, geometry, (n, h, w), modeled)
+    write_json(out / "spatial_hypotheses.json", spatial_doc)
+    written["spatial"] = "spatial_hypotheses.json"
     layout += walls
     if layout or shapes:
         structure = dict(schema="scene_baseline.structure_hypotheses.v1", source_video=reference(video),
@@ -1286,7 +1331,10 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
             if entity_phases:
                 phases += entity_phases
                 terrains.add(terrain)
-    phases += order_phases + traversal_phases
+    human_supports = dispatch.support_phases(
+        {item["id"] for item in spatial if item["kind"] == "two_hinge_human"}, set(surfaces), active_masks)
+    terrains.update(rel["object"] for phase in human_supports for rel in phase["relations"])
+    phases += order_phases + traversal_phases + human_supports
     background_members = sorted({r["subject"] for p in order_phases for r in p["relations"]
                                  if r["subject"] not in all_masks}
                                 | {r["object"] for p in order_phases for r in p["relations"]

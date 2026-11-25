@@ -253,6 +253,50 @@ def render_review(scene, straight, report, bundle, path):
     board.save(path)
 
 
+def choose_spline(entity, spec, bundle, ground):
+    """Use the same held-out, ordered source axis to compare both spline seeds."""
+    from . import spline_box
+    from .temporal_occupancy import project
+
+    h, w = bundle['depth'].shape[1:]
+    candidates, scores = {}, {}
+    for plane in ('ground', 'view'):
+        candidate = copy.deepcopy(entity)
+        try:
+            spline_box.fit_entity(candidate, dict(spec, plane=plane), bundle, ground)
+        except ValueError:
+            continue
+        residuals = []
+        for key in spec['review_keys']:
+            t = key['frame']
+            pose = np.asarray(candidate['entity_to_world'][t])
+            target = spline_box.fit_curve(np.asarray(key['axis']))(np.linspace(0., 1., 24))
+            visible = np.linspace(*key.get('visible_span', [0., 1.]), len(target))
+            controls = np.asarray(candidate['deformation']['controls'][t])
+            local = spline_box.fit_curve(controls)(visible)
+            camera = {name: bundle[name][t:t+1] for name in ('K', 'c2w')}
+            uv = project((local @ pose[:3, :3].T + pose[:3, 3])[None], camera)[0]
+            residuals.extend(np.linalg.norm((uv + .5) / [w, h] - target, axis=1).tolist())
+        if residuals and np.isfinite(residuals).all():
+            candidates[plane] = candidate
+            scores[plane] = float(np.median(residuals))
+    if not candidates:
+        raise ValueError('Neither spline plane produced a finite held-out projection')
+    # An unconstrained plane should materially improve prediction, and a
+    # separate source cue must support the added off-plane freedom.
+    selected = 'ground' if 'ground' in candidates else 'view'
+    if ('view' in candidates and spec.get('off_plane_evidence') and
+            scores['view'] + max(.008, .15 * scores.get('ground', 0.)) < scores.get('ground', float('inf'))):
+        selected = 'view'
+    candidate = candidates[selected]
+    candidate['initialization']['spline_selection'] = dict(
+        plane=selected, held_out_median_image_error=scores,
+        held_out_frames=[key['frame'] for key in spec['review_keys']],
+        off_plane_evidence=spec.get('off_plane_evidence'))
+    entity.update(candidate)
+    return dict(spec, plane=selected)
+
+
 def fit_scene(scene_path, spatial, output, *, initialize_only=False, report_only=False):
     from .scene import load_scene, validate_scene
     from . import spline_box
@@ -264,13 +308,19 @@ def fit_scene(scene_path, spatial, output, *, initialize_only=False, report_only
         hypothesis = spatial.get(entity['id'], {}).get('axis_bend')
         if hypothesis:
             if report_only:
-                report[entity['id']] = {'hypothesis': hypothesis, 'review_frames': []}
+                selection = entity['initialization'].get('spline_selection')
+                if selection:
+                    hypothesis = dict(hypothesis, plane=selection['plane'])
+                report[entity['id']] = {'hypothesis': hypothesis, 'review_frames': [], 'plane_selection': selection}
                 continue
             if (entity['motion'] != 'rigid' or len(entity['parts']) != 1
                     or entity['parts'][0]['kind'] != 'box'):
                 raise ValueError('Axis bend needs one moving box as its initial occupancy')
-            fitter = spline_box.fit_entity if hypothesis.get('model') == 'spline' else fit_entity
-            fitter(entity, hypothesis, bundle, scene['ground_normal'])
+            if hypothesis.get('model') == 'spline' and hypothesis.get('select_plane'):
+                hypothesis = choose_spline(entity, hypothesis, bundle, scene['ground_normal'])
+            else:
+                fitter = spline_box.fit_entity if hypothesis.get('model') == 'spline' else fit_entity
+                fitter(entity, hypothesis, bundle, scene['ground_normal'])
             report[entity['id']] = {'hypothesis': hypothesis, 'review_frames': []}
     if not report:
         return
