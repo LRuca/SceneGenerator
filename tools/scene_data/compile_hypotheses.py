@@ -1069,23 +1069,39 @@ def contact_frames(category, rows, signs, spec=None):
         if row["kind"] == "contact" and row["visibility"] != "unknown":
             t = row["geometry_frame"]
             part = contact_part(category, row["part_id"], signs.get(t), spec)
-            if part:
-                found[part].add((int(t), row.get("related_surface")))
+            surface = row.get("related_surface")
+            if part and (surface is None or isinstance(surface, str)):
+                found[part].add((int(t), surface))
     return found
 
 
 def relations_for(entity, category, rows, signs, shown, surfaces, n_geometry, keyframes, spec=None):
     template = template_for(category, spec)
     contacts = contact_frames(category, rows, signs, spec)
-    mentioned = [s for frames in contacts.values() for _, s in frames if s in surfaces]
-    terrain = max(set(mentioned), key=mentioned.count) if mentioned else surfaces[0]
+    known = set(surfaces)
+    only_surface = surfaces[0] if len(surfaces) == 1 else None
+    named = {surface for values in contacts.values() for _, surface in values if surface in known}
+    inferred_surface = only_surface
+    if not inferred_surface and len(named) == 1:
+        inferred_surface = next(iter(named))
 
-    def relation(part, basis, frames, start, end):
-        return dict(kind="supported_by", basis=basis, subject=entity, subject_part=part, object=terrain,
+    def relation(part, surface, basis, frames):
+        return dict(kind="supported_by", basis=basis, subject=entity, subject_part=part, object=surface,
                     object_part="surface", subject_anchor=[0, -.5, 0], evidence_frames=frames,
-                    evidence=(f"VLM marks the {part} tire touching {terrain} on frames {frames}."
+                    evidence=(f"VLM marks {part} touching {surface} on frames {frames}."
                               if basis == "observed" else
-                              f"A grounded {category} keeps its {part} wheel on {terrain} while visible."))
+                              f"A grounded {category} keeps {part} on {surface} while visible."))
+
+    def observed(part, start, end):
+        by_surface = defaultdict(set)
+        for frame, surface in contacts.get(part, ()):
+            # Omitted names can be resolved only if there is one available
+            # support. An explicit unknown name remains unbound.
+            target = surface or only_surface
+            if start <= frame <= end and target in known:
+                by_surface[target].add(frame)
+        return [relation(part, surface, "observed", sorted(by_surface[surface]))
+                for surface in surfaces if surface in by_surface]
 
     phases = []
     if template["grounded"]:
@@ -1093,13 +1109,18 @@ def relations_for(entity, category, rows, signs, shown, surfaces, n_geometry, ke
         for start, end in spans(shown):
             rels = []
             for part in parts:
-                frames = sorted({t for t, _ in contacts.get(part, ()) if start <= t <= end})
-                inferred = [t for t in keyframes if start <= t <= end] or [start]
-                rels.append(relation(part, "observed" if frames else "inferred", frames or inferred, start, end))
-            phases.append(dict(frames=[start, end], relations=rels,
-                               evidence=f"{entity} is visible and rolling on {terrain} over frames {start}-{end}."))
+                measured = observed(part, start, end)
+                if measured:
+                    rels.extend(measured)
+                elif inferred_surface and not any(start <= t <= end for t, _ in contacts.get(part, ())):
+                    frames = [t for t in keyframes if start <= t <= end] or [start]
+                    rels.append(relation(part, inferred_surface, "inferred", frames))
+            if rels:
+                phases.append(dict(frames=[start, end], relations=rels,
+                                   evidence=f"{entity} is visible with support evidence over frames {start}-{end}."))
     else:
-        frames = sorted({t for values in contacts.values() for t, _ in values})
+        frames = sorted({t for part in contacts for rel in observed(part, 0, n_geometry - 1)
+                         for t in rel["evidence_frames"]})
         clusters = []
         for t in frames:
             if clusters and t - clusters[-1][-1] <= 2 * PHASE_PAD:
@@ -1108,12 +1129,10 @@ def relations_for(entity, category, rows, signs, shown, surfaces, n_geometry, ke
                 clusters.append([t])
         for cluster in clusters:
             start, end = max(0, cluster[0] - PHASE_PAD), min(n_geometry - 1, cluster[-1] + PHASE_PAD)
-            rels = [relation(part, "observed", sorted({t for t, _ in values if start <= t <= end}), start, end)
-                    for part, values in sorted(contacts.items())
-                    if any(start <= t <= end for t, _ in values)]
+            rels = [rel for part in sorted(contacts) for rel in observed(part, cluster[0], cluster[-1])]
             phases.append(dict(frames=[start, end], relations=rels,
-                               evidence=f"Observed tire contact of {entity} with {terrain} near frames {cluster}."))
-    return phases, terrain
+                               evidence=f"Observed contacts for {entity} near frames {cluster}."))
+    return phases
 
 
 def label(candidates):
@@ -1402,12 +1421,10 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     phases, terrains = [], set()
     if surfaces:
         for entity, (category, shown, frames) in rigid.items():
-            entity_phases, terrain = relations_for(entity, category, rows[entity], signs_by[entity], shown,
-                                                   surfaces, n, frames, specs.get(entity))
-            entity_phases = [p for p in entity_phases if p["relations"]]
-            if entity_phases:
-                phases += entity_phases
-                terrains.add(terrain)
+            entity_phases = relations_for(entity, category, rows[entity], signs_by[entity], shown,
+                                          surfaces, n, frames, specs.get(entity))
+            phases.extend(entity_phases)
+            terrains.update(rel["object"] for phase in entity_phases for rel in phase["relations"])
     human_supports = dispatch.support_phases(
         {item["id"] for item in spatial if item["kind"] == "two_hinge_human"}, set(surfaces), active_masks)
     terrains.update(rel["object"] for phase in human_supports for rel in phase["relations"])

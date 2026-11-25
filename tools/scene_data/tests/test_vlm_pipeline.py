@@ -187,6 +187,28 @@ class CompileTests(unittest.TestCase):
         self.assertTrue(all(seen[t] for t in keys))
         self.assertTrue(any(0 <= t <= 4 for t in keys) and any(8 <= t <= 9 for t in keys))
 
+    def test_contact_surface_identity_is_preserved_per_part_and_frame(self):
+        rows = [
+            dict(kind="contact", part_id=part, visibility="visible", geometry_frame=frame,
+                 related_surface=surface)
+            for part, frame, surface in [
+                ("leading_wheel", 1, "floor"),
+                ("trailing_wheel", 2, "floor"),
+                ("leading_wheel", 3, "ramp"),
+                ("leading_wheel", 4, "unresolved_surface"),
+                ("trailing_wheel", 5, None),
+            ]
+        ]
+        phases = ch.relations_for("rider", "bicycle_rider", rows, {}, np.ones(9, bool),
+                                  ["floor", "ramp"], 9, [])
+        actual = {(rel["subject_part"], rel["object"]): rel["evidence_frames"]
+                  for phase in phases for rel in phase["relations"]}
+        self.assertEqual(actual, {
+            ("leading_wheel_volume", "floor"): [1],
+            ("leading_wheel_volume", "ramp"): [3],
+            ("trailing_wheel_volume", "floor"): [2],
+        })
+
     def test_compile_produces_valid_documents(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
