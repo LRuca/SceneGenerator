@@ -202,6 +202,48 @@ class InteractionTests(unittest.TestCase):
         interactions=root/'interactions.json';interactions.write_text(json.dumps(doc))
         return scene, a, masks, doc, (scene_path,interactions,recipe,source,root/'refined')
 
+    def test_finite_barrier_runs_through_optimizer_and_final_geometry_audit(self):
+        from scene_baseline.event_review import review
+
+        with tempfile.TemporaryDirectory() as folder:
+            scene, arrays, masks, doc, args = self.fixture(Path(folder))
+            arrays['times_s'] = np.arange(len(arrays['depth'])) / 12
+            actor, barrier = scene['entities'][:2]
+            root = np.asarray(actor['entity_to_world']).copy()
+            root[:, :3,:3] = np.eye(3)
+            root[:, :3,3] = np.c_[np.zeros(len(root)),np.full(len(root),-.30),
+                                  np.linspace(3.1,4.8,len(root))]
+            actor['entity_to_world'] = root.tolist()
+            actor['parts'][0]['canonical_to_entity'] = np.diag([.18,.14,.23,1]).tolist()
+            rail = np.eye(4)
+            rail[:3,3] = [0,0,4.]
+            barrier['entity_to_world'] = [rail.tolist()]
+            barrier['parts'][0]['canonical_to_entity'] = np.diag([.8,.08,.08,1]).tolist()
+            for frame in range(len(root)):
+                _, labels = render_parts(scene_parts(dict(entities=[actor]),frame),
+                                         arrays['K'][frame], arrays['c2w'][frame], 48,48)
+                masks[0,frame] = labels >= 0
+            group = doc['groups'][0]
+            group['members'] = [dict(entity='parcel',adjust=['root']),dict(entity='counter',adjust=[])]
+            group['phases'] = [dict(frames=[0,4],evidence='visible approach and exit',relations=[],
+                passage_events=[dict(subject='parcel',object='counter',object_part='occupancy',axis='z',
+                    side='above',finite_span=True,evidence='physical span viewed before crossing',
+                    crossings=[dict(part='occupancy',anchor=[0,0,0],frames=[1,4])])])]
+            args[1].write_text(json.dumps(doc))
+            with patch('scene_baseline.scene.load_scene',return_value=(scene,None,arrays)), \
+                 patch('scene_baseline.scene.load_observations',
+                       return_value=(None,None,None,None,masks,['parcel','counter','background'])):
+                output = refine(*args,steps=5,device='cpu')
+            fitted = json.loads(output.read_text())
+            audit = Path(folder)/'event_audit.json'
+            with patch('scene_baseline.event_review.load_scene',return_value=(fitted,None,arrays)):
+                review(output,doc['groups'],{},audit)
+            event, = json.loads(audit.read_text())['events']
+            hit, = event['crossings'][0]['hits']
+            self.assertTrue(hit['within_span'])
+            self.assertGreater(hit['clearance_radii'],0.)
+            self.assertEqual(event['sampled_penetration'],0.)
+
     def test_parcel_follows_moving_platform_in_its_local_frame(self):
         with tempfile.TemporaryDirectory() as folder:
             scene, a, masks, doc, args = self.fixture(Path(folder))
