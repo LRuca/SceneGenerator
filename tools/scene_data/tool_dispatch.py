@@ -1,0 +1,217 @@
+"""Choose existing scene tools and collect their inputs from source frames."""
+import argparse
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from scene_baseline.contracts import load_bundle
+from scene_baseline.storage import inside, new_run, read_json, reference, verify, write_json
+from tools.scene_data.plan_scene import jpeg
+from tools.scene_data.vlm_client import chat_json, image_part, text_part, usage
+
+STAGES = ("observation", "landmarks", "representation", "structure", "interaction", "visibility")
+MAX_VIEWS = 16
+PROMPT = """Select existing geometry tools for a coarse white model of these source frames.
+Return one JSON object with arrays representations, occlusions, axes, wall_regions.
+Use only supplied entity IDs, geometry frame numbers and source images. Every row
+needs an evidence string explaining what is actually visible. Positions are [x,y]
+fractions of the full source image, not a crop. Do not use guessed hidden positions.
+
+representations rows:
+- {entity, representation:"spline", evidence, section_width, samples:[
+  {frame, axis:[[x,y],...], visible_span:[start,end]}], plane:"ground"|"view"} when the object's lengthwise
+  body bends and the bend matters to the event. Trace 4–8 distinct ordered points
+  along its visible centerline, consistently from the same physical end. Give a
+  visible cross-section width as a fraction of image width. Use plane ground
+  only when the body path stays near an observed planar support. Use at least three
+  different frames and give the visible interval along the body from 0 to 1.
+- {entity, representation:"assembly", evidence, proportions:[length,height,depth],
+  parts:[{id,center:[x,y,z],size:[x,y,z]}], landmarks:[
+  {id,local:[x,y,z]}], samples:[{frame,points:{landmark_id:[x,y]}}]} when a rigid
+  prop has separate solid blocks with meaningful gaps. The parts are box proxies
+  inside the unit envelope [-.5,.5], x along length, y up, z across. Mark consistent
+  physical landmarks in at least three frames, four noncollinear points per pose
+  when possible. Keep gaps empty. Existing templates remain the default.
+
+occlusions: [{frame,front,back,polygon:[[x,y],...], evidence}], a tight visible
+PATCH of the front object where it clearly hides the back object. Do not provide
+a polygon for mere adjacency or entire objects. Use part IDs in front_part and
+back_part only if listed as available in context. Use an explicit patch rather
+than guessing which repeated member crosses an object.
+
+axes: [{entity, frame, from_part, to_part, points:[[x,y],[x,y]],
+        extra_landmarks:{landmark_id:[x,y]}, evidence}].
+Use two visible points attached to opposite ends of a rigid body, named using
+the provided pose landmarks. Especially mark any moment when their projected
+angle or separation changes significantly. Provide at least one other visible
+noncollinear point on the same rigid frame in extra_landmarks, where possible.
+
+wall_regions: [{entity, frame, polygon:[[x,y],...], evidence}]. For a wall with a
+planned opening, mark intact nearby wall material on the same side of any
+foreground blockage as the opening. The polygon should surround the opening
+in projection if feasible, but do not include the opening as visible material.
+For a visible foreground terrain crest, mark its visible face only.
+Return empty arrays for tools that lack direct source support.
+"""
+
+
+def list_of_dicts(value, limit):
+    return [row for row in value[:limit] if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def note(row):
+    value = row.get("evidence")
+    return value.strip()[:600] if isinstance(value, str) else ""
+
+
+def normalize_failure(value, frames):
+    if not isinstance(value, dict) or value.get("stage") not in STAGES:
+        return None
+    subject = value.get("entity")
+    indices = value.get("frames")
+    if not isinstance(subject, str) or not isinstance(indices, list) or not note(value):
+        return None
+    usable = sorted({t for t in indices if type(t) is int and 0 <= t < frames})[:8]
+    return dict(stage=value["stage"], entity=subject, frames=usable, evidence=note(value)) if usable else None
+
+
+def diagnostics(model):
+    """Summarize factual render failures for frame retrieval, independent of IoU."""
+    path = model / "final_events.json"
+    if not path.is_file():
+        return []
+    findings = []
+    for item in read_json(path).get("events", []):
+        event = item.get("event", {})
+        if item.get("kind") != "occludes" or event.get("basis") != "observed":
+            continue
+        frames = []
+        for row in item["frames"]:
+            if row["frame"] not in event.get("evidence_frames", ()):
+                continue
+            overlap = row.get("projected_overlap", 0)
+            if not overlap or row.get("subject_in_front", 0) == 0:
+                frames.append(dict(frame=row["frame"], overlap=overlap, front=row.get("subject_in_front", 0)))
+        if frames:
+            findings.append(dict(front=event["subject"], back=event["object"],
+                                 front_part=event.get("subject_part"), back_part=event.get("object_part"),
+                                 frames=frames))
+    return findings
+
+
+def frame_budget(n, focus, pose_frames):
+    focus = list(dict.fromkeys(t for t in focus if type(t) is int and 0 <= t < n))
+    adjacent = [t + d for t in focus for d in (-1, 1) if 0 <= t + d < n]
+    overview = np.linspace(0, n - 1, min(n, 9)).round().astype(int).tolist()
+    return sorted(list(dict.fromkeys(focus + adjacent[:4] + overview + pose_frames))[:MAX_VIEWS])
+
+
+def choose(run, plan_path, annotations_path, out, parent=None):
+    geometry = reference(run / "geometry/manifest.json")
+    manifest, bundle = load_bundle(geometry["path"])
+    rgb = np.load(verify(manifest["source_rgb"]), mmap_mode="r")
+    plan = read_json(plan_path)
+    annotations = read_json(annotations_path)
+    annotation_input = read_json(verify(annotations["input"]))
+    if annotation_input["geometry"] != geometry or annotation_input["source"] != manifest["source_rgb"]:
+        raise ValueError("Dispatch annotations and video must belong to this automatic run")
+    n = len(bundle["frame_indices"])
+    previous = None
+    if parent:
+        prior_path = out.parent / "dispatch_r0" / "dispatch.json"
+        if prior_path.is_file():
+            previous = read_json(prior_path)
+            prior_packet = read_json(verify(previous["input"]))
+            if prior_packet["geometry"] != geometry:
+                raise ValueError("Dispatch reuse must bind the same automatic geometry")
+            verify(previous["response"])
+    failure = None
+    prior = []
+    from tools.scene_data.proxy_templates import template_for
+
+    entities = []
+    for entity in plan["entities"]:
+        template = template_for(entity["category"], entity) or {}
+        names = list(template.get("landmarks", ()))
+        names += [f"{part}_{side}" for part in template.get("sided_landmarks", ()) for side in ("near", "far")]
+        entities.append(dict(id=entity["id"], label=entity["label"], category=entity["category"],
+                             pose_landmarks=names, evidence=entity["evidence"]))
+    if parent:
+        packet = read_json(parent / "agent_review_packet.json")
+        if packet["evidence"]["source_video"] != reference(run / "rgb.mp4"):
+            raise ValueError("Dispatch repair must reference the same source")
+        decision = read_json(parent / "agent_decision.json")
+        failure = normalize_failure(decision.get("failure"), n)
+        prior = diagnostics(parent)[:8]
+    support = [row["id"] for row in plan.get("supports", [])]
+    structures = plan.get("structures", [])
+    focus = (failure or {}).get("frames", [])
+    if not focus and prior:
+        frames = Counter(row["frame"] for event in prior for row in event["frames"])
+        focus = [t for t, _ in frames.most_common(4)]
+    focus = list(focus)
+    focus += [t for event in plan.get("tool_focus", []) for t in event["frames"]][:6]
+    focus += [view["frame"] for opening in plan.get("passages", []) for view in opening["views"]][:4]
+    pose_frames = [row["geometry_frame"] for row in annotations["observations"] if row["kind"] == "landmark"]
+    frames = frame_budget(n, focus, pose_frames)
+    context = dict(entities=entities, supports=support, structures=structures, openings=plan.get("passages", []),
+                   actions=plan.get("analysis"), failed_render_checks=prior, reviewer_failure=failure,
+                   source_frames=frames)
+    if parent:
+        context["reviewer_note"] = decision.get("revision")
+        scene_path = parent / "fit/scene.json"
+        if scene_path.is_file():
+            context["modeled_parts"] = {e["id"]: [p["id"] for p in e["parts"]]
+                                        for e in read_json(scene_path)["entities"]}
+    images = out / "images"
+    images.mkdir()
+    parts = [text_part(context)]
+    refs = {}
+    for t in frames:
+        actual = int(bundle["frame_indices"][t])
+        image = Image.fromarray(np.rint(np.clip(rgb[actual], 0, 1) * 255).astype(np.uint8))
+        image.thumbnail((960, 960), Image.Resampling.LANCZOS)
+        path = images / f"g{t:03d}.jpg"
+        path.write_bytes(jpeg(image))
+        refs[str(t)] = reference(path)
+        parts += [text_part(dict(frame=t, source_frame=actual)), image_part(path)]
+    record = dict(source=manifest["source_rgb"], geometry=geometry, plan=reference(plan_path),
+                  annotations=reference(annotations_path), images=refs, context=context)
+    write_json(out / "request.json", record)
+    raw, reply = chat_json(PROMPT, parts)
+    write_json(out / "response.json", raw)
+    proposals = {key: list_of_dicts(reply.get(key), limit) for key, limit in
+                 (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24))}
+    if previous:
+        keys = {"representations": ("entity", "representation"),
+                "occlusions": ("frame", "front", "back", "front_part", "back_part"),
+                "axes": ("frame", "entity", "from_part", "to_part"),
+                "wall_regions": ("frame", "entity")}
+        for name, fields in keys.items():
+            present = {tuple(repr(row.get(f)) for f in fields) for row in proposals[name]}
+            proposals[name] += [row for row in previous[name]
+                                if tuple(repr(row.get(f)) for f in fields) not in present]
+        refs = prior_packet["images"] | refs
+        frames = sorted(set(previous["frames"]) | set(frames))
+        record = dict(record, images=refs, previous=reference(prior_path))
+    write_json(out / "input.json", record)
+    return dict(schema="scene_data.tool_dispatch.v1", input=reference(out / "input.json"),
+                response=reference(out / "response.json"), usage=usage(raw), frames=frames, **proposals)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("source-run", "plan", "annotations", "out"):
+        parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--parent", type=Path)
+    args = parser.parse_args()
+    out = new_run(args.out)
+    result = choose(inside(args.source_run), inside(args.plan), inside(args.annotations), out,
+                    inside(args.parent) if args.parent else None)
+    write_json(out / "dispatch.json", result)
+
+
+if __name__ == "__main__":
+    main()

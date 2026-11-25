@@ -320,7 +320,8 @@ def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report, complet
     strong = sorted(t for t in points if len(points[t]) >= 4 and rigid_count(t) >= 3 and rank(t) >= 2)
     triples = sorted(t for t in points if t not in strong and len(points[t]) >= 3 and rank(t) >= 2)
     features = {t: f for t in range(len(shown)) if seen[t] for f in [shape_features(masks[t])] if f is not None}
-    promoted = []
+    event_frames = {row["geometry_frame"] for row in rows if row.get("tool_priority")}
+    promoted = [t for t in triples if t in event_frames]
     while True:
         open_gaps = [g for g in gap_profile(strong + promoted, shown, features) if needs_key(g)]
         options = [(g["deviation"].get(t, 0.), t) for g in open_gaps for t in triples
@@ -445,15 +446,20 @@ def background_structures(rows, plan, taken, h, w, occupied=None, image=None):
             continue
         own = rows.get(name, [])
         if spec["kind"] in ("wall", "surface"):
-            regions = {}
+            regions, targeted = {}, set()
             for row in own:
                 if row["kind"] != "region" or "geometry_polygon" not in row:
                     continue
                 polygon = np.clip([center_uv(p, h, w) for p in row["geometry_polygon"]], 0, 1)
                 area = abs(cv2.contourArea(polygon.astype(np.float32)))
                 t = int(row["geometry_frame"])
-                if area > 1e-4 and area > regions.get(t, (0, None))[0]:
+                is_targeted = row.get("tool_region", False)
+                if area <= 1e-4 or t in targeted and not is_targeted:
+                    continue
+                if is_targeted and t not in targeted or area > regions.get(t, (0, None))[0]:
                     regions[t] = (area, polygon.round(4).tolist())
+                    if is_targeted:
+                        targeted.add(t)
             if not regions:
                 report[name] = "no wall region"
                 continue
@@ -1089,7 +1095,7 @@ def merge_candidates(run, entity, candidates, masks, geometry, out):
                 candidate=merged_id)
 
 
-def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path=None):
+def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path=None, dispatch_path=None):
     annotations, plan, recipe = read_json(annotations_path), read_json(plan_path), read_json(recipe_path)
     metadata = read_json(run / "run.json")
     geometry_path = run / "geometry/manifest.json"
@@ -1098,6 +1104,8 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     n, h, w = bundle["depth"].shape
     rgb = np.load(verify(manifest["source_rgb"]), mmap_mode="r")
     video = run / "rgb.mp4"
+    from tools.scene_data.dispatch_compile import Dispatch
+    dispatch = Dispatch(dispatch_path, geometry, n, bundle["original_to_model"], rgb.shape[1:3], (h, w), plan_path)
     modeled = [e["id"] for e in recipe["scene_plan"]["entities"]]
     representations = {e["id"]: e.get("representation", "box") for e in recipe["scene_plan"]["entities"]}
     categories = {e["id"]: e.get("category", "generic") for e in plan["entities"]}
@@ -1125,6 +1133,23 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     spatial, rigid, signs_by, bound = [], {}, {}, {}
     all_masks = {entity: selected_masks(run, entity, selections[entity], (n, h, w))
                  for entity in modeled if entity in selections}
+    valid_parts = {}
+    for e, spec in specs.items():
+        template = template_for(categories[e], spec) or {}
+        plain = list(template.get("landmarks", ()))
+        sided = [f"{name}_{side}" for name in template.get("sided_landmarks", ()) for side in ("near", "far")]
+        valid_parts[e] = plain + sided
+    for axis in dispatch.axis_rows(all_masks, valid_parts):
+        eid, t = axis["entity_id"], axis["geometry_frame"]
+        # Prefer a paired observation made in the same source image for axis direction.
+        points = dict(zip(axis["parts"], axis["points"])) | axis["extra_landmarks"]
+        rows[eid] = [r for r in rows[eid] if not (r["kind"] == "landmark" and r["geometry_frame"] == t
+                                              and r["part_id"] in points)]
+        for part, uv in points.items():
+            rows[eid].append(dict(kind="landmark", part_id=part, geometry_frame=t, tool_priority=True,
+                                  geometry_point=(np.asarray(uv) * [w, h] - .5).tolist()))
+    for row in dispatch.wall_rows({s["id"] for s in plan.get("structures", []) if s["kind"] in ("wall", "surface")}):
+        rows[row["entity_id"]].append(row)
     annotated = defaultdict(set)
     for row in annotations["observations"]:
         annotated[row["entity_id"]].add(row["geometry_frame"])
@@ -1186,6 +1211,15 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
         spatial.append(item)
     if not spatial:
         raise ValueError("No modeled entity has a confirmed visible SAM candidate")
+    bent = dispatch.apply_representations(spatial, all_masks)
+    for eid in bent | set(dispatch.report["applied"]):
+        spec = next(e for e in spatial if e["id"] == eid)
+        report["entities"][eid]["rigid_keys"] = [key["frame"] for key in spec.get("rigid_pose", {}).get("keys", [])]
+        if eid in bent:
+            rigid.pop(eid, None)
+        refill.pop(eid, None)
+    if dispatch_path:
+        report["tool_dispatch"] = dispatch.report
     common = dict(geometry=geometry, reviewer=REVIEWER, analysis=plan["analysis"],
                   coordinate_space="normalized_image_edges", image_hw=[int(h), int(w)])
     out = new_run(out)
@@ -1224,6 +1258,13 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
                 background[plane["id"]]["fit_frames"] = sorted(frames)
     passage_ids, traversal_phases = opening_phases(plan, walls, all_masks, bundle["original_to_model"],
                                                    rgb.shape[1:3], (h, w))
+    active_masks = {eid: all_masks[eid] for eid in {e["id"] for e in spatial}}
+    part_ids = {shape["entity"]: [part["id"] for part in shape["parts"]] for shape in shapes}
+    for item in spatial:
+        part_ids[item["id"]] = [part["id"] for part in item.get("rigid_pose", {}).get("parts", [])]
+    solid = {p["id"] for p in layout + walls if p.get("mode") != "perspective"} | {s["entity"] for s in shapes}
+    order_phases = [*order_phases, *dispatch.occlusion_phases(active_masks, solid, part_ids, order_phases, strips)]
+    order_phases = [phase for phase in order_phases if phase["relations"]]
     layout += walls
     if layout or shapes:
         structure = dict(schema="scene_baseline.structure_hypotheses.v1", source_video=reference(video),
@@ -1256,7 +1297,8 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
                            evidence="No verbatim planner claim survived; the prompt is left unassessed.")]
         involved = {r[k] for p in phases for r in p["relations"] for k in ("subject", "object") if r.get(k)}
         members = [dict(entity=e, adjust=["root", "tilt"]) for e in rigid]
-        members += [dict(entity=e, adjust=["root"]) for e in all_masks if e not in rigid and e in involved]
+        members += [dict(entity=e, adjust=["root", "axis_shape", "section_size"] if e in bent else ["root"])
+                    for e in active_masks if e not in rigid and e in involved]
         members += [dict(entity=t, adjust=[]) for t in sorted(terrains | set(background_members))
                     if t not in {m["entity"] for m in members}]
         interaction = dict(schema="scene_baseline.interaction_hypotheses.v1", recipe=reference(recipe_path),
@@ -1290,11 +1332,13 @@ def main():
     parser.add_argument("--recipe", required=True, type=Path, help="Frozen model_out/recipe.json")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--inherit", type=Path, help="Earlier annotations whose support/structure marks fill gaps")
+    parser.add_argument("--dispatch", type=Path, help="Validated source tool proposals for this plan")
     args = parser.parse_args()
     start = time.perf_counter()
     out, report = compile_run(inside(args.source_run), inside(args.annotations), inside(args.plan),
                               inside(args.recipe), args.out,
-                              inside(args.inherit) if args.inherit else None)
+                              inside(args.inherit) if args.inherit else None,
+                              inside(args.dispatch) if args.dispatch else None)
     report["timing_s"] = time.perf_counter() - start
     write_json(out / "report.json", report)
     print(out / "report.json")

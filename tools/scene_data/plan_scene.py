@@ -46,6 +46,7 @@ Return one JSON object:
                  "repeat": {"count": 2-12, "part": "cylinder"|"box"} (object only, optional),
                  "material": "neutral"|"wood"|"plastic"|"metal"|"fabric"|"fur"|"stone",
                  "evidence": "frames and why it matters for occlusion or layout"}],
+ "tool_focus": [{"frames": [<supplied geometry_frame>], "evidence": "brief change in pose, contact, or occlusion that determines the action"}],
  "passages": [{"id": "lowercase_snake_case", "wall": "structure ID",
                 "evidence": "visible inner boundary and how it relates to the action",
                 "views": [{"frame": <supplied geometry_frame>, "uv": [[x,y],[x,y],[x,y],[x,y]]}],
@@ -275,8 +276,15 @@ def normalize(doc, source_prompt, allowed_frames, frame_count):
     camera = doc.get("camera_evidence")
     passages = normalize_passages(doc.get("passages"), [s["id"] for s in structures if s["kind"] == "wall"],
                                   [e["id"] for e in entities], allowed_frames, names)
+    tool_focus = []
+    for item in doc.get("tool_focus", [])[:6] if isinstance(doc.get("tool_focus"), list) else ():
+        if not isinstance(item, dict) or not isinstance(item.get("frames"), list) or not isinstance(item.get("evidence"), str):
+            continue
+        frames = sorted({t for t in item["frames"] if type(t) is int and t in allowed_frames})[:4]
+        if frames and item["evidence"].strip():
+            tool_focus.append(dict(frames=frames, evidence=item["evidence"].strip()[:400]))
     return dict(analysis=analysis.strip(), entities=entities, supports=supports, structures=structures,
-                passages=passages, prompt_assessment=claims,
+                passages=passages, tool_focus=tool_focus, prompt_assessment=claims,
                 camera_evidence=camera.strip() if isinstance(camera, str) and camera.strip() else analysis.strip(),
                 control_prompt=control.strip() if isinstance(control, str) and control.strip() else source_prompt,
                 query_frames_offered=allowed_frames, rejected=rejected)

@@ -166,6 +166,8 @@ def record(out,review):
         uncertainties=review.get('uncertainties',[]),revision=review.get('revision'),
         source_prompt_assessment=review.get('source_prompt_assessment','not_recorded'),
         control_prompt=review.get('control_prompt'),repair_attempt=packet['repair_attempt'],training_accepted=False)
+    if review.get('failure'):
+        record['failure'] = review['failure']
     if decision=='accept' and (out/'acceptance.json').exists():raise FileExistsError('Existing approval; use a separate review revision')
     write(out/'agent_decision.json',record)
     if decision=='accept':

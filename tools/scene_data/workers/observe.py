@@ -90,8 +90,9 @@ def main():
                         recovery = {seed['frame']: seed for seed in ent['recovery_seeds']}
                         if ent['previous_observation']:
                             prior_path = verify(ent['previous_observation'])
-                            expected_sam = root.resolve().parent / 'observe' / run.name / 'sam'
-                            if prior_path != expected_sam / ent['id'] / 'manifest.json':
+                            admissible = {root.resolve().parent / prior / run.name / 'sam' / ent['id'] / 'manifest.json'
+                                          for prior in ('observe', 'observe_recovery')}
+                            if prior_path not in admissible:
                                 raise ValueError('Point recovery requires the first observation from this automatic run')
                             previous = read_json(prior_path)
                             if previous['geometry_manifest'] != reference(run/'geometry/manifest.json'):
@@ -138,6 +139,8 @@ def main():
                             keys = sorted(instances)
                             suffix = f'_{mode}_{query_frame}' if additional else ''
                             ids = [f"{ent['id']}:candidate_{k}{suffix}" for k in keys]
+                            if previous:
+                                ids = [candidate if candidate not in base_ids else candidate + '_repair' for candidate in ids]
                             native_masks=np.stack([instances[k] for k in keys]) if keys else np.empty((0,*native.shape[:3]),bool)
                             np.savez_compressed(attempt/'native_masks.npz',masks=native_masks,ids=np.array(ids,dtype='U100'))
                             masks=map_native_masks(native_masks,z['depth'].shape[1:],z['original_to_model'])

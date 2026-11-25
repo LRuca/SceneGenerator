@@ -1,0 +1,264 @@
+"""Convert validated source-tool observations to existing geometry contracts."""
+from collections import defaultdict
+
+import cv2
+import numpy as np
+
+from scene_baseline.storage import read_json, reference, verify
+from scene_baseline.temporal_occupancy import spatial_visibility
+
+
+def vector(value, length, low, high):
+    if (isinstance(value, list) and len(value) == length
+            and all(type(x) in (float, int) and low <= x <= high for x in value)):
+        return np.asarray(value, float)
+    return None
+
+
+def rows(value, limit=32):
+    return [item for item in value[:limit] if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def evidence(row):
+    value = row.get("evidence")
+    return value.strip()[:600] if isinstance(value, str) else ""
+
+
+class Dispatch:
+    def __init__(self, path, geometry, frames, mapping, source_hw, model_hw, plan_path):
+        self.n, self.mapping = frames, mapping
+        self.source_wh = np.array(source_hw[::-1])
+        self.wh = np.array(model_hw[::-1])
+        self.report = {"applied": {}, "unresolved": {}}
+        self.doc, self.frames = {}, set()
+        if path:
+            self.doc = read_json(path)
+            packet = read_json(verify(self.doc["input"]))
+            if (self.doc["schema"] != "scene_data.tool_dispatch.v1" or packet["geometry"] != geometry
+                    or packet["plan"] != reference(plan_path)):
+                raise ValueError("Tool dispatch must bind the active source geometry and plan")
+            verify(self.doc["response"])
+            for frame in self.doc["frames"]:
+                if type(frame) is not int or not 0 <= frame < frames:
+                    raise ValueError("Invalid tool dispatch frame")
+                verify(packet["images"][str(frame)])
+                self.frames.add(frame)
+
+    def point(self, t, point):
+        uv = vector(point, 2, 0, 1)
+        if type(t) is not int or t not in self.frames or uv is None:
+            return None
+        transformed = np.asarray(self.mapping[t], float) @ np.r_[uv * self.source_wh - .5, 1.]
+        if abs(transformed[2]) < 1e-8:
+            return None
+        result = (transformed[:2] / transformed[2] + .5) / self.wh
+        return np.clip(result, 0, 1) if np.all((-1e-4 <= result) & (result <= 1.0001)) else None
+
+    def points(self, t, raw, minimum, maximum):
+        if not isinstance(raw, list) or not minimum <= len(raw) <= maximum:
+            return None
+        points = [self.point(t, item) for item in raw]
+        return np.asarray(points) if all(p is not None for p in points) else None
+
+    def near_mask(self, uv, mask):
+        x, y = np.clip(np.round(uv * self.wh - .5).astype(int), 0, self.wh - 1).T
+        if mask[y, x].mean() >= .5:
+            return True
+        # Skeletons and rigid landmarks may be a few pixels outside a thin SAM outline.
+        h, w = mask.shape
+        yy, xx = np.nonzero(mask)
+        if not len(xx):
+            return False
+        pad = max(2, round(.08 * max(np.ptp(xx), np.ptp(yy))))
+        distance = cv2.distanceTransform(~mask * np.uint8(1), cv2.DIST_L2, 5)
+        return bool((distance[y, x] <= pad).mean() >= .75)
+
+    def spline(self, row, mask, shown):
+        width = vector([row.get("section_width")], 1, 1e-5, .999)
+        if width is None:
+            return None
+        keys = {}
+        for sample in rows(row.get("samples"), 16):
+            t = sample.get("frame")
+            pts = self.points(t, sample.get("axis"), 4, 10)
+            span = vector(sample.get("visible_span", [0., 1.]), 2, 0, 1)
+            if (pts is None or not shown[t] or span is None or span[0] >= span[1]
+                    or not self.near_mask(pts, mask[t]) or np.any(np.linalg.norm(np.diff(pts, axis=0), axis=1) < 1e-6)):
+                continue
+            keys[t] = dict(frame=t, axis=pts.tolist(), visible_span=span.tolist(), evidence=evidence(row))
+        if len(keys) < 3:
+            return None
+        ordered = [keys[t] for t in sorted(keys)]
+        review = ordered[len(ordered) // 2]
+        plane = "ground" if row.get("plane") == "ground" else "view"
+        return dict(model="spline", plane=plane, section_width=float(width[0]), keys=[k for k in ordered if k != review],
+                    review_keys=[review], length_mode="fixed", evidence=evidence(row),
+                    expected_change="The body follows its observed curved centerline.")
+
+    def assembly(self, row, mask, shown):
+        ratio = vector(row.get("proportions"), 3, .001, 10)
+        if ratio is None:
+            return None
+        parts, seen = [], set()
+        for part in rows(row.get("parts"), 18):
+            name = part.get("id")
+            center = vector(part.get("center"), 3, -.5, .5)
+            size = vector(part.get("size"), 3, .001, 1)
+            if (not isinstance(name, str) or not name or name in seen or center is None or size is None
+                    or np.any(np.abs(center) + size / 2 > .500001)):
+                continue
+            seen.add(name)
+            parts.append(dict(id=name, center=center.tolist(), size=size.tolist()))
+        if len(parts) < 2 or len(parts) != len(rows(row.get("parts"), 18)):
+            return None
+        landmarks = {}
+        for part in rows(row.get("landmarks"), 24):
+            name = part.get("id")
+            local = vector(part.get("local"), 3, -.5, .5)
+            if isinstance(name, str) and name and local is not None:
+                landmarks[name] = local.tolist()
+        keys = {}
+        for sample in rows(row.get("samples"), 16):
+            t, raw = sample.get("frame"), sample.get("points")
+            if type(t) is not int or t not in self.frames or not shown[t] or not isinstance(raw, dict):
+                continue
+            points, used = [], set()
+            for name, local in landmarks.items():
+                uv = self.point(t, raw.get(name))
+                if uv is None or tuple(local) in used:
+                    continue
+                used.add(tuple(local))
+                points.append(dict(local=local, uv=uv.tolist()))
+            if len(points) < 3 or not self.near_mask(np.array([p["uv"] for p in points]), mask[t]):
+                continue
+            local = np.asarray([p["local"] for p in points])
+            if np.linalg.matrix_rank(local - local.mean(0)) < 2:
+                continue
+            keys[t] = dict(frame=t, points=points, sparse=len(points) == 3, evidence=evidence(row))
+        if len(keys) < 2:
+            return None
+        return dict(parts=parts, size_ratio=(ratio / ratio.max()).tolist(), size_evidence=evidence(row),
+                    object_sfm=True, keys=[keys[t] for t in sorted(keys)])
+
+    def apply_representations(self, spatial, masks):
+        entities = {e["id"]: e for e in spatial}
+        bent = set()
+        for row in self.doc.get("representations", []):
+            eid, rep = row.get("entity"), row.get("representation")
+            if (not isinstance(eid, str) or eid not in entities or eid not in masks or rep not in ("spline", "assembly")
+                    or not evidence(row) or eid in self.report["applied"]):
+                continue
+            item = entities[eid]
+            if item["kind"] != "box":
+                continue
+            shown = spatial_visibility(item, self.n)
+            if rep == "spline":
+                spec = self.spline(row, masks[eid], shown)
+                if spec:
+                    item.pop("rigid_pose", None)
+                    item["axis_bend"] = spec
+                    bent.add(eid)
+            else:
+                spec = self.assembly(row, masks[eid], shown)
+                if spec:
+                    item.pop("axis_bend", None)
+                    item["rigid_pose"] = spec
+            if spec:
+                self.report["applied"][eid] = rep
+                self.report["unresolved"].pop(eid, None)
+            else:
+                self.report["unresolved"][eid] = "Representation has insufficient valid, visible source marks"
+        return bent
+
+    def axis_rows(self, masks, valid_parts):
+        output = []
+        for row in self.doc.get("axes", []):
+            eid, t = row.get("entity"), row.get("frame")
+            names = [row.get("from_part"), row.get("to_part")]
+            if (not isinstance(eid, str) or eid not in masks or not all(isinstance(p, str) for p in names)
+                    or len(set(names)) != 2 or not set(names) <= set(valid_parts.get(eid, ())) or not evidence(row)):
+                continue
+            points = self.points(t, row.get("points"), 2, 2)
+            if points is None or not self.near_mask(points, masks[eid][t]):
+                continue
+            if np.linalg.norm((points[0] - points[1]) * self.wh) < 4:
+                continue
+            extra = {}
+            if isinstance(row.get("extra_landmarks"), dict):
+                for name in valid_parts[eid]:
+                    if name in names:
+                        continue
+                    uv = self.point(t, row["extra_landmarks"].get(name))
+                    if uv is not None and self.near_mask(uv[None], masks[eid][t]):
+                        extra[name] = uv.tolist()
+            output.append(dict(entity_id=eid, geometry_frame=t, points=points.tolist(), parts=names,
+                               extra_landmarks=extra, evidence=evidence(row)))
+        self.report["axes"] = output
+        return output
+
+    def wall_rows(self, specs):
+        output = []
+        for row in self.doc.get("wall_regions", []):
+            eid, t = row.get("entity"), row.get("frame")
+            if not isinstance(eid, str) or eid not in specs or not evidence(row):
+                continue
+            points = self.points(t, row.get("polygon"), 3, 18)
+            if points is None or abs(cv2.contourArea(points.astype(np.float32))) < 1e-4:
+                continue
+            output.append(dict(entity_id=eid, part_id=eid, kind="region", geometry_frame=t,
+                               geometry_polygon=(points * self.wh - .5).tolist(), tool_region=True))
+        self.report["structure_frames"] = sorted({row["geometry_frame"] for row in output})
+        return output
+
+    def occlusion_phases(self, masks, solid, parts, phases, strips=None):
+        from .compile_hypotheses import polygon_mask
+        valid = set(masks) | set(solid)
+        observed = {}
+        w, h = self.wh.tolist()
+        for row in self.doc.get("occlusions", []):
+            front, back, t = (row.get(k) for k in ("front", "back", "frame"))
+            if (not isinstance(front, str) or not isinstance(back, str) or front not in valid or back not in valid
+                    or front == back or front not in masks and back not in masks or not evidence(row)):
+                continue
+            points = self.points(t, row.get("polygon"), 3, 16)
+            if points is None or abs(cv2.contourArea(points.astype(np.float32))) < 1e-5:
+                continue
+            region = polygon_mask(points, h, w)
+            neighborhood = cv2.dilate(region.astype(np.uint8), np.ones((17, 17), np.uint8)).astype(bool)
+            if any(not (masks[e][t] & neighborhood).any() for e in (front, back) if e in masks):
+                continue
+            if front in masks and not (masks[front][t] & region).any():
+                continue
+            endpoints = {}
+            for k, eid in (("subject_part", front), ("object_part", back)):
+                value = row.get("front_part" if k == "subject_part" else "back_part")
+                if isinstance(value, str) and value in parts.get(eid, ()):
+                    endpoints[k] = value
+                elif eid in (strips or {}):
+                    matches = []
+                    for member in strips[eid].get(t, []):
+                        m = polygon_mask(member["polygon"], h, w)
+                        score = (region & m).sum() / max(region.sum(), 1)
+                        matches.append((score, member["id"]))
+                    matches.sort(reverse=True)
+                    if matches and matches[0][0] > .5 and (len(matches) == 1 or matches[0][0] - matches[1][0] > .15):
+                        endpoints[k] = matches[0][1]
+            key = t, front, back, endpoints.get("subject_part"), endpoints.get("object_part")
+            observed[key] = dict(kind="occludes", basis="observed", subject=front, object=back,
+                                 evidence_frames=[t], source_regions=[dict(frame=t, polygon=points.tolist())],
+                                 evidence=evidence(row), enforce_local_order=True, **endpoints)
+        if not observed:
+            return []
+        # Keep the explicitly observed source patches separate from the heuristic
+        # phases. Remove only the conflicting unlocalized estimate on that frame.
+        for phase in phases:
+            for rel in phase["relations"]:
+                if rel["kind"] != "occludes" or rel.get("subject_part") or rel.get("object_part"):
+                    continue
+                skip = {t for t, f, b, _, _ in observed if {f, b} == {rel["subject"], rel["object"]}}
+                rel["evidence_frames"] = [t for t in rel["evidence_frames"] if t not in skip]
+                if "source_regions" in rel:
+                    rel["source_regions"] = [r for r in rel["source_regions"] if r["frame"] not in skip]
+            phase["relations"] = [r for r in phase["relations"] if r["evidence_frames"]]
+        self.report["occlusions"] = len(observed)
+        return [dict(frames=[t, t], evidence=r["evidence"], relations=[r]) for (t, *_), r in observed.items()]

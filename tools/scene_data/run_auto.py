@@ -96,13 +96,23 @@ def cut_off(observe_run, entity, candidate):
     return bool((edge & shown).sum() > CUT_OFF * shown.sum())
 
 
-def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, parent=None):
+def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, parent=None, reuse_annotations=None):
     out = auto.out
-    args = ["--source-run", observe_run, "--out", out / f"annotate_r{r}", "--plan", plan_dir / "plan.json", "--live"]
-    if feedback:
-        args += ["--feedback", feedback]
-    auto.module(f"annotate_r{r}", "annotate", *args)
-    annotations = auto.count(f"annotate_r{r}", out / f"annotate_r{r}" / "annotations.json")
+    annotations_path = reuse_annotations or out / f"annotate_r{r}" / "annotations.json"
+    if reuse_annotations is None:
+        args = ["--source-run", observe_run, "--out", annotations_path.parent, "--plan", plan_dir / "plan.json", "--live"]
+        if feedback:
+            args += ["--feedback", feedback]
+        auto.module(f"annotate_r{r}", "annotate", *args)
+        annotations = auto.count(f"annotate_r{r}", annotations_path)
+    else:
+        annotations = read_json(annotations_path)
+    dispatch_dir = out / f"dispatch_r{r}"
+    parent_option = ["--parent", parent] if parent else []
+    auto.module(f"dispatch_r{r}", "tool_dispatch", "--source-run", observe_run, "--plan", plan_dir / "plan.json",
+                "--annotations", annotations_path, "--out", dispatch_dir, *parent_option)
+    dispatch_path = dispatch_dir / "dispatch.json"
+    auto.count(f"dispatch_r{r}", dispatch_path)
     recipe, selected = recipe_for(plan, metadata, annotations, observe_run)
     recipe_dir = new_run(out / f"recipe_r{r}")
     write_json(recipe_dir / "recipe.json", recipe)
@@ -114,7 +124,7 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
     compiled = out / f"compile_r{r}"
     inherit = ["--inherit", out / f"annotate_r{r - 1}" / "annotations.json"] if r else []
     auto.module(f"compile_r{r}", "compile_hypotheses", "--source-run", run, "--annotations",
-                out / f"annotate_r{r}" / "annotations.json", "--plan", plan_dir / "plan.json",
+                annotations_path, "--plan", plan_dir / "plan.json", "--dispatch", dispatch_path,
                 "--recipe", model / "recipe.json", "--out", compiled, *inherit)
     report = read_json(compiled / "report.json")
     refill = None
@@ -123,11 +133,12 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
         refill = report["refill"]
         auto.module(f"annotate_r{r}_refill", "annotate", "--source-run", observe_run, "--out",
                     out / f"annotate_r{r}_refill", "--plan", plan_dir / "plan.json", "--live",
-                    "--refill", compiled / "report.json", "--previous", out / f"annotate_r{r}" / "annotations.json")
-        auto.count(f"annotate_r{r}_refill", out / f"annotate_r{r}_refill" / "annotations.json")
+                    "--refill", compiled / "report.json", "--previous", annotations_path)
+        annotations_path = out / f"annotate_r{r}_refill" / "annotations.json"
+        auto.count(f"annotate_r{r}_refill", annotations_path)
         compiled = out / f"compile_r{r}_refill"
         auto.module(f"compile_r{r}_refill", "compile_hypotheses", "--source-run", run, "--annotations",
-                    out / f"annotate_r{r}_refill" / "annotations.json", "--plan", plan_dir / "plan.json",
+                    annotations_path, "--plan", plan_dir / "plan.json", "--dispatch", dispatch_path,
                     "--recipe", model / "recipe.json", "--out", compiled, *inherit)
         report = read_json(compiled / "report.json")
     flags = ["--resume", "--candidate-selection", compiled / "candidate_selection.json"]
@@ -136,7 +147,11 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
             flags += [f"--{kind}-hypotheses", compiled / report["written"][kind]]
     auto.pipeline(f"model_r{r}_fit", *common, *flags)
     result = read_json(model / "result.json")
-    auto.module(f"review_r{r}", "review_scene", "--out", model)
+    checks = out / f"event_checks_r{r}.json"
+    auto.run(f"event_checks_r{r}", [sys.executable, "-m", "tools.scene_data.check_dispatched_events",
+                                    "--model", model, "--compiled", compiled, "--plan", plan_dir / "plan.json",
+                                    "--out", checks])
+    auto.module(f"review_r{r}", "review_scene", "--out", model, "--event-checks", checks)
     review = auto.count(f"review_r{r}", model / "vlm_review" / "review.json")
     decision = read_json(model / "agent_decision.json")
     return dict(round=r, model=str(model), status=result.get("status"), decision=review["decision"],
@@ -146,7 +161,8 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
                 complete_frames={e: len(v["complete_frames"]) for e, v in report["entities"].items()
                                  if "complete_frames" in v},
                 refill=refill, compile=str(compiled),
-                skipped=report["skipped"], revision=decision.get("revision"),
+                skipped=report["skipped"], revision=decision.get("revision"), failure=decision.get("failure"),
+                annotations=str(annotations_path), dispatch=reference(dispatch_path), event_checks=reference(checks),
                 control_prompt=decision.get("control_prompt"), analysis=decision.get("analysis"))
 
 
@@ -201,8 +217,28 @@ def main():
         if rounds[-1]["decision"] == "revise":
             note = new_run(out / "feedback_r1") / "feedback.txt"
             note.write_text(rounds[-1]["revision"] + "\n")
+            failure = rounds[-1].get("failure") or {}
+            stage = failure.get("stage")
+            reuse_annotations = (Path(rounds[-1]["annotations"])
+                                 if stage in ("representation", "structure", "interaction") else None)
+            if stage in ("observation", "visibility") and failure["entity"] in {e["id"] for e in plan["entities"]}:
+                recovered = out / "observation_repair"
+                auto.module("observation_repair", "recover_observations", "--plan", plan_dir / "plan.json",
+                            "--source-run", observe_run, "--out", recovered,
+                            "--review", out / "model_r0" / "agent_decision.json")
+                if (recovered / "decision.json").is_file():
+                    auto.count("observation_repair", recovered / "decision.json")
+                if (recovered / "plan.json").is_file():
+                    plan_dir = recovered
+                    plan = read_json(recovered / "plan.json")
+                    write_json(recovered / "recipe.json", build_recipe(plan, metadata))
+                    observed = out / "observe_repair"
+                    auto.pipeline("observe_repair", "--recipe", recovered / "recipe.json",
+                                  "--out", observed, "--reuse-source", observe_run, "--reuse-geometry",
+                                  "--until", "masks")
+                    observe_run = observed / f"{metadata['case']}_n50"
             rounds.append(attempt(auto, 1, plan_dir, observe_run, plan, metadata, feedback=note,
-                                  parent=out / "model_r0"))
+                                  parent=out / "model_r0", reuse_annotations=reuse_annotations))
         status = rounds[-1]["decision"]
         if status == "revise":
             status = "skip"

@@ -68,14 +68,26 @@ def normalize_seeds(doc, targets, frames):
     return {eid: list(choices.values()) for eid, choices in seeds.items()}
 
 
-def recover(plan_path, run, out):
+def recover(plan_path, run, out, review=None):
     plan = read_json(plan_path)
     targets = observation_targets(plan, run)
+    manifest, bundle = load_bundle(run / "geometry/manifest.json")
+    n = len(bundle["frame_indices"])
+    if review:
+        from tools.scene_data.tool_dispatch import normalize_failure
+        decision = read_json(review)
+        packet = read_json(verify(decision["packet"]))
+        if packet["evidence"]["source_video"] != reference(run / "rgb.mp4"):
+            raise ValueError("Observation repair must come from a review of the current source")
+        failure = normalize_failure(decision.get("failure"), n)
+        entity = next((e for e in plan["entities"] if failure and e["id"] == failure["entity"]), None)
+        if not entity or failure["stage"] not in ("observation", "visibility"):
+            return
+        eid = entity["id"]
+        targets = {eid: dict(label=entity["label"], missing=failure["frames"], reason=failure["evidence"])}
     if not targets:
         return
-    manifest, bundle = load_bundle(run / "geometry/manifest.json")
     rgb = np.load(verify(manifest["source_rgb"]), mmap_mode="r")
-    n = len(bundle["frame_indices"])
     anchors = list(dict.fromkeys(t for row in targets.values() for t in row["missing"]))
     frames = list(dict.fromkeys([*anchors, *(t + d for t in anchors for d in (-2, 2) if 0 <= t + d < n)]))
     frames = sorted(frames[:MAX_VIEWS])
@@ -94,7 +106,8 @@ def recover(plan_path, run, out):
         parts += [text_part(dict(frame=t, source_frame=source)), image_part(path)]
     write_json(out / "input.json", dict(source=reference(run / "run.json"), images=image_refs,
                                          observations=reference(run / "sam/summary.json"), targets=targets,
-                                         instruction=PROMPT, initial_plan=reference(plan_path)))
+                                         instruction=PROMPT, initial_plan=reference(plan_path),
+                                         review=reference(review) if review else None))
     raw, doc = chat_json(PROMPT, parts)
     write_json(out / "response.json", raw)
     seeds = normalize_seeds(doc, targets, frames)
@@ -105,6 +118,7 @@ def recover(plan_path, run, out):
         plan = copy.deepcopy(plan)
         for entity in plan["entities"]:
             eid = entity["id"]
+            entity.pop("recovery_seeds", None)
             entity["previous_observation"] = reference(run / "sam" / eid / "manifest.json")
             if eid in seeds:
                 entity["recovery_seeds"] = seeds[eid]
@@ -117,8 +131,9 @@ def main():
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--source-run", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--review", type=Path)
     args = parser.parse_args()
-    recover(inside(args.plan), inside(args.source_run), new_run(args.out))
+    recover(inside(args.plan), inside(args.source_run), new_run(args.out), inside(args.review) if args.review else None)
 
 
 if __name__ == "__main__":

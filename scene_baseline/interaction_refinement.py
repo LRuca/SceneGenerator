@@ -141,6 +141,9 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
                             raise ValueError('Local span must be a normalized interval')
                 if rel.get('nonpenetrating') and (rel['kind'] != 'occludes' or rel['basis'] != 'observed'):
                     raise ValueError('Clearance needs a source-observed occlusion pair')
+                if rel.get('enforce_local_order') and not (
+                        rel['kind'] == 'occludes' and rel['basis'] == 'observed' and rel.get('source_regions')):
+                    raise ValueError('Enforced local order requires a source-observed occlusion region')
                 if rel.get('require_overlap') and not (rel['kind'] == 'occludes' and rel.get('source_regions')
                         and (rel.get('nonpenetrating') or (rel.get('subject_part') and rel.get('object_part')))):
                     raise ValueError('Required overlap needs local source regions and a part or solid pair')
@@ -769,7 +772,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
 
     local_targets = []
     for rel in source_relations:
-        if not (rel.get('subject_part') or rel.get('object_part') or rel.get('nonpenetrating')):
+        if not (rel.get('subject_part') or rel.get('object_part')
+                or rel.get('nonpenetrating') or rel.get('enforce_local_order')):
             continue
         front, back = rel['subject'], rel['object']
         selectors = local_selector(rel, 'subject'), local_selector(rel, 'object')

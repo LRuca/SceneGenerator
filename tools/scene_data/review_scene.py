@@ -69,7 +69,7 @@ def encode(frame, width=1280):
     return data.tobytes()
 
 
-def build_parts(packet, folder):
+def build_parts(packet, folder, focus=()):
     evidence = packet["evidence"]
     context = dict(guidance=packet.get("guidance"), requested_source_prompt=packet.get("requested_source_prompt"),
                    proposed_control_prompt=packet.get("proposed_control_prompt"),
@@ -92,6 +92,21 @@ def build_parts(packet, folder):
             data = encode(frame)
             (folder / f"video_{index:04d}.jpg").write_bytes(data)
             parts += [text_part(f"evidence: {VIDEO} frame {index} of {total}"), image_part(data)]
+        if focus:
+            capture = cv2.VideoCapture(str(verify(evidence[VIDEO])))
+            try:
+                for index in focus:
+                    if index >= total or any(index == t for t, _ in frames):
+                        continue
+                    capture.set(cv2.CAP_PROP_POS_FRAMES, index)
+                    ok, frame = capture.read()
+                    if not ok:
+                        continue
+                    data = encode(frame)
+                    (folder / f"event_{index:04d}.jpg").write_bytes(data)
+                    parts += [text_part(f"source|proxy event frame {index} of {total}"), image_part(data)]
+            finally:
+                capture.release()
         if frames:
             inspected.append(VIDEO)
     return parts, inspected
@@ -129,23 +144,42 @@ def main():
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--base-url", default=BASE_URL)
     parser.add_argument("--timeout", default=240, type=float)
+    parser.add_argument("--event-checks", type=Path)
     args = parser.parse_args()
     start = time.perf_counter()
     out = inside(args.out)
     packet = read_json(out / "agent_review_packet.json")
     folder = new_run(out / "vlm_review")
-    parts, inspected = build_parts(packet, folder)
+    focus = []
+    system = PROMPT
+    checks = None
+    if args.event_checks:
+        from tools.scene_data.tool_dispatch import STAGES
+        checks = read_json(args.event_checks)
+        if checks["scene"] != packet["evidence"].get("scene"):
+            raise ValueError("Local review checks must bind the reviewed scene")
+        axis_frames = [row["frame"] for row in checks["axes"] if row["status"] == "inspect"]
+        axes_and_orders = [*axis_frames, *(row["frame"] for row in checks["inspect"])]
+        focus = list(dict.fromkeys(axes_and_orders))[:8]
+        system += ("\nAlso return failure for revise, with keys stage, entity, frames and evidence. "
+                   "The stage is one of " + ", ".join(STAGES) + ". Use the supplied source|proxy event frames "
+                   "to locate the first stage to correct. Use null when the stage is uncertain.")
+    parts, inspected = build_parts(packet, folder, focus)
     if not inspected:
         raise ValueError("No visual evidence to review")
     write_json(folder / "input.json", dict(schema="scene_data.review_input.v1",
                                            packet=reference(out / "agent_review_packet.json"),
-                                           inspected=inspected, instruction=PROMPT, requested_model=args.model,
+                                           inspected=inspected, instruction=system, requested_model=args.model,
+                                           event_checks=reference(args.event_checks) if checks is not None else None,
                                            producer=reference(__file__)))
     prepared = time.perf_counter()
-    raw, doc = chat_json(PROMPT, parts, model=args.model, base_url=args.base_url, timeout=args.timeout)
+    raw, doc = chat_json(system, parts, model=args.model, base_url=args.base_url, timeout=args.timeout)
     received = time.perf_counter()
     write_json(folder / "response.json", raw)
     review, notes = decide(doc, packet, inspected)
+    if checks is not None and review["decision"] == "revise":
+        from tools.scene_data.tool_dispatch import normalize_failure
+        review["failure"] = normalize_failure(doc.get("failure"), int(1e6))
     recorded = record(out, review)
     write_json(folder / "review.json", dict(schema="scene_data.vlm_review.v1", decision=recorded["decision"],
                                             downgrades=notes, model=raw.get("model"), usage=usage(raw),

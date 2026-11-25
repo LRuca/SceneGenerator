@@ -1,0 +1,69 @@
+"""Regression checks for autonomous dispatch through existing model contracts."""
+import unittest
+
+import numpy as np
+
+from scene_baseline.arc_box import validate_hypothesis
+from scene_baseline.rigid_pose import validate_pose
+from tools.scene_data.check_dispatched_events import projected_axis_length
+from tools.scene_data.dispatch_compile import Dispatch
+from tools.scene_data.tool_dispatch import frame_budget, normalize_failure
+
+
+class DispatchTests(unittest.TestCase):
+    def setUp(self):
+        self.dispatch = Dispatch(None, {}, 8, np.repeat(np.eye(3)[None], 8, axis=0),
+                                 (80, 100), (80, 100), None)
+        self.dispatch.frames = {0, 2, 4, 6}
+        self.mask = np.zeros((8, 80, 100), bool)
+        self.mask[:, 17:62, 9:91] = True
+
+    def test_spline_uses_box_carrier_and_keeps_a_holdout(self):
+        self.dispatch.doc["representations"] = [
+            dict(entity="body", representation="spline", evidence="The visible centerline bends.",
+                 section_width=.2,
+                 samples=[dict(frame=t, axis=[[.15, .4], [.3, .5], [.5, .52], [.75, .4]])
+                          for t in (0, 2, 4, 6, 7)])]
+        elements = [dict(id="body", kind="box", rigid_pose={})]
+        self.assertEqual(self.dispatch.apply_representations(elements, {"body": self.mask}), {"body"})
+        self.assertNotIn("rigid_pose", elements[0])
+        spec = elements[0]["axis_bend"]
+        validate_hypothesis(spec, np.ones(8, bool))
+        self.assertEqual({k["frame"] for k in spec["keys"]} | {k["frame"] for k in spec["review_keys"]}, {0, 2, 4, 6})
+
+    def test_assembly_reuses_existing_rigid_contract(self):
+        axes = [[-.4, -.1, 0.], [-.4, .1, 0.], [.4, .1, 0.], [.4, -.1, 0.]]
+        image = [[.15, .65], [.15, .35], [.85, .35], [.85, .65]]
+        row = dict(entity="prop", representation="assembly", evidence="Two separated rails.",
+                   proportions=[1, .3, .2],
+                   parts=[dict(id=f"rail{i}", center=[0, 0, z], size=[1, .25, .2])
+                          for i, z in enumerate((-.3, .3))],
+                   landmarks=[dict(id=str(i), local=p) for i, p in enumerate(axes)],
+                   samples=[dict(frame=t, points={str(i): p for i, p in enumerate(image)}) for t in (0, 4)])
+        pose = self.dispatch.assembly(row, self.mask, np.ones(8, bool))
+        validate_pose(pose, np.ones(8, bool))
+        self.assertEqual(len(pose["parts"]), 2)
+        row["parts"][0]["size"] = [2, 1, 1]
+        self.assertIsNone(self.dispatch.assembly(row, self.mask, np.ones(8, bool)))
+
+    def test_local_ownership_uses_source_patch_and_infers_repeated_member(self):
+        patch = [[.46, .34], [.50, .34], [.50, .68], [.46, .68]]
+        self.dispatch.doc["occlusions"] = [
+            dict(frame=4, front="row", back="actor", polygon=patch, evidence="A member crosses the moving body."),
+            dict(frame=5, front="row", back="actor", polygon=patch, evidence="Frame outside offered views."),
+            dict(frame=4, front="unknown", back="actor", polygon=patch, evidence="Unknown identity."),
+        ]
+        phases = self.dispatch.occlusion_phases({"actor": self.mask}, {"row"}, {"row": ["post"]}, [],
+                                                {"row": {4: [dict(id="post", polygon=patch)]}})
+        self.assertEqual(len(phases), 1)
+        rel = phases[0]["relations"][0]
+        self.assertEqual(rel["subject_part"], "post")
+        self.assertTrue(rel["enforce_local_order"])
+
+    def test_failure_dispatch_keeps_supported_frames_and_reports_reversed_axis(self):
+        failure = normalize_failure(dict(stage="landmarks", entity="actor", frames=[6, -1, 6, 10, True],
+                                         evidence="The axis points in the opposite direction."), 8)
+        self.assertEqual(failure["frames"], [6])
+        frames = frame_budget(49, [17], [9, 15, 18])
+        self.assertTrue({16, 17, 18} <= set(frames))
+        self.assertLess(projected_axis_length([[8, 9], [1, 1]], [[1, 1], [8, 9]])["along"], 0)
