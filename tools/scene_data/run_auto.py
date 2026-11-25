@@ -185,6 +185,18 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
         member_inspection = auto.count(f"member_inspection_r{r}", inspection / "report.json")["status"]
         if member_inspection == "supplemented":
             structure = inspection / "structure_hypotheses.json"
+    terrain_inspection = None
+    if "structure" in report["written"]:
+        baseline = structure or compiled / report["written"]["structure"]
+        layout = read_json(baseline)["layout"]
+        if any(item.get("surface_model") in ("terrain", "auto_ground") and not item.get("detail_regions")
+               for item in layout):
+            inspection = out / f"terrain_inspection_r{r}"
+            auto.module(f"terrain_inspection_r{r}", "inspect_terrain", "--source-run", run,
+                        "--compiled", compiled, "--structure", baseline, "--out", inspection)
+            terrain_inspection = auto.count(f"terrain_inspection_r{r}", inspection / "report.json")["status"]
+            if terrain_inspection == "supplemented":
+                structure = inspection / "structure_hypotheses.json"
     flags = ["--resume", "--candidate-selection", compiled / "candidate_selection.json"]
     for kind in ("spatial", "structure", "interaction"):
         if kind in report["written"]:
@@ -205,7 +217,7 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
                 sparse_keys={e: v.get("sparse_keys") for e, v in report["entities"].items() if v.get("sparse_keys")},
                 complete_frames={e: len(v["complete_frames"]) for e, v in report["entities"].items()
                                  if "complete_frames" in v},
-                refill=refill, member_inspection=member_inspection, compile=str(compiled),
+                refill=refill, member_inspection=member_inspection, terrain_inspection=terrain_inspection, compile=str(compiled),
                 skipped=report["skipped"], revision=decision.get("revision"), failure=decision.get("failure"),
                 annotations=str(annotations_path), dispatch=reference(dispatch_path), event_checks=reference(checks),
                 control_prompt=decision.get("control_prompt"), analysis=decision.get("analysis"))
