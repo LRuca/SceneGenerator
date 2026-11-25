@@ -3,10 +3,29 @@ import unittest
 import numpy as np
 
 from scene_baseline.arc_box import validate_hypothesis
-from scene_baseline.spline_box import fit_curve, validate, world_mesh
+from scene_baseline.spline_box import fit_curve, fit_entity, validate, world_mesh
 
 
 class SplineBoxTests(unittest.TestCase):
+    def test_sparse_keys_keep_tracked_motion_on_either_side(self):
+        poses = np.repeat(np.eye(4)[None], 7, axis=0)
+        poses[:, :3, 3] = np.c_[np.linspace(-.6, .6, 7), np.zeros(7), np.full(7, 3.)]
+        entity = dict(entity_to_world=poses.tolist(), renderable=[True]*7,
+                      parts=[dict(canonical_to_entity=np.diag([.8,.2,.2,1]).tolist())])
+        bundle = dict(c2w=np.repeat(np.eye(4)[None], 7, axis=0),
+                      K=np.repeat(np.array([[[180.,0.,80.],[0.,180.,45.],[0.,0.,1.]]]), 7, axis=0),
+                      depth=np.ones((7,90,160)))
+        axis = [[.28,.53],[.38,.50],[.49,.48],[.60,.47]]
+        fit_entity(entity, dict(plane='view', section_width=.06,
+                                keys=[dict(frame=t, axis=axis) for t in (2, 4)]),
+                   bundle, [0.,-1.,0.])
+        roots = np.asarray(entity['entity_to_world'])[:, :3, 3]
+        for a, b in ((0,2),(4,6)):
+            np.testing.assert_allclose(roots[b]-roots[a], poses[b,:3,3]-poses[a,:3,3])
+        self.assertEqual(entity['deformation']['state_source'],
+                         ['tracked_motion_held_shape']*2 + ['source_key','interpolated','source_key']
+                         + ['tracked_motion_held_shape']*2)
+
     def test_s_bend_uses_square_sections_normal_to_the_axis(self):
         x = np.linspace(-1., 1., 9)
         points = np.column_stack((x, .1*x*x, .5*x**3))

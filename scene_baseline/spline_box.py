@@ -133,12 +133,18 @@ def fit_entity(entity, spec, bundle, ground):
         source[span] = 'initial_straight'
         if not selected.size:
             continue
-        time = np.arange(span.start, span.stop).clip(selected[0], selected[-1])
-        controls[span] = observed[keep][0]
+        first, last = selected[[0, -1]]
+        keyed = slice(first, last+1)
+        controls[keyed] = observed[keep][0]
         if len(selected) > 1:
-            controls[span] = PchipInterpolator(selected, observed[keep], axis=0)(time)
-        source[span] = 'held_key'
-        source[selected[0]:selected[-1]+1] = 'interpolated'
+            controls[keyed] = PchipInterpolator(selected, observed[keep], axis=0)(np.arange(first, last+1))
+        for outside, anchor in ((slice(span.start, first), first), (slice(last+1, span.stop), last)):
+            # Carry the last measured shape in the original moving frame.
+            # Missing bend keys do not invalidate the observed root trajectory.
+            local_shape = (controls[anchor]-base[anchor]) @ poses[anchor, :3, :3]
+            controls[outside] = local_shape @ poses[outside, :3, :3].transpose(0, 2, 1) + base[outside, None]
+            source[outside] = 'tracked_motion_held_shape'
+        source[keyed] = 'interpolated'
         source[selected] = 'source_key'
     if planar:
         controls -= ((controls @ up - ground_height)[..., None] * up)
