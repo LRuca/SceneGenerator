@@ -151,6 +151,7 @@ def refine_scene(path, scene, arrays, tracks, out, member_specs=()):
     reports = []
     specs = {spec["entity"]: spec for spec in member_specs}
     filtered = {}
+    checked_specs = {}
     for entity in scene["entities"]:
         if entity["id"] in tracks and entity["motion"] == "static":
             eid = entity["id"]
@@ -198,6 +199,9 @@ def refine_scene(path, scene, arrays, tracks, out, member_specs=()):
                 return [dict(row, member=bound[row["member"]]) for row in rows if row["member"] in bound]
             evidence = consistent_axes(entity, arrays, remap(spec["member_evidence"]))
             retained = consistent_axes(entity, arrays, remap(spec.get("retained_member_evidence", [])))
+            source_ids = {target: source for source, target in bound.items()}
+            checked_specs[eid] = dict(spec, member_evidence=[
+                dict(row, member=source_ids[row["member"]]) for row in evidence])
             if not evidence:
                 evidence_reports[eid] = dict(applied=False, reason="new_evidence_for_unbound_members")
                 continue
@@ -223,5 +227,5 @@ def refine_scene(path, scene, arrays, tracks, out, member_specs=()):
             or any(row["applied"] for rows in ends.values() for row in rows)
             or any(row["applied"] for row in evidence_reports.values())):
         write_json(folder/"scene.json", updated)
-        return folder/"scene.json", updated
-    return path, scene
+        return folder/"scene.json", updated, filtered, checked_specs
+    return path, scene, filtered, checked_specs

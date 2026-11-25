@@ -188,7 +188,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if tracks and (interaction_hypotheses or member_specs):
         from tools.scene_data.refit_repeated_parts import refine_scene
         fitted_structure, _, arrays = load_scene(structural)
-        structural, fitted_structure = refine_scene(
+        structural, fitted_structure, tracks, checked_members = refine_scene(
             structural, fitted_structure, arrays, tracks, out/'member_refit', member_specs=member_specs)
     if interaction_hypotheses and tracks:
         from tools.scene_data.bind_scene_parts import bind_interactions, bind_members
@@ -203,7 +203,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
             occupied = archive['masks'].any(axis=0)
         document, evidence_report = recover(
             document, spatial, fitted_structure, arrays, tracks, bindings[0],
-            {spec['entity']: spec for spec in member_specs}, occupied)
+            checked_members, occupied)
         write(out/'route_evidence.json', evidence_report)
         if spatial.get('action_ledger'):
             from tools.scene_data.action_constraints import build_ledger

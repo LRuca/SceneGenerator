@@ -69,8 +69,9 @@ def project_tracks(scene, arrays, original, bindings, specs, wanted, hints, excl
         if not entity or entity["motion"] != "static" or not members:
             continue
         parts = {p["id"]: p for p in entity["parts"]}
-        fitted = {key: np.asarray(entity["entity_to_world"][0]) @ np.asarray(parts[value]["canonical_to_entity"])
-                  for key, value in members.items() if parts[value]["kind"] in ("cylinder", "box")}
+        inverse = {value: key for key, value in members.items()}
+        fitted = {inverse[key]: np.asarray(entity["entity_to_world"][0]) @ np.asarray(part["canonical_to_entity"])
+                  for key, part in parts.items() if key in inverse and part["kind"] in ("cylinder", "box")}
         if len(fitted) < 2:
             continue
         def axis_at(key, t):
@@ -136,8 +137,7 @@ def project_tracks(scene, arrays, original, bindings, specs, wanted, hints, excl
             if t in frames:
                 # Match the original member order so the passage direction's
                 # sign remains independent of which members were visible.
-                order = list(next(iter(tracks.values())))
-                index = {row["id"]: i for i,row in enumerate(order)}
+                index = {name: i for i, name in enumerate(fitted)}
                 frames[t].sort(key=lambda row:index[row["id"]])
         confirmed[eid]=frames
     return confirmed
@@ -212,12 +212,14 @@ def recover(document, spatial, scene, arrays, tracks, bindings, member_specs, ex
                    for phase in group["phases"] for e in phase.get("passage_events",[])
                    if e.get("source_candidate") for c in e["crossings"]}
         combined = {eid:{int(t):rows for t,rows in frames.items()} for eid,frames in tracks.items()}
+        part_order = {entity["id"]: {p["id"]: i for i,p in enumerate(entity["parts"])}
+                      for entity in scene["entities"] if entity["id"] in patches}
         for eid, frames in patches.items():
+            order = sorted(bindings[eid], key=lambda key: part_order[eid][bindings[eid][key]])
             for t,rows in frames.items():
                 # Source-confirmed tracks replace their own estimated strips.
                 old = {r["id"]:r for r in combined[eid].get(t,[])}
                 old.update({r["id"]:r for r in rows})
-                order = [r["id"] for r in next(iter(tracks[eid].values()))]
                 combined[eid][t] = [old[key] for key in order if key in old]
         allocated = {(m["entity"]) for m in group["members"]}
         late={(row["entity"],row["part"],row["frame"]) for row in group_resolved}
