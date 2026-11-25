@@ -164,11 +164,17 @@ def validate_corners(keys, n, face=False):
 def validate_passage_views(spec, n, count):
     if not spec.get('evidence') or not spec.get('views'):
         raise ValueError('Passage requires source-frame boundary evidence')
-    for view in spec['views']:
-        points = np.asarray(view['uv'], float)
+    views = spec['views']
+    for view in views:
+        corners = view['uv']
+        missing_lower = count == 4 and len(corners) == 4
+        visible = [p for i,p in enumerate(corners) if not (missing_lower and i >= 2 and p is None)]
+        points = np.asarray(visible, float)
         if (type(view['frame']) is not int or not 0 <= view['frame'] < n
-                or points.shape != (count, 2) or not np.isfinite(points).all()):
+                or len(corners) != count or points.shape != (len(visible),2) or not np.isfinite(points).all()):
             raise ValueError('Invalid passage image points')
+    if count == 4 and not any(p is not None for view in views for p in view['uv'][2:]):
+        raise ValueError('Wall opening needs an observed threshold corner')
 
 
 def camera_arrays(a, model):
@@ -210,16 +216,19 @@ def project(points, a, t):
 def passage_points(spec, a, center, normal):
     """Intersect ordered source edges with a shared fitted plane."""
     h, w = a['depth'].shape[1:]
-    points = []
+    points = [[] for _ in spec['views'][0]['uv']]
     for view in spec['views']:
         t = view['frame']
         origin = a['c2w'][t, :3, 3]
-        rays = lift(np.asarray(view['uv'])*[w, h]-.5, np.ones(len(view['uv'])), a, t)-origin
+        indices = [i for i,p in enumerate(view['uv']) if p is not None]
+        uv = np.asarray([view['uv'][i] for i in indices])*[w,h]-.5
+        rays = lift(uv, np.ones(len(indices)), a, t)-origin
         depth = ((center-origin)@normal)/(rays@normal)
         if not np.isfinite(depth).all() or (depth <= 0).any():
             raise ValueError('Passage rays must meet the fitted surface in front of the camera')
-        points.append(origin + rays*depth[:, None])
-    return np.median(points, axis=0)
+        for index,point in zip(indices, origin + rays*depth[:, None]):
+            points[index].append(point)
+    return np.array([np.median(values,axis=0) if values else [np.nan]*3 for values in points])
 
 
 def passage_frame(spec, center, right, up, width, a, height=None):
@@ -242,8 +251,8 @@ def cut_wall_openings(entity, specs, a, up):
     passages = {}
     for spec in specs:
         local = (passage_points(spec, a, center, pose[:3,2])-center)@pose[:3,:3]
-        left, right = np.sort([local[[0,3],0].mean(), local[[1,2],0].mean()])
-        bottom, top = np.sort([local[:2,1].mean(), local[2:,1].mean()])
+        left, right = np.sort([np.nanmean(local[[0,3],0]), np.nanmean(local[[1,2],0])])
+        bottom, top = np.sort([local[:2,1].mean(), np.nanmean(local[2:,1])])
         if not (right > left and top > bottom):
             raise ValueError('Opening has no area on the fitted wall')
         updated = []

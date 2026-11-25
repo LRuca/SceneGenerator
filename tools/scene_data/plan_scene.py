@@ -90,8 +90,9 @@ keeps a vertical axis while it moves.
 supports: the ground surfaces the entities stand or move on, such as a road or a dirt
 track, most important first. Entity and support IDs must all differ.
 passages: Include a visible opening in a wall when it matters to the action. Mark the
-four inner corners clockwise from upper left in full-frame coordinates, in at least
-two supplied views. With clear evidence that a listed entity goes through it, give
+inner corners clockwise from upper left in full-frame coordinates. Give the two
+upper corners in at least two supplied views and at least one visible lower corner
+across those views. Use null for an occluded lower corner. With clear evidence that a listed entity goes through it, give
 at least three ordered depth keys from negative (camera side) through zero (at the
 opening) to positive (behind it). Omit traversal if it only walks past the opening.
 actions: Nominate the important visible actions freely, including actions for which no
@@ -160,13 +161,15 @@ def normalize_passages(rows, walls, entities, offered, used):
             if not isinstance(view, dict) or type(view.get("frame")) is not int or view["frame"] not in offered:
                 continue
             points = view.get("uv")
-            if (isinstance(points, list) and len(points) == 4
-                    and all(isinstance(p, list) and len(p) == 2
-                            and all(type(x) in (int, float) and 0 <= x <= 1 for x in p) for p in points)):
-                if (points[0][0] < points[1][0] and points[3][0] < points[2][0]
-                        and points[0][1] < points[3][1] and points[1][1] < points[2][1]):
+            if (isinstance(points, list) and len(points) == 4 and all(
+                    (i >= 2 and p is None) or (isinstance(p, list) and len(p) == 2
+                    and all(type(x) in (int, float) and 0 <= x <= 1 for x in p))
+                    for i,p in enumerate(points))):
+                tl, tr, br, bl = points
+                if (tl[0] < tr[0] and (br is None or tr[1] < br[1]) and (bl is None or tl[1] < bl[1])
+                        and (br is None or bl is None or bl[0] < br[0])):
                     views[view["frame"]] = points
-        if len(views) < 2:
+        if len(views) < 2 or not any(p is not None for points in views.values() for p in points[2:]):
             continue
         item = dict(id=name, wall=wall, evidence=evidence, views=[dict(frame=t, uv=views[t]) for t in sorted(views)])
         traversal = row.get("traversal")

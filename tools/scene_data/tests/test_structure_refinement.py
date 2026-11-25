@@ -46,6 +46,10 @@ class StructureTests(unittest.TestCase):
         corners = np.array([[-.4,-.6,4.],[.4,-.6,4.],[.4,.9,4.],[-.4,.9,4.]])
         opening = dict(id='opening', evidence='Visible jambs',
                        views=[dict(frame=t, uv=((project(corners,a,t)+.5)/[128,96]).tolist()) for t in (0,4)])
+        # The right threshold is occluded in both views. One observed lower
+        # corner constrains the height of the threshold across the aperture.
+        opening['views'][0]['uv'][2:] = [None,None]
+        opening['views'][1]['uv'][2] = None
         passage = cut_wall_openings(wall, [opening], a, up)['opening']
         np.testing.assert_allclose(passage['origin'], [0.,.9,4.], atol=1e-8)
         self.assertAlmostEqual(passage['width'], .8)

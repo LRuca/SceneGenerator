@@ -976,13 +976,17 @@ def opening_phases(plan, walls, masks, mapping, source_hw, model_hw):
             t = view["frame"]
             if t not in regions:
                 continue
-            raw = np.float32(view["uv"]) * [sw, sh] - .5
+            visible = [i for i,p in enumerate(view["uv"]) if p is not None]
+            raw = np.float32([view["uv"][i] for i in visible]) * [sw, sh] - .5
             points = cv2.perspectiveTransform(raw[None], np.asarray(mapping[t], float))[0]
             uv = (points + .5) / [w, h]
             hull = cv2.convexHull(regions[t])
             if all(cv2.pointPolygonTest(hull, tuple(p), True) >= -.025 for p in uv):
-                views.append(dict(frame=t, uv=uv.tolist()))
-        if len(views) < 2:
+                corners = [None]*4
+                for index,point in zip(visible,uv.tolist()):
+                    corners[index] = point
+                views.append(dict(frame=t, uv=corners))
+        if len(views) < 2 or not any(p is not None for view in views for p in view["uv"][2:]):
             continue
         wall.pop("mode", None)
         wall.setdefault("bounds", wall["regions"])

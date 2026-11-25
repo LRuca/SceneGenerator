@@ -78,8 +78,13 @@ class Dispatch:
             wall, subject = row["wall"], action["subject"]
             if not isinstance(wall, str) or wall not in walls or subject not in subjects or (wall,subject) in planned:
                 continue
-            views = [view for view in rows(row.get("views"), 12)
-                     if self.points(view.get("frame"), view.get("uv"), 4, 4) is not None]
+            views = []
+            for view in rows(row.get("views"), 12):
+                corners = view.get("uv")
+                if isinstance(corners, list) and len(corners) == 4 and all(
+                        (i >= 2 and mark is None) or self.point(view.get("frame"), mark) is not None
+                        for i,mark in enumerate(corners)):
+                    views.append(view)
             traversal = row.get("traversal")
             if isinstance(traversal, dict):
                 traversal = dict(traversal, subject=subject)

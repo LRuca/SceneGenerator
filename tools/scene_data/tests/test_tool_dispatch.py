@@ -25,7 +25,9 @@ class DispatchTests(unittest.TestCase):
         plan = dict(actions=[action], passages=[])
         corners = [[.35,.2],[.55,.2],[.55,.72],[.35,.72]]
         proposal = dict(action="walk_through", id="aperture", wall="wall", evidence="visible jambs",
-                        views=[dict(frame=t,uv=corners) for t in (0,4,7)],
+                        views=[dict(frame=0,uv=corners[:2]+[None,None]),
+                               dict(frame=4,uv=corners[:2]+[None,corners[3]]),
+                               dict(frame=7,uv=corners)],
                         traversal=dict(keys=[dict(frame=t,distance=d) for t,d in ((0,-1),(2,0),(4,1))],
                                        evidence="approach then behind the wall"))
         self.dispatch.doc["opening_observations"] = [dict(proposal, id="wrong", wall="other"), proposal]

@@ -100,7 +100,9 @@ opening_observations: Use for a nominated finite_crossing through an aperture in
 listed wall, including an opening missing from the plan. Return {action, id, wall,
 views:[{frame, uv:[[x,y],[x,y],[x,y],[x,y]]}], traversal:{keys:[{frame,distance}],
 evidence}, evidence}. Give the opening a unique snake_case ID. Mark the four inner
-corners clockwise from upper left in at least two frames where they are visible.
+corners clockwise from upper left. Give both upper corners in at least two
+views and at least one directly visible lower corner across the views. Use null
+for each hidden lower corner. A nearby unrelated edge is not a threshold.
 Also include nearby intact wall_regions in those same frames. If the actor visibly
 crosses the wall plane from the camera side, mark an approach, a near-threshold
 frame and a recession using increasing distances in opening widths, with negative,
@@ -234,7 +236,14 @@ def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=
             raise ValueError("Action refill must bind the active source plan")
         coverage = [action for action in previous_compile.get("action_coverage", [])
                     if action["required"] and any(row["status"]=="evidence_insufficient"
-                                                  for row in action["coverage"].values())][:3]
+                                                  for row in action["coverage"].values())]
+        from tools.scene_data.action_constraints import reference_for
+        wall_ids = {row["id"] for row in structures if row["kind"] == "wall"}
+        def priority(action):
+            missing_crossing = action["coverage"].get("finite_crossing", {}).get("status") == "evidence_insufficient"
+            return (not (missing_crossing and reference_for(action, "finite_crossing") in wall_ids),
+                    not missing_crossing)
+        coverage = sorted(coverage, key=priority)[:3]
         focus = [t for action in coverage for t in action["frames"]][:10] + focus
     action_frames = [t for action in plan.get("actions", []) if "finite_crossing" in action["predicates"]
                      for t in action["frames"]]
