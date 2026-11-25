@@ -34,6 +34,18 @@ class DispatchTests(unittest.TestCase):
         self.assertTrue(all(key["landmarks"] == ["front"] for key in spec["track_keys"]))
         self.assertNotIn(spec["review_keys"][0]["frame"], [key["frame"] for key in spec["track_keys"]])
 
+    def test_spline_partial_traces_need_no_invented_full_length(self):
+        partial = [.2, .8]
+        row = dict(evidence="The center bends behind a blocker.", section_width=.12,
+                   samples=[dict(frame=t, axis=[[.24, .4], [.3, .5], [.5, .52], [.66, .4]],
+                                 visible_span=partial) for t in (0, 2, 4)])
+        choice = self.dispatch.spline(row, self.mask, np.ones(8, bool))
+        self.assertEqual(choice["length_mode"], "variable")
+        row["samples"][1]["visible_span"] = [0., 1.]
+        choice = self.dispatch.spline(row, self.mask, np.ones(8, bool))
+        self.assertEqual(choice["length_mode"], "fixed")
+        self.assertIn(2, [key["frame"] for key in choice["keys"]])
+
     def test_assembly_reuses_existing_rigid_contract(self):
         axes = [[-.4, -.1, 0.], [-.4, .1, 0.], [.4, .1, 0.], [.4, -.1, 0.]]
         image = [[.15, .65], [.15, .35], [.85, .35], [.85, .65]]

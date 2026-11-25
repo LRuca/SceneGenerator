@@ -111,11 +111,17 @@ class Dispatch:
             return None
         ordered = [keys[t] for t in sorted(keys)]
         review = ordered[len(ordered) // 2]
+        complete = [key for key in ordered if key["visible_span"] == [0., 1.]]
+        # A complete trace must remain on the fitting side; do not substitute
+        # a holdout at an endpoint if an interior partial trace is available.
+        if complete == [review]:
+            review = min((key for key in ordered if key != review),
+                         key=lambda key: (key in (ordered[0], ordered[-1]), abs(key["frame"] - review["frame"])))
         plane = "ground" if row.get("plane") == "ground" else "view"
         return dict(model="spline", plane=plane, section_width=float(width[0]), keys=[k for k in ordered if k != review],
                     review_keys=[review], landmarks=landmarks,
                     track_keys=[tracks[t] for t in sorted(tracks) if t != review["frame"]],
-                    length_mode="fixed", evidence=evidence(row),
+                    length_mode="fixed" if complete else "variable", evidence=evidence(row),
                     select_plane=True, off_plane_evidence=str(row.get("off_plane_evidence") or "")[:600],
                     expected_change="The body follows its observed curved centerline.")
 

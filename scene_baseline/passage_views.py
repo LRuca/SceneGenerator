@@ -101,6 +101,14 @@ def export(scene_path, phases, out, comparison_scene=None, *, subjects=(), obsta
         label,basis,depth,scale,shift = view
         im = Image.new('RGB',(width,height),'#19232d')
         draw = ImageDraw.Draw(im)
+        polygons = []
+        for eid,vertices,faces in frame:
+            xy = vertices @ basis * scale + shift
+            z = vertices @ depth
+            for face in faces:
+                polygons.append((z[face].mean(),xy[face],entity_colors.get(eid,'#829da3')))
+        for _,triangle,color in sorted(polygons,key=lambda item:item[0]):
+            draw.polygon([tuple(point) for point in triangle],fill=color)
         if baseline:
             for eid, vertices, _ in baseline[t]:
                 if eid not in subjects:
@@ -110,14 +118,6 @@ def export(scene_path, phases, out, comparison_scene=None, *, subjects=(), obsta
                 px, py = center
                 draw.line((px-4, py, px+4, py), fill='white')
                 draw.line((px, py-4, px, py+4), fill='white')
-        polygons = []
-        for eid,vertices,faces in frame:
-            xy = vertices @ basis * scale + shift
-            z = vertices @ depth
-            for face in faces:
-                polygons.append((z[face].mean(),xy[face],entity_colors.get(eid,'#829da3')))
-        for _,triangle,color in sorted(polygons,key=lambda item:item[0]):
-            draw.polygon([tuple(point) for point in triangle],fill=color)
         if label.startswith('Top'):
             for eid, history in tracks.items():
                 trail = [centers[-1] for i, centers in history if i <= t]

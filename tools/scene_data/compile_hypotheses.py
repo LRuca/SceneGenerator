@@ -24,7 +24,7 @@ MAX_GAP = 2
 PHASE_PAD = 3
 MIN_AREA = 12
 MIN_KEY_GAP = 3      # shorter key-free runs never need a key
-MAX_KEY_GAP = 16     # longer key-free runs always need a key
+MAX_KEY_GAP = 16     # long gaps lower the threshold for requesting more evidence
 SHAPE_TOL = (.15, .12, .04, .04)  # silhouette log-aspect and principal-axis (rad) deviation from interpolation that needs a key
 REFILL_PER_ENTITY = 4
 SIDES = ("left", "top", "right", "bottom")
@@ -249,7 +249,8 @@ def gap_profile(keys, shown, features):
 
 
 def needs_key(gap):
-    return gap["unkeyed"] or gap["length"] > MAX_KEY_GAP or (gap["length"] > MIN_KEY_GAP and gap["peak"] > 1)
+    threshold = min(1., MAX_KEY_GAP / max(1, gap["length"]))
+    return gap["unkeyed"] or (gap["length"] > MIN_KEY_GAP and gap["peak"] > threshold)
 
 
 def largest_gap(frames, shown):
@@ -326,7 +327,8 @@ def rigid_pose(entity, category, rows, masks, seen, shown, h, w, report, complet
     event_frames = {row["geometry_frame"] for row in rows if row.get("tool_priority")}
     promoted = [t for t in triples if t in event_frames]
     while True:
-        open_gaps = [g for g in gap_profile(strong + promoted, shown, features) if needs_key(g)]
+        open_gaps = [g for g in gap_profile(strong + promoted, shown, features)
+                     if needs_key(g) or g["length"] > MAX_KEY_GAP]
         options = [(g["deviation"].get(t, 0.), t) for g in open_gaps for t in triples
                    if g["bounds"][0] <= t <= g["bounds"][1] and t not in promoted]
         if not options:
@@ -804,7 +806,8 @@ def depth_order(masks, depth, walls, shape_regions, h, w, n, strips=None):
                 order = boundary_order(masks[a][t], masks[b][t], depth[t], kernel)
                 if order:
                     front, back = (a, b) if order > 0 else (b, a)
-                    polygon = polygon_of(masks[front][t], h, w)
+                    contact = cv2.dilate(masks[back][t].astype(np.uint8), kernel).astype(bool)
+                    polygon = polygon_of(masks[front][t] & contact, h, w)
                     if polygon:
                         found[(front, back)][t] = polygon
     for shape, regions in shape_regions.items():
@@ -1334,7 +1337,10 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     human_supports = dispatch.support_phases(
         {item["id"] for item in spatial if item["kind"] == "two_hinge_human"}, set(surfaces), active_masks)
     terrains.update(rel["object"] for phase in human_supports for rel in phase["relations"])
-    phases += order_phases + traversal_phases + human_supports
+    from tools.scene_data.observed_passages import observed_passages
+    member_passages = observed_passages(spatial, strips, occlusions)
+    phases += order_phases + traversal_phases + human_supports + member_passages
+    report["member_passage_count"] = len(member_passages)
     background_members = sorted({r["subject"] for p in order_phases for r in p["relations"]
                                  if r["subject"] not in all_masks}
                                 | {r["object"] for p in order_phases for r in p["relations"]

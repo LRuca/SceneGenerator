@@ -10,6 +10,7 @@ from scene_baseline.visibility_transition import bridge_source_timeline
 from tools.scene_data.compile_hypotheses import mark_human_occlusions
 from tools.scene_data.fit_checkpoints import Checkpoints
 from tools.scene_data.observation_timeline import frame_observations, relation_timeline, review_focus
+from tools.scene_data.observed_passages import observed_passages
 
 
 class ObservationTimelineTest(unittest.TestCase):
@@ -58,6 +59,20 @@ class ObservationTimelineTest(unittest.TestCase):
         self.assertEqual([row["occluders"] for row in rows], [["wall"], ["wall"], ["person"], ["person"]])
         self.assertEqual(actor["renderable"], [True]*6)
         np.testing.assert_allclose(np.asarray(actor["entity_to_world"])[:, 0, 3], np.arange(6))
+
+    def test_member_crossing_requires_order_and_track_on_both_sides(self):
+        def member(x, eid):
+            return dict(id=eid, polygon=[[x-.01, .8], [x+.01, .8], [x+.01, .2], [x-.01, .2]])
+        strips = {"row": {t: [member(.3, "first"), member(.6, "second")] for t in range(5)}}
+        track = [dict(frame=t, landmarks=["head"], points=[[x, .5]]) for t, x in ((0, .2), (4, .5))]
+        actor = dict(id="actor", axis_bend=dict(model="spline", track_keys=track))
+        local = {("actor", 1): [dict(subject="row", subject_part="first")]}
+        self.assertEqual(observed_passages([actor], strips, {}), [])
+        phases = observed_passages([actor], strips, local)
+        self.assertEqual(len(phases), 1)
+        event = phases[0]["passage_events"][0]
+        self.assertEqual((event["object_part"], event["axis"], event["side"]), ("first", "x", "far"))
+        self.assertEqual(event["crossings"], [dict(part="occupancy", landmark="head", frames=[0, 4])])
 
     def test_checkpoint_reuses_only_when_content_and_code_match(self):
         with tempfile.TemporaryDirectory() as tmp:
