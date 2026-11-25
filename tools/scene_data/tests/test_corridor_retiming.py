@@ -2,7 +2,8 @@ import unittest
 
 import numpy as np
 
-from scene_baseline.corridor_retiming import lock_frames, ordered_progress
+from scene_baseline.geometry import box_matrix, part_mesh
+from scene_baseline.corridor_retiming import lock_frames, ordered_progress, surface_witnesses
 
 
 class CorridorRetimingTests(unittest.TestCase):
@@ -20,6 +21,30 @@ class CorridorRetimingTests(unittest.TestCase):
                                      np.ones(4, dtype=bool)), [2])
         selected = ordered_progress(costs, grid, initial, np.arange(4), 10.)
         np.testing.assert_array_equal(selected, target)
+
+    def test_source_surface_requires_projection_and_correct_depth(self):
+        size = (64, 64)
+        bundle = dict(c2w=np.eye(4)[None],
+                      K=np.array([[[50., 0., 31.5], [0., 50., 31.5], [0., 0., 1.]]]))
+        static = dict(id='fixture', motion='static', entity_to_world=[np.eye(4).tolist()],
+                      parts=[dict(id='post', kind='box',
+                                  canonical_to_entity=box_matrix([0., 0., 4.], [.2, 1.5, .2]).tolist())])
+        shape = [.8, .8, .4]
+        candidates = []
+        for center in ([0., 0., 3.], [0., 0., 5.], [1., 0., 3.]):
+            vertices, faces, _ = part_mesh(dict(kind='box', canonical_to_world=box_matrix(center, shape)))
+            candidates.append(vertices)
+        actor = dict(id='sweep')
+        relation = dict(kind='occludes', require_overlap=True, subject='sweep', object='fixture',
+                        object_part='post', source_regions=[
+                            dict(frame=0, polygon=[[.44,.44], [.56,.44], [.56,.56], [.44,.56]])])
+        groups = [dict(phases=[dict(relations=[relation])])]
+        masks = np.ones((1, *size), dtype=bool)
+        costs, feasible, rows = surface_witnesses(
+            dict(entities=[static, actor]), bundle, actor, np.asarray(candidates), faces, groups, masks)
+        np.testing.assert_array_equal(feasible, [[True, False, False]])
+        np.testing.assert_array_equal(costs, [[0., 1., 1.]])
+        self.assertEqual(rows[0][0]['feasible_progress'], 1)
 
     def test_retiming_retains_optional_source_overlap_when_it_exists(self):
         support = dict(subject='sweep', object='post',

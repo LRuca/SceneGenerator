@@ -7,11 +7,14 @@ import numpy as np
 import torch
 
 from .continuous_crop import crop_spans, projection_costs, visible_station_costs
+from .geometry import primitive_depth
+from .mesh_raster_v4 import intersect
 from .route_corridor import sweep_controls
 from .scene import load_observations, load_scene, validate_scene
 from .spline_box import mesh_faces, section_dimensions
 from .spline_joint import sampling_basis, swept_vertices
 from .storage import new_run, read_json, reference, verify, write_json
+from .structure_refinement import polygon_mask
 
 
 def ordered_progress(cost, grid, initial, times, length, *, regularize_speed=False):
@@ -162,6 +165,79 @@ def image_costs(bundle, mask, vertices, faces):
     return costs
 
 
+def surface_witnesses(scene, bundle, entity, vertices, faces, groups, mask):
+    """Compare a named surface and a static part on the source occlusion rays."""
+    costs = np.zeros((len(mask), len(vertices)))
+    counts = np.zeros(len(mask))
+    allowed = np.ones_like(costs, dtype=bool)
+    tables = []
+    entities = {row['id']: row for row in scene['entities']}
+    h, w = mask.shape[1:]
+    width, height = min(w, 256), max(1, round(h * min(w, 256) / w))
+    transform = np.array([[width/w, 0, (width/w-1)/2], [0, height/h, (height/h-1)/2], [0, 0, 1]])
+    cameras = bundle['c2w']
+    intrinsics = transform @ bundle['K']
+    eid = entity['id']
+    for group in groups:
+        for phase in group['phases']:
+            for relation in phase.get('relations', ()):
+                if (relation['kind'] != 'occludes' or not relation.get('require_overlap')
+                        or eid not in (relation['subject'], relation['object'])):
+                    continue
+                role, other = ('subject', 'object') if relation['subject'] == eid else ('object', 'subject')
+                static = entities[relation[other]]
+                if static['motion'] != 'static' or not relation.get(other+'_part'):
+                    continue
+                part = next((item for item in static['parts'] if item['id'] == relation[other+'_part']), None)
+                if part is None or part['kind'] not in ('box', 'cylinder', 'sphere'):
+                    continue
+                transform_part = np.asarray(static['entity_to_world'][0]) @ np.asarray(part['canonical_to_entity'])
+                landmark = relation.get(role+'_landmark')
+                span = (entity['deformation']['landmarks'][landmark]['span'] if landmark
+                        else relation.get(role+'_span'))
+                selected_faces = faces
+                if span:
+                    levels = faces // 4
+                    last = vertices.shape[1]//4 - 1
+                    lo, hi = levels.min(1)/last, levels.max(1)/last
+                    selected_faces = faces[((hi > span[0]) & (lo < span[1]))
+                                           | ((lo == hi) & (lo >= span[0]) & (lo <= span[1]))]
+                for source in relation['source_regions']:
+                    t = source['frame']
+                    camera = cameras[t]
+                    block = primitive_depth(part['kind'], transform_part, intrinsics[t], camera, height, width)
+                    region = polygon_mask(source['polygon'], height, width) & np.isfinite(block)
+                    if role == 'subject':
+                        visible = cv2.resize(mask[t].astype('uint8'), (width, height),
+                                             interpolation=cv2.INTER_NEAREST_EXACT).astype(bool)
+                        region &= visible
+                    y, x = np.nonzero(region)
+                    entry = dict(frame=t, obstacle=static['id'], part=part['id'], landmark=landmark,
+                                 source_rays=len(x))
+                    if len(x) < 3 or len(selected_faces) == 0:
+                        tables.append((entry, None))
+                        continue
+                    sample = np.linspace(0, len(x)-1, min(len(x), 96)).round().astype(int)
+                    x, y = x[sample], y[sample]
+                    directions = np.column_stack((x, y, np.ones(len(x)))) @ np.linalg.inv(intrinsics[t]).T
+                    directions = directions @ camera[:3, :3].T
+                    block_depth = block[y, x]
+                    fractions = np.zeros(len(vertices))
+                    matches = np.zeros(len(vertices), dtype=bool)
+                    for index, candidate in enumerate(vertices):
+                        depth = intersect(camera[:3, 3], directions, candidate, selected_faces)[0]
+                        overlap = np.isfinite(depth)
+                        correct = overlap & ((depth < block_depth) if role == 'subject' else (depth > block_depth))
+                        fractions[index] = correct.mean()
+                        matches[index] = correct.sum() >= max(2, .25*len(x)) and correct.sum()*2 > overlap.sum()
+                    costs[t] += 1. - fractions
+                    counts[t] += 1
+                    allowed[t] &= matches
+                    entry.update(feasible_progress=int(matches.sum()), best_coverage=float(fractions.max()))
+                    tables.append((entry, fractions))
+    return costs/counts[:, None].clip(1), allowed, tables
+
+
 def update_progress(entity, progress):
     state = entity['deformation']
     state['route']['progress'] = progress.tolist()
@@ -172,7 +248,7 @@ def update_progress(entity, progress):
     state['controls'] = ((centers - poses[:, None, :3, 3]) @ poses[:, :3, :3]).tolist()
 
 
-def refine(scene_path, interaction_report, out, *, source_crops=None):
+def refine(scene_path, interaction_report, out, *, source_crops=None, groups=()):
     start = time.monotonic()
     scene, _, bundle = load_scene(scene_path)
     report = read_json(interaction_report)
@@ -216,6 +292,10 @@ def refine(scene_path, interaction_report, out, *, source_crops=None):
         costs += .06 * ((grid - initial[:, None]) / length) ** 2
         crop_penalty, crop_allowed, crop_frames = projection_costs(bundle, vertices, crops)
         costs += crop_penalty
+        surface_cost, surface_allowed, surfaces = surface_witnesses(
+            scene, bundle, entity, vertices, faces, groups, mask)
+        costs += 2 * surface_cost
+        has_surface = any(fractions is not None for _, fractions in surfaces)
         crop_track_frames = visible_station_costs(bundle,vertices,entity['deformation'].get('track_keys',[]),
                                                   set(crop_frames),costs)
         locked = costs.copy()
@@ -223,21 +303,25 @@ def refine(scene_path, interaction_report, out, *, source_crops=None):
         timing = 'no_strong_windows'
         crop_status = 'not_observed'
         windows, sides = crossing_windows(scene,bundle,report,entity,vertices) if strong else ([],[])
-        if windows or sides or crop_frames:
+        if windows or sides or crop_frames or has_surface:
             relaxed = costs.copy()
             relaxed[protected] += .8*((grid-initial[protected,None])/length)**2
             for t in np.flatnonzero(~active):
                 relaxed[t, grid!=initial[t]] = np.inf
             trials = [
-                (locked.copy(), True, 'satisfied_with_protected_frames'),
-                (relaxed.copy(), True, 'satisfied_with_soft_occlusion_lock'),
+                (locked.copy(), True, True, 'satisfied_with_protected_frames'),
+                (relaxed.copy(), True, True, 'satisfied_with_soft_occlusion_lock'),
             ]
+            if has_surface:
+                trials.append((relaxed.copy(), True, False, 'satisfied_with_soft_surface_order'))
             if crop_frames:
-                trials.append((relaxed, False, 'satisfied_with_soft_crop'))
+                trials.append((relaxed, False, False, 'satisfied_with_soft_crop'))
             progress = initial
             timing = 'infeasible_on_fixed_route'
-            for choices, hard_crop, status in trials:
+            for choices, hard_crop, hard_surface, status in trials:
                 enforce_crossing_windows(choices, windows, sides)
+                if hard_surface:
+                    choices[~surface_allowed] = np.inf
                 if hard_crop:
                     choices[~crop_allowed] = np.inf
                 trial = ordered_progress(choices, grid, initial, times, length, regularize_speed=True)
@@ -249,12 +333,16 @@ def refine(scene_path, interaction_report, out, *, source_crops=None):
                 crop_status = ('satisfied' if selected.all() else 'partially_satisfied' if selected.any() else 'unmet')
         else:
             progress = ordered_progress(locked, grid, initial, times, length)
+        selected = np.searchsorted(grid, progress)
+        surface_report = [dict(row, selected_coverage=float(fractions[selected[row['frame']]]))
+                          if fractions is not None else row for row, fractions in surfaces]
         update_progress(entity, progress)
         diagnostics[eid] = dict(protected_frames=protected, progress_before=initial.tolist(),
                                 progress_after=progress.tolist(), mask_frames=np.flatnonzero(active).tolist(),
                                 timing=timing, strong_windows=[row[-1] for row in windows],
                                 side_witnesses=[row[-1] for row in sides], crop_spans=crops,
                                 crop_status=crop_status, crop_track_frames=crop_track_frames,
+                                surface_witnesses=surface_report,
                                 crop_frames_without_candidates=[t for t in crop_frames if not crop_allowed[t].any()])
     validate_scene(result, len(bundle['times_s']))
     output = new_run(out)
