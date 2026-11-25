@@ -1,5 +1,57 @@
 """Conservative same-part track stitching, preserving raw segmentation candidates."""
 import numpy as np
+from itertools import combinations
+
+
+def resolve_duplicate_tracks(masks, anchors):
+    """Separate cross-identity duplicates supported by distinct source anchors."""
+    area = {eid: mask.sum(axis=(1, 2)) for eid, mask in masks.items()}
+    decisions = []
+    for left, right in combinations(sorted(masks), 2):
+        a, b = area[left], area[right]
+        overlap = (masks[left] & masks[right]).sum(axis=(1, 2))
+        weak = (np.minimum(a,b) >= 12) & (overlap >= .75*np.minimum(a,b))
+        strong = weak & (overlap >= .55*np.maximum(a,b))
+        times = np.flatnonzero(weak)
+        if np.count_nonzero(strong) < 3:
+            continue
+        for run in np.split(times, np.flatnonzero(np.diff(times) > 1) + 1):
+            if np.count_nonzero(strong[run]) < 3:
+                continue
+            first, last = int(run[0]), int(run[-1])
+            active = {eid: sorted(t for t in anchors.get(eid, ())
+                                  if first <= t <= last and area[eid][t] >= 12) for eid in (left,right)}
+            claimant = [eid for eid, frames in active.items() if frames]
+            row = dict(entities=[left,right], frames=[first,last], anchors=active, status='unresolved')
+            if len(claimant) == 1:
+                winner, = claimant
+                loser = right if winner == left else left
+                distinct = sorted(t for t in anchors.get(loser, ())
+                                  if not first <= t <= last and area[loser][t] >= 12
+                                  and overlap[t] <= .20*area[loser][t])
+                if distinct:
+                    row.update(status='resolved', winner=winner, loser=loser, distinct_anchors=distinct)
+            decisions.append(row)
+
+    removing = {eid: np.zeros(len(counts),bool) for eid, counts in area.items()}
+    for row in decisions:
+        if row['status'] == 'resolved':
+            first,last = row['frames']
+            removing[row['loser']][first:last+1] = True
+    result = dict(masks)
+    for row in decisions:
+        if row['status'] != 'resolved':
+            continue
+        first,last = row['frames']
+        winner,loser = row['winner'],row['loser']
+        frames = np.arange(first,last+1)
+        frames = frames[~removing[winner][frames]]
+        row['removed_frames'] = frames.tolist()
+        if len(frames):
+            if result[loser] is masks[loser]:
+                result[loser] = masks[loser].copy()
+            result[loser][frames] = False
+    return result, decisions
 
 def stitch_fragments(masks,parent,max_gap=2,min_iou=.5,min_parent_containment=.9):
  masks=np.asarray(masks,bool);parent=np.asarray(parent,bool)

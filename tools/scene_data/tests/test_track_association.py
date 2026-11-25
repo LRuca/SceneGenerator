@@ -1,8 +1,30 @@
 import sys
+import unittest
 from pathlib import Path
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from track_association import stitch_fragments
+from track_association import resolve_duplicate_tracks, stitch_fragments
+
+
+class DuplicateTrackTests(unittest.TestCase):
+    def test_separates_duplicate_runs_without_inventing_observations(self):
+        early = np.zeros((12, 40, 40), bool)
+        late = np.zeros_like(early)
+        early[:4, 10:20, 10:20] = True
+        early[6:, 10:20, 20:30] = True
+        late[6:, 10:20, 20:30] = True
+        original = early.copy()
+        masks = dict(early=early, late=late)
+        cleaned, report = resolve_duplicate_tracks(masks, dict(early={2}, late={8}))
+        self.assertEqual(report[0]['removed_frames'], list(range(6, 12)))
+        np.testing.assert_array_equal(early, original)
+        np.testing.assert_array_equal(cleaned['early'][:6], early[:6])
+        self.assertFalse(cleaned['early'][6:].any())
+        np.testing.assert_array_equal(cleaned['late'], late)
+
+        ambiguous, report = resolve_duplicate_tracks(masks, dict(early={2, 9}, late={8}))
+        self.assertEqual(report[0]['status'], 'unresolved')
+        np.testing.assert_array_equal(ambiguous['early'], early)
 
 def test_only_continuous_same_parent_identity_can_stitch():
  p=np.ones((20,40,40),bool);m=np.zeros((2,20,40,40),bool)

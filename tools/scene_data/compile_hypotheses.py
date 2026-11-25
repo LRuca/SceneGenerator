@@ -1142,7 +1142,7 @@ def selected_masks(run, entity, candidates, shape):
     return union
 
 
-def merge_candidates(run, entity, candidates, masks, geometry, out):
+def merge_candidates(run, entity, candidates, masks, geometry, out, removed_frames=()):
     folder = out / "merged" / entity
     folder.mkdir(parents=True, exist_ok=False)
     merged_id = f"{entity}:merged"
@@ -1152,7 +1152,9 @@ def merge_candidates(run, entity, candidates, masks, geometry, out):
         schema="scene_data.merged_observation.v1", entity=entity, candidates=candidates,
         sources=[reference(run / "sam" / s / "manifest.json") for s in sources],
         geometry_manifest=geometry, data=reference(folder / "masks.npz"),
-        visibility=masks.any(axis=(1, 2)).tolist(), operation="union"))
+        visibility=masks.any(axis=(1, 2)).tolist(),
+        operation="union_with_duplicate_intervals_removed" if removed_frames else "union",
+        removed_duplicate_frames=list(removed_frames)))
     return dict(manifest=reference(folder / "manifest.json"), data=reference(folder / "masks.npz"),
                 candidate=merged_id)
 
@@ -1196,6 +1198,16 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     source_visibility = {}
     all_masks = {entity: selected_masks(run, entity, selections[entity], (n, h, w))
                  for entity in modeled if entity in selections}
+    from tools.scene_data.track_association import resolve_duplicate_tracks
+    anchors = {eid: {t for t in [spec.get("query_frame"), *spec.get("additional_visible_frames", [])]
+                     if type(t) is int and 0 <= t < n} for eid,spec in specs.items()}
+    all_masks, conflicts = resolve_duplicate_tracks(all_masks, anchors)
+    removed = defaultdict(set)
+    for conflict in conflicts:
+        if conflict.get("removed_frames"):
+            removed[conflict["loser"]].update(conflict["removed_frames"])
+    if conflicts:
+        report["duplicate_instance_tracks"] = conflicts
     valid_parts, allowances = {}, {}
     for e, spec in specs.items():
         template = template_for(categories[e], spec) or {}
@@ -1223,7 +1235,7 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
             report["skipped"][entity] = "no confirmed SAM candidate"
             continue
         masks = all_masks[entity]
-        if len(selections[entity]) > 1:
+        if len(selections[entity]) > 1 or entity in removed:
             bound[entity] = masks
         seen, shown = visibility(masks)
         if not seen.any():
@@ -1288,7 +1300,8 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     common = dict(geometry=geometry, reviewer=REVIEWER, analysis=plan["analysis"],
                   coordinate_space="normalized_image_edges", image_hw=[int(h), int(w)])
     out = new_run(out)
-    bound = {e: merge_candidates(run, e, selections[e], masks, geometry, out) for e, masks in bound.items()}
+    bound = {e: merge_candidates(run, e, selections[e], masks, geometry, out, sorted(removed[e]))
+             for e, masks in bound.items()}
     written = {}
     all_rows = [r for values in rows.values() for r in values]
     layout = support_layout(all_rows, plan, set(modeled), h, w)
