@@ -115,7 +115,11 @@ def review(scene_path, groups, spatial, out, width=160):
             for hit in hits:
                 hit['clearance_radii'] = abs(hit['lateral_radii'])-1.-width/(2*max(radius,1e-5))
                 hit['time_s'] = float(np.interp(hit['frame'], np.arange(n), bundle['times_s']))
-            result.append(dict(location=location, hits=hits))
+            row = dict(location=location, hits=hits)
+            if location.get('side_only'):
+                at_witness = float(y[-1])
+                row['side_at_witness'] = (bool(at_witness*sign > 0) if np.isfinite(at_witness) else None)
+            result.append(row)
         return dict(kind='passage', event=event, crossings=result, gate_position=float(origin@forward))
 
     def relation_at(t, relation):

@@ -177,6 +177,16 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         from scene_baseline.passage_events import observed_events
         document = json.loads(saved_interactions.read_text(encoding="utf-8"))
         bindings = bind_members(fitted_structure, arrays, tracks)
+        from tools.scene_data.route_evidence import recover
+        import numpy as np
+        mask_manifest = verify(fitted_structure['masks_manifest'])
+        with np.load(verify(json.loads(mask_manifest.read_text(encoding="utf-8"))['data']),
+                     allow_pickle=False) as archive:
+            occupied = archive['masks'].any(axis=0)
+        document, evidence_report = recover(
+            document, spatial, fitted_structure, arrays, tracks, bindings[0],
+            {spec['entity']: spec for spec in member_specs}, occupied)
+        write(out/'route_evidence.json', evidence_report)
         bound, mapping = bind_interactions(document, fitted_structure, arrays, tracks, bindings=bindings)
         write(out/'part_binding.json', mapping)
         if bound['groups']:

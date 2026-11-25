@@ -19,6 +19,13 @@ def assessment(events):
                 frame = loc.get("witness_frame", sum(loc["frames"])//2)
                 item = dict(entity=event["subject"], obstacle=event["object"], part=event["object_part"],
                             landmark=loc["landmark"], frame=frame, side=event["side"], frames=loc["frames"])
+                if loc.get("side_only"):
+                    if crossing.get("side_at_witness") is not True:
+                        failure = dict(item, reason="wrong_or_unknown_side_at_witness")
+                        crossings.append(failure)
+                        if loc["witness_strength"] >= 2:
+                            required.append(failure)
+                    continue
                 if not hits or not clear:
                     failure = dict(item, reason="missed_crossing" if not hits else "insufficient_clearance")
                     crossings.append(failure)

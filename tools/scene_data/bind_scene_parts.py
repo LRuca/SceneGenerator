@@ -91,11 +91,14 @@ def station_direction(entity, forward):
 
 def compatible_crossings(gates, stations, sign):
     """Find a consistent subset under gate order and front-to-rear station order."""
-    ranked = []
+    ranked, side_only = [], {}
     for g, gate in enumerate(gates):
         for row in gate["crossings"]:
             name = row["landmark"]
             if name in stations:
+                if row.get("side_only"):
+                    side_only.setdefault((g,name), row)
+                    continue
                 start, end = row["frames"]
                 ranked.append((-row.get("witness_strength", 1), end-start, g, name, row))
     chosen, rejected = {}, []
@@ -121,6 +124,8 @@ def compatible_crossings(gates, stations, sign):
             chosen = trial
         else:
             rejected.append(dict(part=gates[gate]["object_part"], landmark=name, frames=row["frames"]))
+    for key, row in side_only.items():
+        chosen.setdefault(key, row)
     result = []
     for g, gate in enumerate(gates):
         crosses = [row for (i, _), row in chosen.items() if i == g]

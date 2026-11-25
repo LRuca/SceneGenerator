@@ -1032,12 +1032,15 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             matrix = geometry[event['subject']]
             crossings = []
             estimates = []
-            for part, station, anchor, first, last in locations:
+            for (part, station, anchor, first, last), item in zip(locations,event['crossings']):
                 points = route_points(matrix, part, station, anchor)[first:last+1]
                 progress, side = passage_events.passage_coordinates(points, origin, direction, lateral, radius)
-                loss, when = passage_events.crossing_terms(progress, side, first, sign)
-                losses.append(loss)
-                estimates.append(when)
+                if item.get('side_only'):
+                    losses.append(torch.relu(1-sign*side[-1]).square())
+                else:
+                    loss, when = passage_events.crossing_terms(progress, side, first, sign)
+                    losses.append(loss)
+                    estimates.append(when)
                 if reports is not None:
                     crossings.append(passage_events.crossing_report(progress, side, first, sign))
             if len(estimates)>1:

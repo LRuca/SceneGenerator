@@ -52,6 +52,10 @@ def validate(events, start, end, members, entity_ids):
             if (len(anchor) != 3 or any(type(x) not in (int,float) or not -.5 <= x <= .5 for x in anchor)
                     or sum(field in crossing for field in ('anchor', 'station', 'landmark')) > 1):
                 raise ValueError('Passage anchor must be inside the canonical part')
+            if crossing.get('side_only') and (crossing.get('witness_frame') != last
+                                              or not crossing.get('landmark')
+                                              or event['side'] not in ('near','far')):
+                raise ValueError('A source side observation needs a named station and its witness frame')
             if (type(first) is not int or type(last) is not int or not start <= first < last <= end
                     or (station is not None and (type(station) not in (float,int) or not 0 <= station <= 1))
                     or not crossing.get('part')):
@@ -62,7 +66,8 @@ def validate(events, start, end, members, entity_ids):
                     or guide.get('side') not in ('near', 'far') or not guide.get('evidence')
                     or event['side'] not in ('near', 'far', 'unknown')):
                 raise ValueError('Path side needs a phase frame, crossing index, horizontal side and evidence')
-        for previous, following in zip(crossings, crossings[1:]):
+        bracketed = [c for c in crossings if not c.get('side_only')]
+        for previous, following in zip(bracketed, bracketed[1:]):
             if previous['frames'][0] >= following['frames'][1]:
                 raise ValueError('Crossing windows contradict the declared order')
 
