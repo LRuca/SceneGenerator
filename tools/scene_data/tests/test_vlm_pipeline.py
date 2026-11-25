@@ -190,7 +190,7 @@ class CompileTests(unittest.TestCase):
     def test_contact_surface_identity_is_preserved_per_part_and_frame(self):
         rows = [
             dict(kind="contact", part_id=part, visibility="visible", geometry_frame=frame,
-                 related_surface=surface)
+                 related_surface=surface, geometry_point=[24.5, 18.5])
             for part, frame, surface in [
                 ("leading_wheel", 1, "floor"),
                 ("trailing_wheel", 2, "floor"),
@@ -200,10 +200,12 @@ class CompileTests(unittest.TestCase):
             ]
         ]
         phases = ch.relations_for("rider", "bicycle_rider", rows, {}, np.ones(9, bool),
-                                  ["floor", "ramp"], 9, [])
+                                  ["floor", "ramp"], 9, [], image_hw=(50, 100))
         actual = {(rel["subject_part"], rel["object"]): rel["evidence_frames"]
                   for phase in phases for rel in phase["relations"]}
         self.assertTrue(all(rel["contact_scope"] == "evidence_frames"
+                            for phase in phases for rel in phase["relations"]))
+        self.assertTrue(all(rel["source_contacts"] == [{"frame": rel["evidence_frames"][0], "uv": [.25, .38]}]
                             for phase in phases for rel in phase["relations"]))
         self.assertEqual(actual, {
             ("leading_wheel_volume", "floor"): [1],

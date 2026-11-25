@@ -12,6 +12,8 @@ from . import passage_events, route_corridor
 from .storage import read_json, reference, verify, write_json, new_run
 
 SCHEMA = 'scene_baseline.interaction_hypotheses.v1'
+CONTACT_IMAGE_TOLERANCE = .03
+
 KINDS = {'visible', 'above', 'occludes', 'supported_by', 'traverses', 'in_front_of', 'semantic'}
 
 
@@ -127,6 +129,22 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
                 evidence = rel.get('evidence_frames', [])
                 if not evidence or any(type(t) is not int or not start <= t <= end for t in evidence):
                     raise ValueError('Relation needs phase-local visual evidence frames')
+                if 'source_contacts' in rel:
+                    samples = rel['source_contacts']
+                    if (rel['kind'] != 'supported_by' or rel['basis'] != 'observed'
+                            or 'subject_anchors' in rel or rel.get('contact_scope') != 'evidence_frames'
+                            or not isinstance(samples, list) or not samples):
+                        raise ValueError('Image contact witnesses require one observed part anchor')
+                    contact_frames = set()
+                    for sample in samples:
+                        if not isinstance(sample, dict):
+                            raise ValueError('Invalid source contact sample')
+                        t = sample.get('frame')
+                        uv = np.asarray(sample.get('uv'), dtype=float)
+                        if (type(t) is not int or t not in evidence or t in contact_frames or uv.shape != (2,)
+                                or not np.isfinite(uv).all() or np.any((uv < 0.) | (uv > 1.))):
+                            raise ValueError('Invalid source contact position or frame')
+                        contact_frames.add(t)
                 for endpoint in ('subject', 'object'):
                     part = rel.get(endpoint+'_part')
                     span = rel.get(endpoint+'_span')
@@ -254,6 +272,17 @@ def seed_traversal(roots, a, passage, keys, shown, *, root_is_support_point=Fals
         above = (corrected[idx]-origin)@up
         corrected[idx] += (np.maximum(.015*width-above, 0)*influence)[:,None]*up
     return corrected, idx, target, ratio
+
+
+def support_anchor_points(part, anchors, spline=False):
+    if not spline:
+        return anchors @ part[:, :3, :3].transpose(1, 2) + part[:, None, :3, 3]
+    rings = part.reshape(len(part), -1, 4, 3)
+    station = ((anchors[:, 0]+.5)*(rings.shape[1]-1)).round().long()
+    selected = rings[:, station]
+    up_edge = selected[:, :, 1]-selected[:, :, 0]
+    across = selected[:, :, 0]-selected[:, :, 3]
+    return selected.mean(2) + anchors[:, 1, None]*up_edge + anchors[:, 2, None]*across
 
 
 def project_world_points(points, camera, intrinsics, image_wh):
@@ -697,13 +726,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     initial_uv = {eid: project(vertices(value)).detach() for eid, value in initial.items() if eid in freedoms}
     relations = []
     supports = []
+    source_contacts = []
     for g in groups:
         for phase in g['phases']:
             gate = torch.zeros(n, dtype=torch.bool, device=device);gate[phase['frames'][0]:phase['frames'][1]+1] = True
             for rel in phase['relations']:
                 if rel['kind'] == 'supported_by':
-                    if rel['subject'] in protected_terrain_subjects and rel['object'] in terrain_entities:
-                        continue
                     subject, obj = rel['subject'], rel['object']
                     source_parts = [part['id'] for part in entities[subject]['parts']]
                     target_parts = [part['id'] for part in entities[obj]['parts']]
@@ -717,6 +745,14 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     if multi and states[subject]['kinds'][i] not in ('box', 'spline'):
                         raise ValueError('Edge or face support requires a rigid box part')
                     anchors = f(rel['subject_anchors'] if multi else [rel['subject_anchor']])
+                    samples = rel.get('source_contacts', ())
+                    visible = states[subject]['shown'] & states[obj]['shown']
+                    samples = [row for row in samples if bool(visible[row['frame']])]
+                    if samples:
+                        source_contacts.append((subject, i, anchors, [row['frame'] for row in samples],
+                                                f([row['uv'] for row in samples])))
+                    if subject in protected_terrain_subjects and obj in terrain_entities:
+                        continue
                     part = entities[obj]['parts'][j]
                     layout_plane = (part['kind'] == 'plane' and
                                     entities[obj]['initialization'].get('representation') == 'layout_surface')
@@ -1322,22 +1358,21 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 active = gate & states[eid]['shown'] & states[rel['object']]['shown']
                 relation_loss = relation_loss + (gap.square()*active).sum()/active.sum().clamp_min(1)
         support = zero
+        contact_projection = zero
+        for subject, part_id, anchor, frames, contact_uv in source_contacts:
+            points = support_anchor_points(allmat[subject][frames, part_id], anchor, states[subject].get('spline'))
+            uv = project_world_points(points[:, 0], camera[frames], K[frames], f([W, H]))
+            image_error = ((uv-contact_uv)*f([W, H])).norm(dim=-1)/min(W,H)
+            contact_projection = contact_projection + torch.nn.functional.smooth_l1_loss(
+                image_error, torch.zeros_like(image_error), beta=CONTACT_IMAGE_TOLERANCE) * CONTACT_IMAGE_TOLERANCE
         for subject, i, anchors, obj, j, gate, multi, layout_plane, follow, basis in supports:
             active = gate & states[subject]['shown'] & states[obj]['shown']
             if not active.any():
                 continue
             part = allmat[subject][active, i]
-            if states[subject].get('spline'):
-                rings = part.reshape(len(part), -1, 4, 3)
-                station = ((anchors[:, 0]+.5)*(rings.shape[1]-1)).round().long()
-                selected = rings[:, station]
-                up_edge = selected[:, :, 1]-selected[:, :, 0]
-                across = selected[:, :, 0]-selected[:, :, 3]
-                world = selected.mean(2) + anchors[:, 1, None]*up_edge + anchors[:, 2, None]*across
-                hull_vertices = part
-            else:
-                world = anchors @ part[:, :3, :3].transpose(1, 2) + part[:, None, :3, 3]
-                hull_vertices = vertices(part[:, None])[:, 0]
+            spline = states[subject].get('spline')
+            world = support_anchor_points(part, anchors, spline)
+            hull_vertices = part if spline else vertices(part[:, None])[:, 0]
             surface = allmat[obj][active, j]
             mesh_support = j in states[obj]['terrain']
             if layout_plane:
@@ -1399,10 +1434,10 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         total = (8*route + 8*bilateral + 6*clearance + 24*corridor + .02*temporal
                  + 25*occupancy + 2*visibility + 4*ownership_regression + 10*depth_order + 10*relation_loss
                  + 2*local_visibility + 10*local_order + 4*section_fit + 20*track_fit + 10*support
-                 + 10*traversal + 40*foreground_loss + 35*crop_fit + 8*clipped_visibility + .1*prior + .2*smooth)
+                 + 25*contact_projection + 10*traversal + 40*foreground_loss + 35*crop_fit + 8*clipped_visibility + .1*prior + .2*smooth)
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
                            ownership_regression=ownership_regression, section_fit=section_fit, track_fit=track_fit, final_acceleration=temporal, solid_clearance=clearance, corridor=corridor, route=route, bilateral_overlap=bilateral, above=relation_loss, support=support,
-                           local_visibility=local_visibility, local_depth_order=local_order,
+                           contact_projection=contact_projection, local_visibility=local_visibility, local_depth_order=local_order,
                            traversal=traversal, foreground=foreground_loss, continuous_crop=crop_fit,
                            clipped_visibility=clipped_visibility,
                            prior=prior, smooth=smooth), track_source_checks + ray_source_checks, witnessed_errors

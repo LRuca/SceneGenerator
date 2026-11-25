@@ -7,6 +7,7 @@ import torch
 
 from .continuous_crop import EDGES, projected_edges, visible_crop
 from .finite_barrier import annotate_span, sampled_penetration
+from .interaction_refinement import CONTACT_IMAGE_TOLERANCE
 from .geometry import part_mesh, render_parts, scene_parts
 from .passage_events import crossing_report, observed_events
 from .physical_audit import bound, box_overlap
@@ -31,7 +32,7 @@ def visible_box_match(mask, source_box):
     return bool(np.all(abs(np.array([lo,hi])-source) <= tolerance))
 
 
-def surface_contact_check(actor, surface, anchors, *, layout_plane=False, spline=False, triangles=None):
+def surface_contact_check(actor, surface, anchors, *, layout_plane=False, spline=False, triangles=None, source=None):
     """Audit the same physical anchor and finite surface used during fitting."""
     anchors = np.asarray(anchors)
     if actor['kind'] == 'cage' and spline:
@@ -66,8 +67,22 @@ def surface_contact_check(actor, surface, anchors, *, layout_plane=False, spline
     else:
         return dict(matches=False, reason='unsupported_contact_surface')
     gap, overflow = gap/unit, overflow/unit
-    return dict(matches=bool(np.all(abs(gap)<=.08) and np.all(overflow<=.03)),
-                normal_gap_relative=gap.tolist(), surface_overflow_relative=overflow.tolist())
+    result = dict(matches=bool(np.all(abs(gap)<=.08) and np.all(overflow<=.03)),
+                  normal_gap_relative=gap.tolist(), surface_overflow_relative=overflow.tolist())
+    if source is not None:
+        uv, camera, intrinsics, image_wh = source
+        xyz = (points[0]-camera[:3, 3]) @ camera[:3, :3]
+        projected = intrinsics @ xyz
+        if xyz[2] <= 1e-5:
+            result.update(matches=False, reason='contact_behind_camera')
+        else:
+            pixel = projected[:2]/projected[2]+.5
+            distance = float(np.linalg.norm(pixel-uv*image_wh))
+            tolerance = max(3., CONTACT_IMAGE_TOLERANCE*min(image_wh))
+            result.update(source_contact_error_px=distance, source_contact_tolerance_px=tolerance,
+                          projected_contact_uv=(pixel/image_wh).tolist(), source_contact_uv=uv)
+            result['matches'] &= distance <= tolerance
+    return result
 
 
 def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False):
@@ -280,6 +295,7 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
                     continue
                 if kind == 'supported_by' and relation.get('action_ids'):
                     samples = []
+                    source_contacts = {row['frame']: row['uv'] for row in relation.get('source_contacts', ())}
                     for t in relation['evidence_frames']:
                         a = selected(t,relation['subject'],relation['subject_part'])
                         b = selected(t,relation['object'],relation['object_part'])
@@ -293,8 +309,10 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
                                         surface['initialization'].get('representation') == 'layout_surface')
                         spline = (entities[relation['subject']].get('deformation', {}).get('schema') ==
                                   'scene_baseline.spline_box.v1')
+                        source = (source_contacts[t], bundle['c2w'][t], bundle['K'][t], np.array([w,h])) if t in source_contacts else None
                         samples.append(dict(frame=t, **surface_contact_check(
-                            a[0], b[0], anchors, layout_plane=layout_plane, spline=spline, triangles=triangles)))
+                            a[0], b[0], anchors, layout_plane=layout_plane, spline=spline, triangles=triangles,
+                            source=source)))
                     rows.append(dict(kind=kind,event=relation,frames=samples))
                     continue
                 if kind not in ('occludes', 'in_front_of', 'above'):

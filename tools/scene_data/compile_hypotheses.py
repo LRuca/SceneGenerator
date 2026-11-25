@@ -1068,21 +1068,27 @@ def support_layout(rows, plan, entity_ids, h, w):
     return layout
 
 
-def contact_frames(category, rows, signs, spec=None):
-    found = defaultdict(set)
+def contact_frames(category, rows, signs, spec=None, image_hw=None):
+    found = defaultdict(dict)
     for row in rows:
         if row["kind"] == "contact" and row["visibility"] != "unknown":
             t = row["geometry_frame"]
             part = contact_part(category, row["part_id"], signs.get(t), spec)
             surface = row.get("related_surface")
             if part and (surface is None or isinstance(surface, str)):
-                found[part].add((int(t), surface))
+                key = (int(t), surface)
+                found[part].setdefault(key, None)
+                if image_hw and row.get("geometry_point") is not None:
+                    h, w = image_hw
+                    uv = center_uv(row["geometry_point"], h, w)
+                    if np.isfinite(uv).all() and all(0. <= value <= 1. for value in uv):
+                        found[part][key] = uv
     return found
 
 
-def relations_for(entity, category, rows, signs, shown, surfaces, n_geometry, keyframes, spec=None):
+def relations_for(entity, category, rows, signs, shown, surfaces, n_geometry, keyframes, spec=None, *, image_hw=None):
     template = template_for(category, spec)
-    contacts = contact_frames(category, rows, signs, spec)
+    contacts = contact_frames(category, rows, signs, spec, image_hw)
     known = set(surfaces)
     only_surface = surfaces[0] if len(surfaces) == 1 else None
     named = {surface for values in contacts.values() for _, surface in values if surface in known}
@@ -1099,15 +1105,25 @@ def relations_for(entity, category, rows, signs, shown, surfaces, n_geometry, ke
                               f"A grounded {category} keeps {part} on {surface} while visible."))
 
     def observed(part, start, end):
-        by_surface = defaultdict(set)
-        for frame, surface in contacts.get(part, ()):
+        by_surface = defaultdict(dict)
+        for (frame, surface), uv in contacts.get(part, {}).items():
             # Omitted names can be resolved only if there is one available
             # support. An explicit unknown name remains unbound.
             target = surface or only_surface
             if start <= frame <= end and target in known:
-                by_surface[target].add(frame)
-        return [relation(part, surface, "observed", sorted(by_surface[surface]))
-                for surface in surfaces if surface in by_surface]
+                by_surface[target][frame] = uv
+        result = []
+        for surface in surfaces:
+            if surface not in by_surface:
+                continue
+            witnesses = by_surface[surface]
+            frames = sorted(witnesses)
+            rel = relation(part, surface, "observed", frames)
+            points = [dict(frame=t, uv=witnesses[t]) for t in frames if witnesses[t] is not None]
+            if points:
+                rel["source_contacts"] = points
+            result.append(rel)
+        return result
 
     phases = []
     if template["grounded"]:
@@ -1428,7 +1444,7 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     if surfaces:
         for entity, (category, shown, frames) in rigid.items():
             entity_phases = relations_for(entity, category, rows[entity], signs_by[entity], shown,
-                                          surfaces, n, frames, specs.get(entity))
+                                          surfaces, n, frames, specs.get(entity), image_hw=(h, w))
             phases.extend(entity_phases)
             terrains.update(rel["object"] for phase in entity_phases for rel in phase["relations"])
     human_supports = dispatch.support_phases(

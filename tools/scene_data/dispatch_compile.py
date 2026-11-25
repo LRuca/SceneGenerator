@@ -376,7 +376,8 @@ class Dispatch:
             phases.append(dict(frames=[t, t], evidence=evidence(row), relations=[
                 dict(kind="supported_by", subject=entity, subject_part="foot_support", object=support,
                      object_part="surface", subject_anchor=[0, -.5, 0], basis="observed",
-                     evidence_frames=[t], evidence=evidence(row))]))
+                     contact_scope="evidence_frames", evidence_frames=[t],
+                     source_contacts=[dict(frame=t, uv=uv.tolist())], evidence=evidence(row))]))
         return phases
 
     def occlusion_phases(self, masks, solid, parts, phases, strips=None):

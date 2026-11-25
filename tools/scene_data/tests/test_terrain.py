@@ -99,3 +99,22 @@ class TerrainTest(unittest.TestCase):
             dict(contact, evidence_frames=[1], basis='inferred')])])]
         samples = observed_supports(dict(entities=[actor, surface]), groups)
         np.testing.assert_allclose(np.concatenate(samples['support', 'surface']), [[0, -.5, 0]])
+
+
+class SourceContactTest(unittest.TestCase):
+    def test_contact_on_the_wrong_place_of_the_same_surface_fails(self):
+        from scene_baseline.event_review import surface_contact_check
+        from scene_baseline.geometry import box_matrix
+
+        actor = dict(kind="box", canonical_to_world=box_matrix([0, 0, 4], [1, 1, 1]))
+        floor = dict(kind="box", canonical_to_world=box_matrix([0, -1, 4], [5, 1, 4]))
+        anchor = [[0, -.5, 0]]
+        camera = np.eye(4)
+        intrinsics = np.array([[100, 0, 99.5], [0, 100, 49.5], [0, 0, 1.]])
+        image = np.array([200, 100])
+        point = ([.5, .375], camera, intrinsics, image)
+        self.assertTrue(surface_contact_check(actor, floor, anchor, source=point)["matches"])
+        wrong = ([.4, .375], camera, intrinsics, image)
+        result = surface_contact_check(actor, floor, anchor, source=wrong)
+        self.assertFalse(result["matches"])
+        self.assertAlmostEqual(result["source_contact_error_px"], 20.)
