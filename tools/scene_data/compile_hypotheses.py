@@ -838,14 +838,19 @@ def depth_order(masks, depth, walls, shape_regions, h, w, n, strips=None):
                 body = masks[e][t] & ~region
                 if masks[e][t].sum() < MIN_AREA:
                     continue
-                order = boundary_order(region & ~masks[e][t], body, depth[t], kernel)
-                if order == 1 and body.sum() >= MIN_AREA:
-                    found[(shape, e)][t] = np.asarray(hull).round(4).tolist()
-                elif order == -1 or (masks[e][t] & region).sum() >= ORDER_MIN_PIXELS * 4:
-                    # Entity pixels seen inside the static object's outline are in front of it.
-                    polygon = polygon_of(masks[e][t], h, w)
-                    if polygon:
-                        found[(e, shape)][t] = polygon
+                structure_pixels = region & ~masks[e][t]
+                order = boundary_order(structure_pixels, body, depth[t], kernel)
+                if not order:
+                    continue
+                # A projected assembly hull can enclose background and empty
+                # space. Its overlap with a foreground mask alone has no order.
+                front, back = (shape, e) if order > 0 else (e, shape)
+                visible_front = structure_pixels if order > 0 else masks[e][t]
+                adjacent = body if order > 0 else structure_pixels
+                contact = cv2.dilate(adjacent.astype(np.uint8), kernel).astype(bool)
+                polygon = polygon_of(visible_front & contact, h, w)
+                if polygon:
+                    found[(front, back)][t] = polygon
     for shape, frames in (strips or {}).items():
         # A row of thin members: order each member strip against each entity on its own,
         # in both directions (the entity passes in front of some members, behind others).

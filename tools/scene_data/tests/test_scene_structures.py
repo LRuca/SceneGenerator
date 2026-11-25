@@ -299,6 +299,21 @@ class StructureGeometryTests(unittest.TestCase):
         self.assertNotIn("mode", wall)
         np.testing.assert_allclose(wall["openings"][0]["views"][0]["uv"], quad)
 
+    def test_assembly_outline_overlap_does_not_establish_depth_order(self):
+        h, w = 100, 130
+        actor = np.zeros((1, h, w), bool)
+        actor[:, 21:74, 37:58] = True
+        shapes = {"cabinet": {0: [[.1, .5], [.8, .5], [.8, .9], [.1, .9]]}}
+        depth = np.ones(actor.shape)
+        phases, _ = ch.depth_order({"actor": actor}, depth, [], shapes, h, w, 1)
+        self.assertEqual(phases, [])
+        depth[actor] = .6
+        phases, _ = ch.depth_order({"actor": actor}, depth, [], shapes, h, w, 1)
+        relation, = [r for phase in phases for r in phase["relations"]]
+        self.assertEqual((relation["subject"], relation["object"]), ("actor", "cabinet"))
+        polygon = np.asarray(relation["source_regions"][0]["polygon"])
+        self.assertLess(np.ptp(polygon[:, 1]), .45)
+
     def test_depth_order_keeps_each_repeated_part(self):
         h, w = 80, 100
         mask = np.zeros((1, h, w), bool)
