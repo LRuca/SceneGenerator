@@ -136,6 +136,21 @@ class MemberEvidenceTests(unittest.TestCase):
         self.assertEqual({row["member"] for row in accepted}, {"post_2"})
         self.assertEqual(report["duplicate"]["status"], "competing_visible_tracks")
 
+    def test_complete_view_order_recovers_a_misaligned_template(self):
+        entity, arrays, rows = row_scene()
+        tracks = [dict(row, member=row["member"].replace("post", "visible")) for row in rows]
+        entity["entity_to_world"][0][0][3] += .7
+        accepted, report = match_inventory(entity, arrays, tracks)
+        self.assertEqual(len(accepted), len(rows))
+        self.assertEqual(report["visible_0"]["member"], "post_0")
+        self.assertEqual(report["visible_3"]["status"], "matched_by_complete_view_order")
+
+        for row in tracks:
+            if row["frame"] == 5 and row["member"] in ("visible_0", "visible_1"):
+                row["member"] = "visible_1" if row["member"] == "visible_0" else "visible_0"
+        _, report = match_inventory(entity, arrays, tracks)
+        self.assertTrue(all(item["status"] != "matched_by_complete_view_order" for item in report.values()))
+
     def test_view_choice_favors_unanchored_member(self):
         frames = {}
         for t in range(5):

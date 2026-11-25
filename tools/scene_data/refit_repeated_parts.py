@@ -199,7 +199,6 @@ def refine_scene(path, scene, arrays, tracks, out, member_specs=()):
                 return [dict(row, member=bound[row["member"]]) for row in rows if row["member"] in bound]
             guided = spec.get("member_evidence", [])
             independent, inventory_report = match_inventory(entity, arrays, spec.get("member_inventory", []))
-            independent = consistent_axes(entity, arrays, independent)
             witnessed = {row["member"] for row in independent}
             evidence = [*independent, *consistent_axes(
                 entity, arrays, [row for row in remap(guided) if row["member"] not in witnessed])]

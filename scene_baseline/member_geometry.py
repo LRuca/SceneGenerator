@@ -126,6 +126,55 @@ def consistent_axes(entity, arrays, rows):
 
 
 
+
+def complete_row_mapping(rows, axes, projected, visible, names, width, height):
+    """Use stable complete-view ordering when geometry is already displaced."""
+    groups = {}
+    for index, row in enumerate(rows):
+        groups.setdefault(row["frame"], []).append(index)
+    orders = []
+    for indices in groups.values():
+        if len(indices) != len(names) or not visible[indices[0]].all():
+            continue
+        source = axes[indices]
+        model = projected[indices[0]]
+        # Compare axes on a common scanline. Enforce distinct projected
+        # members and reject crossing orders throughout the middle of the view.
+        def scanline(lines, y):
+            start, end = lines.transpose(1, 0, 2)
+            return start[:, 0] + (y-start[:, 1]) * (end[:, 0]-start[:, 0]) / (end[:, 1]-start[:, 1])
+        order = None
+        for y in (.3*height, .5*height, .7*height):
+            source_x, model_x = scanline(source, y), scanline(model, y)
+            source_order, model_order = np.argsort(source_x), np.argsort(model_x)
+            if (np.diff(source_x[source_order]).min(initial=np.inf) < max(3., .004*width)
+                    or np.diff(model_x[model_order]).min(initial=np.inf) < 1.):
+                order = None
+                break
+            mapping = {rows[indices[i]]["member"]: names[j] for i, j in zip(source_order, model_order)}
+            if len(mapping) != len(names) or (order is not None and order != mapping):
+                order = None
+                break
+            order = mapping
+        if order is not None:
+            orders.append(order)
+    if len(orders) < 3 or any(order != orders[0] for order in orders[1:]):
+        return {}
+    # The group labels must also be compatible with the order in the
+    # partially visible views, where an identity swap can otherwise hide.
+    order = orders[0]
+    for indices in groups.values():
+        source = axes[indices]
+        if len(indices) < 2:
+            continue
+        y = .5*height
+        start, end = source.transpose(1, 0, 2)
+        xs = start[:, 0] + (y-start[:, 1])*(end[:, 0]-start[:, 0])/(end[:, 1]-start[:, 1])
+        ranks = [names.index(order[rows[indices[i]]["member"]]) for i in np.argsort(xs)]
+        if not (np.all(np.diff(ranks) > 0) or np.all(np.diff(ranks) < 0)):
+            return {}
+    return order
+
 def match_inventory(entity, arrays, rows):
     """Associate independently named tracks to distinct, projected members."""
     if not rows:
@@ -153,6 +202,14 @@ def match_inventory(entity, arrays, rows):
     groups = {}
     for index, row in enumerate(rows):
         groups.setdefault(row["member"], []).append(index)
+    if len(groups) == len(names):
+        order = complete_row_mapping(rows, axes, projected, visible, names, w, h)
+        if order:
+            report = {source: dict(status="matched_by_complete_view_order", member=member,
+                                  frames=[int(frames[i]) for i in groups[source]])
+                      for source, member in order.items()}
+            return [dict(row, member=order[row["member"]]) for row in rows], report
+
     report, provisional = {}, {}
     claimed = Counter()
     for source, indices in groups.items():
