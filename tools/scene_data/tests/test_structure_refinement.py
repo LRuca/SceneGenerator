@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 from scene_baseline.structure_refinement import (SCHEMA, validate, fit_assembly, cut_wall_openings,
-    layout_surface, camera_arrays, project, prepare_camera)
+    ground_model, layout_surface, camera_arrays, project, prepare_camera)
 from scene_baseline.geometry import scene_parts, render_parts
 from scene_baseline.storage import reference
 
@@ -21,6 +21,16 @@ def cameras(moving=False):
 
 
 class StructureTests(unittest.TestCase):
+    def test_ground_model_checks_held_out_depth_and_preserves_detail(self):
+        x, z = np.meshgrid(np.linspace(-1, 1, 20), np.linspace(2, 4, 20))
+        x, z = x.ravel(), z.ravel()
+        up = np.array([0., -1., 0.])
+        flat = [np.c_[x + t*.03, .2 + .001*np.sin(x+t), z] for t in range(8)]
+        uneven = [np.c_[x + t*.03, .2 + .18*x**2, z] for t in range(8)]
+        self.assertEqual(ground_model(flat, [], up, 3.)['model'], 'plane')
+        self.assertEqual(ground_model(uneven, [], up, 3.)['model'], 'terrain')
+        self.assertEqual(ground_model(flat, [flat[0]], up, 3.)['model'], 'terrain')
+
     def test_perspective_guides_move_with_camera_without_covering_solids(self):
         from scene_baseline.render_proxy import perspective_pixels
 

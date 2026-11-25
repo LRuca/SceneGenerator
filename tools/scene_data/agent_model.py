@@ -134,7 +134,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     has_bend = bool(legacy_bends)
     has_corridor = any(event.get('corridor') for _, event in passage_phases)
     terrain_ids = {spec['id'] for spec in structure.get('layout', [])
-                   if spec.get('surface_model') == 'terrain'} if structure_hypotheses else set()
+                   if spec.get('surface_model') in ('terrain', 'auto_ground')} if structure_hypotheses else set()
     terrain_refitted = any(rel['kind'] == 'supported_by' and rel['object'] in terrain_ids
                           for group in groups for phase in group['phases'] for rel in phase['relations'])
     pose_dir = out/('fit_before_support_surface' if terrain_refitted else 'fit')

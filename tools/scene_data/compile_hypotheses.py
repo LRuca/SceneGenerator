@@ -1056,7 +1056,7 @@ def support_layout(rows, plan, entity_ids, h, w):
     for surface, frames in regions.items():
         if surface in entity_ids or not frames:
             continue
-        layout.append(dict(id=surface, role="ground", surface_model="terrain", semantic_role="support",
+        layout.append(dict(id=surface, role="ground", surface_model="auto_ground", semantic_role="support",
                            fit_boundary=False, material="neutral",
                            evidence=evidence.get(surface) or f"VLM support polygons of {surface}.",
                            regions=[dict(frame=t, polygon=frames[t][1]) for t in sorted(frames)]))

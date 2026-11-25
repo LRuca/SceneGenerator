@@ -51,15 +51,17 @@ def validate(doc, geometry, source_video, shape, entity_ids):
         surface_model = plane.get('surface_model', 'plane')
         if plane.get('semantic_role', 'background') not in ('background', 'support'):
             raise ValueError('Layout style must be background or support')
-        if surface_model not in ('plane', 'terrain'):
+        if surface_model not in ('plane', 'terrain', 'auto_ground'):
             raise ValueError('Unknown layout surface model')
-        if surface_model == 'terrain' and (
+        if surface_model == 'auto_ground' and plane['role'] != 'ground':
+            raise ValueError('Automatic ground model selection requires a ground surface')
+        if surface_model in ('terrain', 'auto_ground') and (
                 plane['role'] not in ('ground', 'surface') or mode != 'solid'
                 or any(plane.get(key) for key in ('components', 'openings', 'boundary_keys'))):
             raise ValueError('Terrain requires a solid ground or background surface with visible regions')
         if mode == 'perspective' and (plane.get('components') or plane.get('openings')):
             raise ValueError('Physical components and openings require a solid layout')
-        if plane.get('detail_regions') and surface_model != 'terrain':
+        if plane.get('detail_regions') and surface_model not in ('terrain', 'auto_ground'):
             raise ValueError('Local surface detail requires terrain')
         for region in [*plane['regions'], *plane.get('detail_regions', [])]:
             polygon = np.asarray(region['polygon'], float)
@@ -404,6 +406,21 @@ def plane_bounds(regions, a, center, basis):
     return np.asarray(extents)
 
 
+def ground_model(clouds, detail, up, scale):
+    """Select a plane only when independently sampled views support it."""
+    if detail or len(clouds) < 4:
+        return dict(model='terrain', reason='detail_or_insufficient_coverage')
+    held = clouds[1::3]
+    train = np.concatenate([cloud for i, cloud in enumerate(clouds) if i%3 != 1])
+    center, normal, _ = fit_plane(train, normal_hint=up)
+    errors = [np.abs((cloud-center)@normal)/scale for cloud in held]
+    worst_median = float(max(np.median(values) for values in errors))
+    p80 = float(np.quantile(np.concatenate(errors), .80))
+    planar = normal@up >= np.cos(np.deg2rad(12)) and worst_median <= .006 and p80 <= .02
+    return dict(model='plane' if planar else 'terrain', held_out_worst_median=worst_median,
+                held_out_p80=p80)
+
+
 def layout_surface(spec, a, excluded, up, binding, vertical=None):
     n, h, w = a['depth'].shape
     points, detail, samples = [], [], []
@@ -417,12 +434,20 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
             index = np.linspace(0, len(xx)-1, min(1600, len(xx))).round().astype(int)
             uv = np.c_[xx[index], yy[index]]
             cloud = lift(uv, a['depth'][t, yy[index], xx[index]], a, t)
-            destination.append(cloud[np.isfinite(cloud).all(axis=1)])
+            cloud = cloud[np.isfinite(cloud).all(axis=1)]
+            if len(cloud) < 3:
+                continue
+            destination.append(cloud)
             samples.append(dict(frame=t, pixels=int(mask.sum()), detail=destination is detail))
     if not points:
         raise ValueError('No unoccluded layout evidence: '+spec['id'])
     role = spec['role']
-    if spec.get('surface_model') == 'terrain':
+    model = spec.get('surface_model', 'plane')
+    selection = None
+    if model == 'auto_ground':
+        selection = ground_model(points, detail, up, max(float(np.median(a['depth'])), 1e-8))
+        model = selection['model']
+    if model == 'terrain':
         from .terrain import fit_mesh
         cloud = np.concatenate(points)
         detailed = np.concatenate(detail) if detail else None
@@ -440,7 +465,7 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
             entity['parts'][0]['support_radius'] = float(np.linalg.norm(span) / 15)
         return entity, up, dict(entity=spec['id'], role=role, surface_model='terrain',
                                regions=samples, vertices=len(vertices), triangles=len(faces),
-                               height_span=float(np.ptp(vertices[:, 2])))
+                               height_span=float(np.ptp(vertices[:, 2])), model_selection=selection)
     center, normal, report = fit_plane(np.concatenate(points), normal_hint=up if role == 'ground' else None,
                                       vertical_to=up if role == 'wall' else None,
                                       fixed_normal=vertical if role == 'ground' else None)
@@ -464,7 +489,7 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
     entity = dict(id=spec['id'], label=spec.get('label', role), motion='static',
                   parts=[dict(id='surface', kind='plane', role=role, canonical_to_entity=part.tolist())], entity_to_world=[pose.tolist()],
                   observed=[True]*n, renderable=[True]*n, fit_constraints=dict(lock_root=True, lock_yaw=True, lock_shape=True),
-                  semantic_style=dict(role='background', material=spec.get('material','neutral')),
+                  semantic_style=dict(role=spec.get('semantic_role', 'background'), material=spec.get('material','neutral')),
                   initialization=dict(representation='layout_surface', evidence_contract='source_regions_not_instance_masks',
                                       structure_hypotheses=binding, evidence=spec['evidence'], role=role))
     if (role == 'wall' or spec.get('vertical', False)) and spec.get('fit_boundary', True):
@@ -513,7 +538,8 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
         report['projected_face_uv'] = [
             dict(frame=t, uv=((project(world, a, t) + .5) / [w, h]).tolist())
             for t in spec['review_frames']]
-    report.update(entity=spec['id'], role=role, normal=actual_normal.tolist(), center=actual_pose[:3,3].tolist(),
+    report.update(entity=spec['id'], role=role, surface_model='plane', model_selection=selection,
+                  normal=actual_normal.tolist(), center=actual_pose[:3,3].tolist(),
                   initial_depth_normal=normal.tolist(), initial_depth_center=center.tolist(), regions=samples,
                   extent_policy='ray intersections with fitted plane over declared whole-clip image bounds; rectangular plane envelope')
     return entity, normal, report
