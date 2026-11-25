@@ -7,7 +7,7 @@ import torch
 from scene_baseline.event_review import review
 from scene_baseline.finite_barrier import annotate_span, fit_barrier, sampled_penetration, span_terms
 from scene_baseline.passage_events import crossing_report
-from tools.scene_data.action_constraints import build_ledger, normalize_actions, resolve_finite, verify_actions
+from tools.scene_data.action_constraints import build_ledger, normalize_actions, rebuild_ledger, resolve_finite, verify_actions
 
 
 def named_action(predicates):
@@ -55,6 +55,22 @@ class ActionConstraintTests(unittest.TestCase):
         ledger = build_ledger(normalized,[],[],{}, {})
         self.assertEqual(ledger[0]["coverage"]["finite_crossing"]["status"],"evidence_insufficient")
         self.assertEqual(verify_actions(ledger,[],{})[0]["status"],"incomplete")
+
+    def test_rebuilt_ledger_uses_updated_relations_and_keeps_pending_geometry(self):
+        action = named_action(["finite_crossing", "contact", "depth_order"])
+        finite = {"motion": {"views": [{"frame": 2}]}}
+        missing = {"motion": {"depth_order": "no_visible_overlap"}}
+        old = dict(kind="supported_by", basis="observed", subject="actor", object="barrier", evidence_frames=[1])
+        ledger = build_ledger([action], [dict(frames=[1, 4], relations=[old])], [], finite, missing)
+        spatial = dict(action_ledger=ledger, entities=[], finite_observations=finite)
+        new = dict(old, evidence_frames=[4])
+        new.pop("action_ids")
+        rebuild_ledger(spatial, [dict(phases=[dict(frames=[1, 4], relations=[new])])])
+        coverage = spatial["action_ledger"][0]["coverage"]
+        self.assertEqual(coverage["contact"]["source"][0]["frames"], [4])
+        self.assertEqual(coverage["finite_crossing"]["status"], "awaiting_geometry")
+        self.assertEqual(coverage["depth_order"]["reason"], "no_visible_overlap")
+        self.assertEqual(new["action_ids"], ["motion"])
 
     def test_an_unregistered_predicate_does_not_drop_the_action(self):
         action = named_action(["novel_relation"])

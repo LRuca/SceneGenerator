@@ -130,6 +130,18 @@ def build_ledger(actions, phases, spatial, finite, missing):
     return result
 
 
+def rebuild_ledger(spatial, groups):
+    """Refresh action coverage after replacing or rebinding geometric relations."""
+    ledger = spatial.get("action_ledger")
+    if not ledger:
+        return
+    missing = {action["id"]: {kind: item["reason"] for kind, item in action["coverage"].items()
+                             if "reason" in item} for action in ledger}
+    phases = [phase for group in groups for phase in group["phases"]]
+    spatial["action_ledger"] = build_ledger(
+        ledger, phases, spatial["entities"], spatial.get("finite_observations", {}), missing)
+
+
 def verify_actions(ledger, events, finite_report):
     result = deepcopy(ledger)
     for action in result:

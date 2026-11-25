@@ -212,10 +212,8 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
             bindings[1][eid]['verified_inventory_mapping'] = mapping
         evidence_report['verified_inventory_mapping'] = aliases
         write(out/'route_evidence.json', evidence_report)
-        if spatial.get('action_ledger'):
-            from tools.scene_data.action_constraints import build_ledger
-            phases = [phase for group in document['groups'] for phase in group['phases']]
-            build_ledger(spatial['action_ledger'],phases,spatial['entities'],{}, {})
+        from tools.scene_data.action_constraints import rebuild_ledger
+        rebuild_ledger(spatial, document['groups'])
         bound, mapping = bind_interactions(document, fitted_structure, arrays, tracks, bindings=bindings)
         write(out/'part_binding.json', mapping)
         if bound['groups']:
@@ -299,6 +297,8 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
                         refine_visibility(candidate, spatial, visibility, scan_masks=True, groups=common)
                         candidate = visibility/'scene.json'
                     finalized[name] = candidate
+                from tools.scene_data.action_constraints import rebuild_ledger
+                rebuild_ledger(spatial, common)
                 selected_route, scores = compare_candidates(finalized, common, spatial, finite_report=finite_report)
                 write(out/'route_selection.json', dict(selected=selected_route, candidates=scores))
                 pre_interaction_dir.mkdir()
@@ -358,6 +358,8 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         export_passage_views(out/'fit/scene.json', passage_phases, out/'passage_final', structural)
     if groups or spatial:
         from scene_baseline.event_review import review as review_events
+        from tools.scene_data.action_constraints import rebuild_ledger
+        rebuild_ledger(spatial, groups)
         review_events(out/'fit/scene.json', groups, spatial, out/'final_events.json')
         if spatial.get('action_ledger'):
             from tools.scene_data.action_constraints import verify_actions
