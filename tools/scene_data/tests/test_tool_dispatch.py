@@ -67,3 +67,20 @@ class DispatchTests(unittest.TestCase):
         frames = frame_budget(49, [17], [9, 15, 18])
         self.assertTrue({16, 17, 18} <= set(frames))
         self.assertLess(projected_axis_length([[8, 9], [1, 1]], [[1, 1], [8, 9]])["along"], 0)
+
+
+    def test_review_prose_frames_keep_valid_stage_without_an_unbound_identity(self):
+        failure = normalize_failure(dict(stage="representation", entity="noncanonical description",
+                                         frames="f2, f6–7, f90", evidence="The visible axis bends."), 8, {"actor"})
+        self.assertEqual(failure["frames"], [2, 6])
+        self.assertIsNone(failure["entity"])
+
+
+    def test_axis_preserves_observed_parts_just_outside_incomplete_mask(self):
+        mask = self.mask.copy()
+        mask[:, :, :30] = False
+        self.dispatch.doc["axes"] = [dict(entity="actor", frame=0, from_part="left", to_part="right",
+                                          points=[[.16, .5], [.81, .5]], evidence="Both ends are visible.")]
+        self.assertEqual(self.dispatch.axis_rows({"actor": mask}, {"actor": ["left", "right"]}), [])
+        accepted = self.dispatch.axis_rows({"actor": mask}, {"actor": ["left", "right"]}, {"actor": {"left": .5}})
+        self.assertEqual(len(accepted), 1)

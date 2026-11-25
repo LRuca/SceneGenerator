@@ -1,5 +1,6 @@
 """Choose existing scene tools and collect their inputs from source frames."""
 import argparse
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -66,14 +67,21 @@ def note(row):
     return value.strip()[:600] if isinstance(value, str) else ""
 
 
-def normalize_failure(value, frames):
-    if not isinstance(value, dict) or value.get("stage") not in STAGES:
+def normalize_failure(value, frames, entities=None):
+    if not isinstance(value, dict) or value.get("stage") not in STAGES or not note(value):
         return None
     subject = value.get("entity")
+    subject = subject.strip() if isinstance(subject, str) else None
+    if entities is not None and subject not in entities:
+        # A textual label may point to an event, but only a bound ID can re-query SAM.
+        subject = None
     indices = value.get("frames")
-    if not isinstance(subject, str) or not isinstance(indices, list) or not note(value):
-        return None
-    usable = sorted({t for t in indices if type(t) is int and 0 <= t < frames})[:8]
+    if isinstance(indices, str):
+        indices = [
+            int(match.group(1))
+            for match in re.finditer(r"(?i)\bf(?:rame\s*)?(\d{1,5})", indices)
+        ]
+    usable = sorted({t for t in indices if type(t) is int and 0 <= t < frames})[:8] if isinstance(indices, list) else []
     return dict(stage=value["stage"], entity=subject, frames=usable, evidence=note(value)) if usable else None
 
 
@@ -143,7 +151,7 @@ def choose(run, plan_path, annotations_path, out, parent=None):
         if packet["evidence"]["source_video"] != reference(run / "rgb.mp4"):
             raise ValueError("Dispatch repair must reference the same source")
         decision = read_json(parent / "agent_decision.json")
-        failure = normalize_failure(decision.get("failure"), n)
+        failure = normalize_failure(decision.get("failure"), n, {e["id"] for e in entities})
         prior = diagnostics(parent)[:8]
     support = [row["id"] for row in plan.get("supports", [])]
     structures = plan.get("structures", [])

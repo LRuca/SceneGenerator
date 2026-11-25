@@ -39,7 +39,7 @@ BICYCLE_RIDER = dict(
     contacts=dict(leading_wheel="leading_wheel_volume", trailing_wheel="trailing_wheel_volume"),
     # Thin spokes and tires are often left out of the instance mask, so hub
     # points are accepted a little further outside the mask box.
-    mask_pad=dict(leading_hub=.35, trailing_hub=.35),
+    mask_pad=dict(leading_hub=.5, trailing_hub=.5),
     grounded=False)
 
 CORNER_CODES = {"p": .5, "n": -.5}

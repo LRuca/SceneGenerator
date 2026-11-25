@@ -1133,13 +1133,14 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     spatial, rigid, signs_by, bound = [], {}, {}, {}
     all_masks = {entity: selected_masks(run, entity, selections[entity], (n, h, w))
                  for entity in modeled if entity in selections}
-    valid_parts = {}
+    valid_parts, allowances = {}, {}
     for e, spec in specs.items():
         template = template_for(categories[e], spec) or {}
         plain = list(template.get("landmarks", ()))
         sided = [f"{name}_{side}" for name in template.get("sided_landmarks", ()) for side in ("near", "far")]
         valid_parts[e] = plain + sided
-    for axis in dispatch.axis_rows(all_masks, valid_parts):
+        allowances[e] = template.get("mask_pad", {})
+    for axis in dispatch.axis_rows(all_masks, valid_parts, allowances):
         eid, t = axis["entity_id"], axis["geometry_frame"]
         # Prefer a paired observation made in the same source image for axis direction.
         points = dict(zip(axis["parts"], axis["points"])) | axis["extra_landmarks"]

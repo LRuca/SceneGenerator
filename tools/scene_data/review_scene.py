@@ -161,9 +161,11 @@ def main():
         axis_frames = [row["frame"] for row in checks["axes"] if row["status"] == "inspect"]
         axes_and_orders = [*axis_frames, *(row["frame"] for row in checks["inspect"])]
         focus = list(dict.fromkeys(axes_and_orders))[:8]
-        system += ("\nAlso return failure for revise, with keys stage, entity, frames and evidence. "
-                   "The stage is one of " + ", ".join(STAGES) + ". Use the supplied source|proxy event frames "
-                   "to locate the first stage to correct. Use null when the stage is uncertain.")
+        system += ("\nFor revise also return JSON failure: "
+                   '{"stage":"landmarks","entity":"listed_entity_id","frames":[3,4],"evidence":"what fails"}. '
+                   "The stage is one of " + ", ".join(STAGES) + ". Choose entity only from this list: "
+                   + ", ".join(checks["entities"]) + ". Frames is an array of integers, use zero-based "
+                   "frame numbers from the supplied comparison. Use null for an uncertain stage.")
     parts, inspected = build_parts(packet, folder, focus)
     if not inspected:
         raise ValueError("No visual evidence to review")
@@ -179,7 +181,7 @@ def main():
     review, notes = decide(doc, packet, inspected)
     if checks is not None and review["decision"] == "revise":
         from tools.scene_data.tool_dispatch import normalize_failure
-        review["failure"] = normalize_failure(doc.get("failure"), int(1e6))
+        review["failure"] = normalize_failure(doc.get("failure"), checks["frames"], set(checks["entities"]))
     recorded = record(out, review)
     write_json(folder / "review.json", dict(schema="scene_data.vlm_review.v1", decision=recorded["decision"],
                                             downgrades=notes, model=raw.get("model"), usage=usage(raw),

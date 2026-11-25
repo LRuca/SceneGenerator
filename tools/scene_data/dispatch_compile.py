@@ -170,7 +170,7 @@ class Dispatch:
                 self.report["unresolved"][eid] = "Representation has insufficient valid, visible source marks"
         return bent
 
-    def axis_rows(self, masks, valid_parts):
+    def axis_rows(self, masks, valid_parts, allowances=None):
         output = []
         for row in self.doc.get("axes", []):
             eid, t = row.get("entity"), row.get("frame")
@@ -179,7 +179,21 @@ class Dispatch:
                     or len(set(names)) != 2 or not set(names) <= set(valid_parts.get(eid, ())) or not evidence(row)):
                 continue
             points = self.points(t, row.get("points"), 2, 2)
-            if points is None or not self.near_mask(points, masks[eid][t]):
+            if points is None:
+                continue
+            mask = masks[eid][t]
+            yy, xx = np.nonzero(mask)
+            if not len(xx):
+                continue
+            extents = np.array([xx.max() - xx.min() + 1, yy.max() - yy.min() + 1])
+            bounds = np.array([[xx.min(), yy.min()], [xx.max(), yy.max()]])
+            pads = (allowances or {}).get(eid, {})
+            def supported(name, uv):
+                point = uv * self.wh - .5
+                allowance = pads.get(name.removesuffix("_near").removesuffix("_far"), .1)
+                return bool(np.all(bounds[0] - allowance * extents <= point)
+                            and np.all(point <= bounds[1] + allowance * extents))
+            if not all(supported(name, uv) for name, uv in zip(names, points)):
                 continue
             if np.linalg.norm((points[0] - points[1]) * self.wh) < 4:
                 continue
@@ -189,7 +203,7 @@ class Dispatch:
                     if name in names:
                         continue
                     uv = self.point(t, row["extra_landmarks"].get(name))
-                    if uv is not None and self.near_mask(uv[None], masks[eid][t]):
+                    if uv is not None and supported(name, uv):
                         extra[name] = uv.tolist()
             output.append(dict(entity_id=eid, geometry_frame=t, points=points.tolist(), parts=names,
                                extra_landmarks=extra, evidence=evidence(row)))

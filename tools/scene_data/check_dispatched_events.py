@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from scene_baseline.scene import load_scene
-from scene_baseline.storage import inside, read_json, reference, write_json
+from scene_baseline.storage import inside, read_json, reference, verify, write_json
 from tools.scene_data.proxy_templates import landmark_local
 
 
@@ -73,11 +73,12 @@ def check(model, compiled, plan_path, out):
     path = model / "final_events.json"
     events = read_json(path).get("events", []) if path.is_file() else []
     axes = []
+    plan = read_json(plan_path)
     scene_path = model / "fit/scene.json"
     spatial = compiled / "spatial_hypotheses.json"
     if report.get("axes") and scene_path.is_file() and spatial.is_file():
         scene, _, bundle = load_scene(scene_path)
-        axes = axes_at_render(scene, bundle, report["axes"], read_json(plan_path), read_json(spatial)["entities"])
+        axes = axes_at_render(scene, bundle, report["axes"], plan, read_json(spatial)["entities"])
     local = []
     for event in events:
         rel = event.get("event", {})
@@ -92,9 +93,13 @@ def check(model, compiled, plan_path, out):
                 if stage:
                     local.append(dict(stage=stage, frame=row["frame"], subject=rel["subject"], object=rel["object"],
                                       part=rel.get("subject_part"), projected_overlap=overlap, in_front=front))
+    packet = read_json(model / "agent_review_packet.json")
+    frame_count = read_json(verify(packet["evidence"]["geometry_manifest"]))["frames"]
     write_json(out, dict(schema="scene_data.dispatched_event_review.v1",
                          scene=reference(scene_path) if scene_path.is_file() else None,
                          axes=axes, inspect=local, unresolved=report.get("unresolved", {}),
+                         entities=[r["id"] for r in plan["entities"] + plan.get("structures", [])],
+                         frames=frame_count,
                          source_events=reference(path) if path.is_file() else None))
 
 
