@@ -391,9 +391,13 @@ class Dispatch:
         if before is None or after is None:
             return False
         left, right = (polygon_mask(outlines[t], *shape) for t in (before, after))
-        overlap = (left & right).sum()
-        union = (left | right).sum()
-        return bool(union and overlap >= .6*union and self.near_mask(uv[None], left & right))
+        x, y = np.clip(np.round(uv*self.wh-.5).astype(int), 0, self.wh-1)
+        radius = max(3, round(.035*min(shape)))
+        window = np.s_[max(0, y-radius):y+radius+1, max(0,x-radius):x+radius+1]
+        overlap = left[window] & right[window]
+        union = left[window] | right[window]
+        return bool(overlap.sum() >= radius and overlap.sum() >= .6*union.sum() and
+                    self.near_mask(uv[None], left & right))
 
     def part_support_phases(self, actions, subjects, targets, masks, regions):
         """Compile source-visible bottom-to-top contact between modeled parts."""

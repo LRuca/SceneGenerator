@@ -75,6 +75,10 @@ class DispatchTests(unittest.TestCase):
         conflicting = self.dispatch.part_support_phases([action], actors, surfaces, {"parcel": self.mask},
                                                         {"bench": {2: outline, 6: shifted}})
         self.assertEqual(conflicting, [])
+        narrow = [[.34, .4], [.47, .4], [.47, .7], [.34, .7]]
+        local_agreement = self.dispatch.part_support_phases(
+            [action], actors, surfaces, {"parcel": self.mask}, {"bench": {2: outline, 6: narrow}})
+        self.assertEqual(len(local_agreement), 1)
 
     def test_spline_uses_box_carrier_and_keeps_a_holdout(self):
         self.dispatch.doc["representations"] = [
