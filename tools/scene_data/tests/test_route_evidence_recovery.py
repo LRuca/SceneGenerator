@@ -64,6 +64,23 @@ class RouteEvidenceRecovery(unittest.TestCase):
         self.assertEqual(chosen, "correct_order")
         self.assertEqual(scores["higher_iou"]["required_actions"], {"action": "failed"})
 
+    def test_best_failed_route_retains_a_verified_required_action(self):
+        ledger = [dict(id=name, required=True, coverage={"depth_order": {"constraints": ["relation"]}})
+                  for name in ("first", "second")]
+        candidates = {"higher_iou": Path("one/scene.json"), "verified_action": Path("two/scene.json")}
+        def evidence(front_pixels):
+            return [dict(kind="occludes", event=dict(action_ids=[a["id"]]),
+                         frames=[dict(frame=0, source_region_overlap=6, source_region_subject_in_front=count)])
+                    for a, count in zip(ledger, front_pixels)]
+
+        measured = [dict(events=evidence([0, 0]), source_occupancy_iou={"actor": .7}),
+                    dict(events=evidence([6, 0]), source_occupancy_iou={"actor": .4})]
+        with patch("scene_baseline.event_review.review"), patch(
+                "tools.scene_data.route_acceptance.read_json", side_effect=measured):
+            chosen, scores = compare_candidates(candidates, [], dict(action_ledger=ledger))
+        self.assertEqual(chosen, "verified_action")
+        self.assertEqual(scores[chosen]["required_actions"], {"first": "verified", "second": "failed"})
+
     def test_failed_routes_prefer_visual_diagnostic_without_overruling_events(self):
         candidates = {"shared": Path("shared/scene.json"), "local": Path("local/scene.json")}
         failure = dict(kind="continuous_crop", entity="actor", event=dict(side="left"),

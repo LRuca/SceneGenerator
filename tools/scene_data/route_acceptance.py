@@ -95,12 +95,13 @@ def compare_candidates(candidates, groups, spatial, *, finite_report=None):
                 and all(status == "verified" for status in score["required_actions"].values())]
     if eligible:
         return min(eligible, key=lambda name: scores[name]["ranking"]), scores
-    # When every candidate already failed, show the diagnostic that best
-    # preserves observed motion. Compare only the shared set of observed actors.
+    # Retain complete source actions in the diagnostic even when no route
+    # qualifies for acceptance. Compare occupancy on the same observed actors.
     common = set.intersection(*(set(score["source_occupancy_iou"]) for score in scores.values()))
     def diagnostic_rank(name):
         score = scores[name]
+        verified = sum(status == "verified" for status in score["required_actions"].values())
         occupancy = sum(score["source_occupancy_iou"][eid] for eid in sorted(common))
-        return -occupancy, score["ranking"]
+        return -verified, -occupancy, score["ranking"]
     chosen = min(scores, key=diagnostic_rank)
     return chosen, scores
