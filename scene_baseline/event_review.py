@@ -81,7 +81,7 @@ def surface_contact_check(actor, surface, anchors, *, layout_plane=False, spline
             tolerance = max(3., CONTACT_IMAGE_TOLERANCE*min(image_wh))
             result.update(source_contact_error_px=distance, source_contact_tolerance_px=tolerance,
                           projected_contact_uv=(pixel/image_wh).tolist(), source_contact_uv=uv)
-            result['matches'] &= distance <= tolerance
+            result['matches'] = bool(result['matches'] and distance <= tolerance)
     return result
 
 

@@ -116,5 +116,5 @@ class SourceContactTest(unittest.TestCase):
         self.assertTrue(surface_contact_check(actor, floor, anchor, source=point)["matches"])
         wrong = ([.4, .375], camera, intrinsics, image)
         result = surface_contact_check(actor, floor, anchor, source=wrong)
-        self.assertFalse(result["matches"])
+        self.assertIs(result["matches"], False)
         self.assertAlmostEqual(result["source_contact_error_px"], 20.)
