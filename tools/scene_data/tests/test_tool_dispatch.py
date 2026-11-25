@@ -18,6 +18,27 @@ class DispatchTests(unittest.TestCase):
         self.mask = np.zeros((8, 80, 100), bool)
         self.mask[:, 17:62, 9:91] = True
 
+    def test_action_dispatch_can_supply_an_opening_missing_from_plan(self):
+        from tools.scene_data.compile_hypotheses import opening_phases
+
+        action = dict(id="walk_through", subject="actor", reference="wall", predicates=["finite_crossing"])
+        plan = dict(actions=[action], passages=[])
+        corners = [[.35,.2],[.55,.2],[.55,.72],[.35,.72]]
+        proposal = dict(action="walk_through", id="aperture", wall="wall", evidence="visible jambs",
+                        views=[dict(frame=t,uv=corners) for t in (0,4,7)],
+                        traversal=dict(keys=[dict(frame=t,distance=d) for t,d in ((0,-1),(2,0),(4,1))],
+                                       evidence="approach then behind the wall"))
+        self.dispatch.doc["opening_observations"] = [dict(proposal, id="wrong", wall="other"), proposal]
+        openings = self.dispatch.opening_proposals(plan, {"wall","other"}, {"actor"})
+        self.assertEqual([(o["id"], [v["frame"] for v in o["views"]]) for o in openings], [("aperture", [0,4])])
+        wall = dict(id="wall", role="wall", mode="perspective", regions=[
+            dict(frame=t, polygon=[[.1,.1],[.9,.1],[.9,.8],[.1,.8]]) for t in (0,4)])
+        ids, phases = opening_phases(dict(plan, passages=openings), [wall], {"actor":self.mask},
+                                     self.dispatch.mapping, (80,100), (80,100))
+        self.assertEqual(ids, {"aperture"})
+        self.assertNotIn("mode", wall)
+        self.assertEqual(phases[0]["relations"][0]["reference_structure"], "wall")
+
     def test_spline_uses_box_carrier_and_keeps_a_holdout(self):
         self.dispatch.doc["representations"] = [
             dict(entity="body", representation="spline", evidence="The visible centerline bends.",

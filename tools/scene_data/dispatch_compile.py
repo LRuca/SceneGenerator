@@ -61,6 +61,35 @@ class Dispatch:
         points = [self.point(t, item) for item in raw]
         return np.asarray(points) if all(p is not None for p in points) else None
 
+    def opening_proposals(self, plan, walls, subjects):
+        """Bind new views to a nominated traversal of the same wall."""
+        from tools.scene_data.action_constraints import reference_for
+        from tools.scene_data.plan_scene import normalize_passages
+
+        passages = list(plan.get("passages", []))
+        used = set(walls) | set(subjects) | {p["id"] for p in passages}
+        actions = {a["id"]: a for a in plan.get("actions", []) if "finite_crossing" in a["predicates"]}
+        planned = {(p["wall"], (p.get("traversal") or {}).get("subject")) for p in passages}
+        for row in rows(self.doc.get("opening_observations"), 12):
+            identifier = row.get("action")
+            action = actions.get(identifier) if isinstance(identifier, str) else None
+            if action is None or row.get("wall") != reference_for(action, "finite_crossing"):
+                continue
+            wall, subject = row["wall"], action["subject"]
+            if not isinstance(wall, str) or wall not in walls or subject not in subjects or (wall,subject) in planned:
+                continue
+            views = [view for view in rows(row.get("views"), 12)
+                     if self.points(view.get("frame"), view.get("uv"), 4, 4) is not None]
+            traversal = row.get("traversal")
+            if isinstance(traversal, dict):
+                traversal = dict(traversal, subject=subject)
+            normalized = normalize_passages([dict(row, traversal=traversal, views=views)],
+                                            walls, subjects, self.frames, used)
+            if normalized:
+                passages.extend(normalized)
+                planned.add((wall,subject))
+        return passages
+
     def near_mask(self, uv, mask):
         x, y = np.clip(np.round(uv * self.wh - .5).astype(int), 0, self.wh - 1).T
         if mask[y, x].mean() >= .5:

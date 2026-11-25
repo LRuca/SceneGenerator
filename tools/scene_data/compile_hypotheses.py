@@ -1328,7 +1328,9 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
             if len(local) >= 2:
                 plane["regions"] = plane["bounds"] = local
                 background[plane["id"]]["fit_frames"] = sorted(frames)
-    passage_ids, traversal_phases = opening_phases(plan, walls, all_masks, bundle["original_to_model"],
+    opening_plan = dict(plan, passages=dispatch.opening_proposals(
+        plan, {p["id"] for p in walls if p["role"] == "wall"}, set(all_masks)))
+    passage_ids, traversal_phases = opening_phases(opening_plan, walls, all_masks, bundle["original_to_model"],
                                                    rgb.shape[1:3], (h, w))
     active_masks = {eid: all_masks[eid] for eid in {e["id"] for e in spatial}}
     part_ids = {shape["entity"]: [part["id"] for part in shape["parts"]] for shape in shapes}

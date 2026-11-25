@@ -15,7 +15,8 @@ from tools.scene_data.vlm_client import chat_json, image_part, text_part, usage
 STAGES = ("observation", "landmarks", "representation", "structure", "interaction", "visibility")
 MAX_VIEWS = 16
 PROMPT = """Select existing geometry tools for a coarse white model of these source frames.
-Return one JSON object with arrays representations, occlusions, axes, wall_regions, supports, member_ends, finite_observations.
+Return one JSON object with arrays representations, occlusions, axes, wall_regions,
+supports, member_ends, finite_observations, opening_observations.
 Use only supplied entity IDs, geometry frame numbers and source images. Every row
 needs an evidence string explaining what is actually visible. Positions are [x,y]
 fractions of the full source image, not a crop. Do not use guessed hidden positions.
@@ -95,6 +96,15 @@ part ID (occupancy for a single rigid box) and its physical center. Mark its dir
 before and after frame where you can bracket its passage. Follow source evidence for
 the crossing direction and which obstacle is cleared, and use separate windows for
 different body landmarks when supported. Do not invent a coordinate for a hidden end.
+opening_observations: Use for a nominated finite_crossing through an aperture in a
+listed wall, including an opening missing from the plan. Return {action, id, wall,
+views:[{frame, uv:[[x,y],[x,y],[x,y],[x,y]]}], traversal:{keys:[{frame,distance}],
+evidence}, evidence}. Give the opening a unique snake_case ID. Mark the four inner
+corners clockwise from upper left in at least two frames where they are visible.
+Also include nearby intact wall_regions in those same frames. If the actor visibly
+crosses the wall plane from the camera side, mark an approach, a near-threshold
+frame and a recession using increasing distances in opening widths, with negative,
+zero and positive values respectively. Omit traversal when depth order is ambiguous.
 Return empty arrays for tools that lack direct source support.
 """
 
@@ -244,6 +254,7 @@ def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=
                           if v["status"]=="evidence_insufficient"}) for a in coverage]
         if previous:
             context["previous_finite_observations"] = previous.get("finite_observations", [])
+            context["previous_opening_observations"] = previous.get("opening_observations", [])
     if parent:
         context["reviewer_note"] = decision.get("revision")
         scene_path = parent / "fit/scene.json"
@@ -271,13 +282,15 @@ def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=
     raw, reply = chat_json(instruction, parts)
     write_json(out / "response.json", raw)
     proposals = {key: list_of_dicts(reply.get(key), limit) for key, limit in
-                 (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24), ("supports", 24), ("member_ends", 32), ("finite_observations", 12))}
+                 (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24), ("supports", 24),
+                  ("member_ends", 32), ("finite_observations", 12), ("opening_observations", 12))}
     if previous:
         keys = {"representations": ("entity", "representation"),
                 "occlusions": ("frame", "front", "back", "front_part", "back_part"),
                 "axes": ("frame", "entity", "from_part", "to_part"),
                 "wall_regions": ("frame", "entity"), "supports": ("frame", "entity", "surface"), "member_ends": ("frame", "entity", "top"),
-                "finite_observations": ("action", "obstacle", "views", "stations")}
+                "finite_observations": ("action", "obstacle", "views", "stations"),
+                "opening_observations": ("action", "wall", "id")}
         for name, fields in keys.items():
             present = {tuple(repr(row.get(f)) for f in fields) for row in proposals[name]}
             proposals[name] += [row for row in previous.get(name, [])
