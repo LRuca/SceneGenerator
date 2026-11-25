@@ -901,6 +901,51 @@ def depth_order(masks, depth, walls, shape_regions, h, w, n, strips=None):
     return phases, report
 
 
+def opening_phases(plan, walls, masks, mapping, source_hw, model_hw):
+    """Bind source-observed wall apertures to the existing passage contract."""
+    wall_specs = {wall["id"]: wall for wall in walls if wall["role"] == "wall"}
+    sh, sw = source_hw
+    h, w = model_hw
+    passage_ids, phases = set(), []
+    for opening in plan.get("passages", []):
+        wall = wall_specs.get(opening["wall"])
+        if wall is None:
+            continue
+        regions = {row["frame"]: np.asarray(row["polygon"], np.float32) for row in wall["regions"]}
+        views = []
+        for view in opening["views"]:
+            t = view["frame"]
+            if t not in regions:
+                continue
+            raw = np.float32(view["uv"]) * [sw, sh] - .5
+            points = cv2.perspectiveTransform(raw[None], np.asarray(mapping[t], float))[0]
+            uv = (points + .5) / [w, h]
+            hull = cv2.convexHull(regions[t])
+            if all(cv2.pointPolygonTest(hull, tuple(p), True) >= -.025 for p in uv):
+                views.append(dict(frame=t, uv=uv.tolist()))
+        if len(views) < 2:
+            continue
+        wall.pop("mode", None)
+        wall.setdefault("bounds", wall["regions"])
+        wall.setdefault("openings", []).append(dict(id=opening["id"], views=views, evidence=opening["evidence"]))
+        passage_ids.add(opening["id"])
+        traversal = opening.get("traversal")
+        if not traversal or traversal["subject"] not in masks:
+            continue
+        keys = traversal["keys"]
+        frames = [key["frame"] for key in keys]
+        mask = masks[traversal["subject"]]
+        supported = [t for t in frames if mask[t].sum() >= MIN_AREA]
+        zero = next(key["frame"] for key in keys if key["distance"] == 0)
+        if not (any(t < zero for t in supported) and any(t >= zero for t in supported)):
+            continue
+        phases.append(dict(frames=[frames[0], frames[-1]], evidence=traversal["evidence"],
+                           relations=[dict(kind="traverses", subject=traversal["subject"],
+                                           object=opening["id"], basis="inferred", keys=keys,
+                                           evidence_frames=supported, evidence=traversal["evidence"])]))
+    return passage_ids, phases
+
+
 def refill_frames(report, annotated, seen, shown, completeness):
     """Unannotated frames for one more VLM pass inside each key-free run that still needs a key,
     ranked by silhouette departure from interpolation times visibility completeness
@@ -1177,6 +1222,8 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
             if len(local) >= 2:
                 plane["regions"] = plane["bounds"] = local
                 background[plane["id"]]["fit_frames"] = sorted(frames)
+    passage_ids, traversal_phases = opening_phases(plan, walls, all_masks, bundle["original_to_model"],
+                                                   rgb.shape[1:3], (h, w))
     layout += walls
     if layout or shapes:
         structure = dict(schema="scene_baseline.structure_hypotheses.v1", source_video=reference(video),
@@ -1197,7 +1244,7 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
             if entity_phases:
                 phases += entity_phases
                 terrains.add(terrain)
-    phases += order_phases
+    phases += order_phases + traversal_phases
     background_members = sorted({r["subject"] for p in order_phases for r in p["relations"]
                                  if r["subject"] not in all_masks}
                                 | {r["object"] for p in order_phases for r in p["relations"]
@@ -1221,7 +1268,7 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
         from scene_baseline.interaction_refinement import validate as validate_interaction
         validate_interaction(interaction, recipe_path, video, geometry_path,
                              set(modeled) | {p["id"] for p in layout} | set(shape_regions),
-                             metadata["frames"], (), wall_ids)
+                             metadata["frames"], passage_ids, wall_ids)
         write_json(out / "interaction_hypotheses.json", interaction)
         written["interaction"] = "interaction_hypotheses.json"
     write_json(out / "candidate_selection.json",

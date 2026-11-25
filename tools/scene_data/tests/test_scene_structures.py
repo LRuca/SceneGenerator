@@ -255,6 +255,24 @@ class StructureGeometryTests(unittest.TestCase):
         self.assertGreater(heights[0], heights[-1])  # the far end is shorter in the image
         self.assertTrue(all(w > 0 for w in widths))
 
+    def test_opening_and_traversal_use_source_frame_evidence(self):
+        quad = [[.4, .2], [.6, .2], [.6, .6], [.4, .6]]
+        wall = dict(id="wall", role="wall", mode="perspective", regions=[
+            dict(frame=t, polygon=[[.1, .1], [.9, .1], [.9, .8], [.1, .8]]) for t in (0, 1, 2)])
+        plan = dict(passages=plan_scene.normalize_passages([
+            dict(id="door", wall="wall", evidence="Visible jambs",
+                 views=[dict(frame=t, uv=quad) for t in (0, 1)],
+                 traversal=dict(subject="actor", evidence="Crosses threshold",
+                                keys=[dict(frame=t, distance=t - 1) for t in (0, 1, 2)]))],
+            ["wall"], ["actor"], [0, 1, 2], set()))
+        mask = np.ones((3, 20, 20), bool)
+        passages, phases = ch.opening_phases(
+            plan, [wall], {"actor": mask}, np.repeat(np.eye(3)[None], 3, axis=0), (20, 20), (20, 20))
+        self.assertEqual(passages, {"door"})
+        self.assertEqual(phases[0]["relations"][0]["kind"], "traverses")
+        self.assertNotIn("mode", wall)
+        np.testing.assert_allclose(wall["openings"][0]["views"][0]["uv"], quad)
+
     def test_depth_order_keeps_each_repeated_part(self):
         h, w = 80, 100
         mask = np.zeros((1, h, w), bool)

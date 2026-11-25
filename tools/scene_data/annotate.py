@@ -98,7 +98,7 @@ def mask_crop(box, transform, width, height):
             min(width, int(np.ceil(right + padx))), min(height, int(np.ceil(bottom + pady))))
 
 
-def build_packet(source, masks_dir, entities, max_frames, out, refill=None):
+def build_packet(source, masks_dir, entities, max_frames, out, refill=None, overview_frames=()):
     """refill: {entity: {"candidates": [...], "frames": [...]}} limits crops to these
     confirmed tracks and frames, for a second pass into a long gap between pose keys."""
     geometry = reference(source / "geometry/manifest.json")
@@ -159,8 +159,9 @@ def build_packet(source, masks_dir, entities, max_frames, out, refill=None):
     # Full-frame views at both ends of the clip so support surfaces are traced
     # where the ground fit would otherwise be extrapolated.
     if not refill:
-        for frame in (0, len(bundle["times_s"]) - 1):
-            overviews.setdefault(frame, [])
+        for frame in (0, len(bundle["times_s"]) - 1, *overview_frames):
+            if type(frame) is int and 0 <= frame < len(indices):
+                overviews.setdefault(frame, [])
 
     (out / "images").mkdir()
     images = {}
@@ -300,6 +301,8 @@ def request_annotations(packet, model, base_url, timeout, plan=None, feedback=No
             if plan.get("structures"):
                 context["structures"] = [{k: e[k] for k in ("id", "label", "kind", "repeat") if k in e}
                                          for e in plan["structures"]]
+            if plan.get("passages"):
+                context["walls_with_openings"] = sorted({p["wall"] for p in plan["passages"]})
             system = PROMPT + "\n" + VOCABULARY
         if feedback:
             context["correction_from_review"] = feedback
@@ -571,7 +574,9 @@ def main():
         refill = {e: dict(candidates=chosen[e], frames=frames) for e, frames in wanted.items() if e in chosen}
         if not refill:
             parser.error("Nothing to refill")
-    packet = build_packet(source, masks_dir, entities, args.max_frames, out, refill)
+    passages = plan.get("passages", []) if plan else []
+    passage_frames = sorted({view["frame"] for opening in passages for view in opening["views"]})
+    packet = build_packet(source, masks_dir, entities, args.max_frames, out, refill, passage_frames)
     write_json(out / "input.json", dict(**packet, instruction=PROMPT + ("\n" + VOCABULARY if plan else ""),
                                         requested_model=args.model, producer=reference(__file__),
                                         plan=reference(args.plan) if plan else None, feedback=feedback,

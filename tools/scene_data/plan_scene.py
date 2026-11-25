@@ -46,6 +46,12 @@ Return one JSON object:
                  "repeat": {"count": 2-12, "part": "cylinder"|"box"} (object only, optional),
                  "material": "neutral"|"wood"|"plastic"|"metal"|"fabric"|"fur"|"stone",
                  "evidence": "frames and why it matters for occlusion or layout"}],
+ "passages": [{"id": "lowercase_snake_case", "wall": "structure ID",
+                "evidence": "visible inner boundary and how it relates to the action",
+                "views": [{"frame": <supplied geometry_frame>, "uv": [[x,y],[x,y],[x,y],[x,y]]}],
+                "traversal": {"subject": "entity ID", "keys": [{"frame": <supplied geometry_frame>,
+                              "distance": <signed depth in estimated opening widths>}],
+                              "evidence": "observed approach, crossing, and recession"} or null}],
  "prompt_assessment": [{"quote": "verbatim substring of the original prompt",
                         "status": "supported"|"contradicted"|"unknown", "evidence": "..."}],
  "control_prompt": "one or two sentences describing the visible action and camera for a video generator"}
@@ -77,6 +83,11 @@ upright bounding box, length its longest horizontal side, and "upright": true wh
 keeps a vertical axis while it moves.
 supports: the ground surfaces the entities stand or move on, such as a road or a dirt
 track, most important first. Entity and support IDs must all differ.
+passages: Include a visible opening in a wall when it matters to the action. Mark the
+four inner corners clockwise from upper left in full-frame coordinates, in at least
+two supplied views. With clear evidence that a listed entity goes through it, give
+at least three ordered depth keys from negative (camera side) through zero (at the
+opening) to positive (behind it). Omit traversal if it only walks past the opening.
 prompt_assessment: split the original prompt into its claims and judge each one from
 the frames. Each quote must be copied verbatim from the original prompt.
 Return JSON only.
@@ -114,6 +125,50 @@ def sample_frames(rgb, views):
                                  Image.Resampling.LANCZOS)
         frames.append((int(g), int(indices[g]), image))
     return frames, len(indices)
+
+
+def normalize_passages(rows, walls, entities, offered, used):
+    passages = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        name, wall = row.get("id"), row.get("wall")
+        evidence = row.get("evidence")
+        if (not isinstance(name, str) or not IDENTIFIER.fullmatch(name) or name in used
+                or wall not in walls or not isinstance(evidence, str) or not evidence.strip()):
+            continue
+        views = {}
+        offered_views = row.get("views")
+        for view in offered_views if isinstance(offered_views, list) else []:
+            if not isinstance(view, dict) or type(view.get("frame")) is not int or view["frame"] not in offered:
+                continue
+            points = view.get("uv")
+            if (isinstance(points, list) and len(points) == 4
+                    and all(isinstance(p, list) and len(p) == 2
+                            and all(type(x) in (int, float) and 0 <= x <= 1 for x in p) for p in points)):
+                if (points[0][0] < points[1][0] and points[3][0] < points[2][0]
+                        and points[0][1] < points[3][1] and points[1][1] < points[2][1]):
+                    views[view["frame"]] = points
+        if len(views) < 2:
+            continue
+        item = dict(id=name, wall=wall, evidence=evidence, views=[dict(frame=t, uv=views[t]) for t in sorted(views)])
+        traversal = row.get("traversal")
+        if isinstance(traversal, dict) and traversal.get("subject") in entities:
+            keys = traversal.get("keys")
+            if isinstance(keys, list) and all(
+                isinstance(k, dict) and type(k.get("frame")) is int and k["frame"] in offered
+                and type(k.get("distance")) in (int, float) and -4 <= k["distance"] <= 4 for k in keys
+            ) and len(keys) >= 3:
+                frames = [k["frame"] for k in keys]
+                distances = [k["distance"] for k in keys]
+                note = traversal.get("evidence")
+                if (frames == sorted(set(frames)) and distances == sorted(distances)
+                        and distances[0] < 0 < distances[-1] and 0 in distances
+                        and isinstance(note, str) and note.strip()):
+                    item["traversal"] = dict(subject=traversal["subject"], keys=keys, evidence=note)
+        passages.append(item)
+        used.add(name)
+    return passages
 
 
 def normalize(doc, source_prompt, allowed_frames, frame_count):
@@ -218,8 +273,10 @@ def normalize(doc, source_prompt, allowed_frames, frame_count):
         raise ValueError("Planner returned no analysis")
     control = doc.get("control_prompt")
     camera = doc.get("camera_evidence")
+    passages = normalize_passages(doc.get("passages"), [s["id"] for s in structures if s["kind"] == "wall"],
+                                  [e["id"] for e in entities], allowed_frames, names)
     return dict(analysis=analysis.strip(), entities=entities, supports=supports, structures=structures,
-                prompt_assessment=claims,
+                passages=passages, prompt_assessment=claims,
                 camera_evidence=camera.strip() if isinstance(camera, str) and camera.strip() else analysis.strip(),
                 control_prompt=control.strip() if isinstance(control, str) and control.strip() else source_prompt,
                 query_frames_offered=allowed_frames, rejected=rejected)
