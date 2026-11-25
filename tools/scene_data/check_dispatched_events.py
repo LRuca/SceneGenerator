@@ -82,13 +82,19 @@ def check(model, compiled, plan_path, out):
     local = []
     for event in events:
         rel = event.get("event", {})
+        if event["kind"] == "passage":
+            for crossing in event["crossings"]:
+                if not any(hit.get("side_matches") is not False for hit in crossing["hits"]):
+                    start, end = crossing["location"]["frames"]
+                    local.append(dict(stage="interaction", frame=(start+end)//2, subject=rel["subject"],
+                                      object=rel["object"], part=rel["object_part"], reason="side_or_window"))
         if event["kind"] == "occludes" and rel.get("basis") == "observed":
             # Missing overlap and incorrect ordering require different repairs.
             for row in event["frames"]:
                 if row["frame"] not in rel.get("evidence_frames", ()):
                     continue
-                overlap = row.get("projected_overlap", 0)
-                front = row.get("subject_in_front", 0)
+                overlap = row.get("source_region_overlap", row.get("projected_overlap", 0))
+                front = row.get("source_region_subject_in_front", row.get("subject_in_front", 0))
                 stage = "structure" if not overlap else "interaction" if not front else None
                 if stage:
                     local.append(dict(stage=stage, frame=row["frame"], subject=rel["subject"], object=rel["object"],

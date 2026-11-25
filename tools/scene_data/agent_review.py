@@ -86,6 +86,7 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'interaction_hypotheses':out/'interaction_hypotheses.json',
         'bound_interaction_hypotheses':out/'bound_interaction_hypotheses.json',
         'part_binding':out/'part_binding.json',
+        'member_refit':out/'member_refit/report.json',
         'structure_hypotheses':out/'structure_hypotheses.json',
         'candidate_selection':out/'candidate_selection.json',
         'fit_checkpoints':out/'fit_checkpoints.json',

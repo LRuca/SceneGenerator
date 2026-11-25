@@ -168,6 +168,9 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         from tools.scene_data.bind_scene_parts import bind_interactions
         from scene_baseline.passage_events import observed_events
         fitted_structure, _, arrays = load_scene(structural)
+        from tools.scene_data.refit_repeated_parts import refine_scene
+        structural, fitted_structure = refine_scene(
+            structural, fitted_structure, arrays, spatial['repeated_member_tracks'], out/'member_refit')
         document = json.loads(saved_interactions.read_text(encoding="utf-8"))
         bound, mapping = bind_interactions(document, fitted_structure, arrays, spatial['repeated_member_tracks'])
         write(out/'part_binding.json', mapping)

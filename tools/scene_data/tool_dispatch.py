@@ -114,15 +114,24 @@ def diagnostics(model):
     findings = []
     for item in read_json(path).get("events", []):
         event = item.get("event", {})
+        if item.get("kind") == "passage":
+            failed = [dict(frame=sum(row["location"]["frames"])//2,
+                           crossing= row["location"]["frames"], side=event["side"])
+                      for row in item["crossings"] if not any(hit.get("side_matches") is not False for hit in row["hits"])]
+            if failed:
+                findings.append(dict(subject=event["subject"], obstacle=event["object"],
+                                     part=event["object_part"], frames=failed))
+            continue
         if item.get("kind") != "occludes" or event.get("basis") != "observed":
             continue
         frames = []
         for row in item["frames"]:
             if row["frame"] not in event.get("evidence_frames", ()):
                 continue
-            overlap = row.get("projected_overlap", 0)
-            if not overlap or row.get("subject_in_front", 0) == 0:
-                frames.append(dict(frame=row["frame"], overlap=overlap, front=row.get("subject_in_front", 0)))
+            overlap = row.get("source_region_overlap", row.get("projected_overlap", 0))
+            front = row.get("source_region_subject_in_front", row.get("subject_in_front", 0))
+            if not overlap or not front:
+                frames.append(dict(frame=row["frame"], overlap=overlap, front=front))
         if frames:
             findings.append(dict(front=event["subject"], back=event["object"],
                                  front_part=event.get("subject_part"), back_part=event.get("object_part"),
