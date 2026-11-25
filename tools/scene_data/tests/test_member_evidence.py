@@ -43,6 +43,20 @@ def row_scene():
 
 
 class MemberEvidenceTests(unittest.TestCase):
+    def test_inventory_samples_named_interactions_outside_the_strip_window(self):
+        from tools.scene_data.member_inventory import inventory_frames
+
+        occupied = np.zeros((24, 90, 120), dtype=bool)
+        polygon = [[.2, .2], [.25, .2], [.25, .8], [.2, .8]]
+        tracks = {str(t): [dict(id="member", polygon=polygon)] for t in range(8)}
+        overview = inventory_frames(tracks, occupied)
+        focused = inventory_frames(tracks, occupied, interaction_frames=[13, 16, 18, 21, 32])
+        self.assertTrue(set(overview) <= set(focused))
+        self.assertIn(21, focused)
+        self.assertTrue(any(t in focused for t in (13, 16, 18)))
+        self.assertNotIn(32, focused)
+        self.assertLessEqual(len(focused), len(overview)+3)
+
     def test_recovers_perspective_and_nonuniform_spacing_with_partial_ends(self):
         entity, arrays, evidence = row_scene()
         validate_members(dict(entity, member_evidence=evidence), len(arrays["depth"]))

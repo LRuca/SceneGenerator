@@ -20,7 +20,7 @@ if the physical end is actually visible. Points at a crop edge, painted band or 
 are not physical ends. Omit unknown marks. Omit ambiguous identity rather than switching IDs."""
 
 
-def inventory_frames(tracks, occupied, limit=4):
+def inventory_frames(tracks, occupied, limit=4, *, interaction_frames=(), focus_budget=3):
     """Pick separated views with visible structure, without showing slot locations."""
     from tools.scene_data.inspect_members import segment
 
@@ -37,23 +37,34 @@ def inventory_frames(tracks, occupied, limit=4):
             visible += np.count_nonzero(~occupied[frame, y, x]) * np.linalg.norm(axis[1]-axis[0])
         if visible > 0:
             scores[frame] = visible
-    if not scores:
-        return []
     selected = []
-    span = max(max(scores)-min(scores), 1)
+    span = max(max(scores)-min(scores), 1) if scores else 1
     while scores and len(selected) < limit:
         frame = max(scores, key=lambda t: scores[t] * (
             1 + 2 * min((abs(t-s) for s in selected), default=0) / span))
         selected.append(frame)
         del scores[frame]
+
+    # A named interaction is a source-frame cue even where extrapolated strips
+    # are absent. Keep the original overview views for identity association.
+    focus = {t for t in interaction_frames if type(t) is int and 0 <= t < len(occupied)} - set(selected)
+    for _ in range(focus_budget):
+        if not focus:
+            break
+        distance = lambda t: min((abs(t-other) for other in selected), default=len(occupied))
+        frame = max(focus, key=lambda t: (distance(t), -t))
+        if distance(frame) < max(2, round(.04 * len(occupied))):
+            break
+        selected.append(frame)
+        focus.remove(frame)
     return sorted(selected)
 
 
-def collect(spec, tracks, image, occupied, out):
+def collect(spec, tracks, image, occupied, out, *, frames=None):
     from tools.scene_data.inspect_members import normalize
 
     h, w = occupied.shape[1:]
-    frames = inventory_frames(tracks, occupied)
+    frames = inventory_frames(tracks, occupied) if frames is None else frames
     if len(frames) < 2:
         return [], {}
     parts = [text_part(dict(structure=spec["entity"], description=spec["evidence"]))]

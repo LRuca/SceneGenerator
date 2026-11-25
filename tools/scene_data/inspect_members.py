@@ -231,15 +231,19 @@ def inspect(run, compiled, out):
             source = np.rint(np.clip(source, 0, 1)*255).astype(np.uint8)
         return cv2.warpPerspective(source[..., ::-1], arrays["original_to_model"][t], (w,h))
     referenced = defaultdict(set)
+    interaction_frames = defaultdict(set)
     interactions = compiled/"interaction_hypotheses.json"
     if interactions.is_file():
         for group in read_json(interactions)["groups"]:
             for phase in group["phases"]:
                 for relation in phase["relations"]:
                     for side in ("subject", "object"):
+                        eid = relation[side]
                         if relation.get(side+"_part"):
-                            referenced[relation[side]].add(relation[side+"_part"])
-    from tools.scene_data.member_inventory import collect
+                            referenced[eid].add(relation[side+"_part"])
+                            if relation.get("basis") == "observed":
+                                interaction_frames[eid].update(relation.get("evidence_frames", ()))
+    from tools.scene_data.member_inventory import collect, inventory_frames
 
     report["status"] = "no_missing_members"
     for spec in structure["shapes"]:
@@ -248,8 +252,10 @@ def inspect(run, compiled, out):
             continue
         choices = choose_views(tracks[eid], occupied, np.array([w,h]), arrays["c2w"], referenced[eid])
         report["targets"][eid] = {name: [v["frame"] for v in views] for name, views in choices.items()}
+        frames = inventory_frames(tracks[eid], occupied, interaction_frames=interaction_frames[eid])
+        report.setdefault("inventory_views", {})[eid] = frames
         try:
-            inventory, inventory_usage = collect(spec, tracks[eid], image, occupied, out)
+            inventory, inventory_usage = collect(spec, tracks[eid], image, occupied, out, frames=frames)
         except (VLMRequestError, ValueError) as exc:
             inventory, inventory_usage = [], {}
             report.setdefault("failed_requests", []).append(
