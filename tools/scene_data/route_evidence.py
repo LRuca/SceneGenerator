@@ -173,7 +173,7 @@ def recover(document, spatial, scene, arrays, tracks, bindings, member_specs, ex
                         for region in rel.get("source_regions", []):
                             t = region["frame"]
                             wanted[eid].add(t)
-                            hints[eid,t].append(np.asarray(region["polygon"])*excluded.shape[:0:-1])
+                            hints[eid,t].append(np.asarray(region["polygon"])*[excluded.shape[2],excluded.shape[1]])
                         wanted[eid].update(frames_by_actor.get(rel[other], ()))
     patches = project_tracks(scene, arrays, tracks, bindings, member_specs, wanted, hints, excluded)
     h, w = excluded.shape[1:]

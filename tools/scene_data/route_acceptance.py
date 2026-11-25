@@ -7,6 +7,16 @@ from scene_baseline.storage import read_json
 def assessment(events):
     required, local, timing = [], [], defaultdict(list)
     crossings = []
+    named_local = {}
+    for row in events:
+        event = row["event"]
+        if row["kind"] == "occludes" and event.get("enforce_local_order"):
+            for frame in row["frames"]:
+                key = tuple(event.get(name) for name in ("subject","object","subject_part","object_part",
+                                                         "subject_landmark","object_landmark"))
+                named_local[(*key,frame["frame"])] = (
+                    frame.get("source_region_overlap",0) > 0
+                    and frame.get("source_region_subject_in_front",0) * 2 >= frame["source_region_overlap"])
     for row in events:
         event = row["event"]
         if row["kind"] == "passage" and any(c["location"].get("witness_strength") for c in row["crossings"]):
@@ -20,8 +30,13 @@ def assessment(events):
                 item = dict(entity=event["subject"], obstacle=event["object"], part=event["object_part"],
                             landmark=loc["landmark"], frame=frame, side=event["side"], frames=loc["frames"])
                 if loc.get("side_only"):
-                    if crossing.get("side_at_witness") is not True:
-                        failure = dict(item, reason="wrong_or_unknown_side_at_witness")
+                    actor, obstacle, member, name = event["subject"],event["object"],event["object_part"],loc["landmark"]
+                    key = ((actor,obstacle,loc["part"],member,name,None,frame) if event["side"] == "near"
+                           else (obstacle,actor,member,loc["part"],None,name,frame))
+                    reason = ("wrong_or_unknown_side_at_witness" if crossing.get("side_at_witness") is not True
+                              else "source_occlusion_not_reproduced" if named_local.get(key) is False else None)
+                    if reason:
+                        failure = dict(item, reason=reason)
                         crossings.append(failure)
                         if loc["witness_strength"] >= 2:
                             required.append(failure)

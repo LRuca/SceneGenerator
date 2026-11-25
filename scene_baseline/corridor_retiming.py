@@ -66,13 +66,13 @@ def lock_frames(report, entity, initial, cost, grid, active):
     return sorted(protected)
 
 
-def crossing_windows(scene, report, entity, vertices):
+def crossing_windows(scene, bundle, report, entity, vertices):
     """Build progress-grid constraints from named stations on the rendered sweep."""
     rings = vertices.reshape(len(vertices), -1, 4, 3).mean(axis=2)
     up = np.asarray(scene['ground_normal'])
     entities = {row['id']: row for row in scene['entities']}
-    limits = []
-    landmarks = entity['deformation']['landmarks']
+    limits, sides = [], []
+    landmarks = entity['deformation'].get('landmarks', {})
     for row in report['passage_events']['after']:
         event = row['event']
         if event['subject'] != entity['id']:
@@ -86,23 +86,32 @@ def crossing_windows(scene, report, entity, vertices):
         if event['axis'].startswith('-'):
             forward *= -1
         for crossing in event['crossings']:
-            if crossing.get('witness_strength', 0) < 2 or crossing.get('side_only'):
+            if crossing.get('witness_strength', 0) < 2 or crossing.get('landmark') not in landmarks:
                 continue
             name = crossing['landmark']
             station = landmarks[name]['station']*(rings.shape[1]-1)
             lo = int(station)
             points = (1.-station+lo)*rings[:,lo] + (station-lo)*rings[:,min(lo+1,rings.shape[1]-1)]
-            along = (points-position) @ forward
             first, last = crossing['frames']
-            limits.append((first,last,along,dict(obstacle=event['object'],part=event['object_part'],
-                                                landmark=name,frames=[first,last])))
-    return limits
+            info = dict(obstacle=event['object'],part=event['object_part'],landmark=name,frames=[first,last])
+            if crossing.get('side_only'):
+                lateral = np.cross(up,forward)
+                camera = bundle['c2w'][last,:3,3]
+                sign = np.sign((camera-position) @ lateral)
+                if event['side'] == 'far':
+                    sign *= -1
+                sides.append((last, (points-position) @ lateral * sign, info))
+            else:
+                limits.append((first,last,(points-position) @ forward,info))
+    return limits, sides
 
 
-def enforce_crossing_windows(costs, windows):
+def enforce_crossing_windows(costs, windows, sides=()):
     for first,last,along,_ in windows:
         costs[first,along > 0] = np.inf
         costs[last,along <= 0] = np.inf
+    for frame, signed_side, _ in sides:
+        costs[frame,signed_side <= 0] = np.inf
     return costs
 
 
@@ -188,7 +197,7 @@ def refine(scene_path, interaction_report, out):
         # swept extent. The continuous route can be sampled at new times.
         raw_events = [entry for entry in report['passage_events']['after']
                       if entry['event']['subject'] == eid]
-        strong = any(c.get('witness_strength',0) >= 2 and not c.get('side_only')
+        strong = any(c.get('witness_strength',0) >= 2
                      for entry in raw_events for c in entry['event']['crossings'])
         span = np.linalg.norm(np.diff(np.asarray(route['points']),axis=0),axis=1).sum()
         lo = max(length/2, initial[0]-length*.35) if strong else initial[0]
@@ -200,9 +209,9 @@ def refine(scene_path, interaction_report, out):
         locked = costs.copy()
         protected = lock_frames(report, eid, initial, locked, grid, active)
         timing = 'no_strong_windows'
-        windows = crossing_windows(scene, report, entity, vertices) if strong else []
-        if windows:
-            choices = enforce_crossing_windows(locked.copy(), windows)
+        windows, sides = crossing_windows(scene,bundle,report,entity,vertices) if strong else ([],[])
+        if windows or sides:
+            choices = enforce_crossing_windows(locked.copy(), windows, sides)
             progress = ordered_progress(choices, grid, initial, times, length, regularize_speed=True)
             timing = 'satisfied_with_protected_frames'
             if not np.isfinite(choices[np.arange(len(progress)),np.searchsorted(grid,progress)]).all():
@@ -212,7 +221,7 @@ def refine(scene_path, interaction_report, out):
                 choices[protected] += .8*((grid-initial[protected,None])/length)**2
                 for t in np.flatnonzero(~active):
                     choices[t, grid!=initial[t]] = np.inf
-                enforce_crossing_windows(choices, windows)
+                enforce_crossing_windows(choices, windows, sides)
                 progress = ordered_progress(choices,grid,initial,times,length,regularize_speed=True)
                 timing = 'satisfied_with_soft_occlusion_lock'
                 if not np.isfinite(choices[np.arange(len(progress)),np.searchsorted(grid,progress)]).all():
@@ -223,7 +232,8 @@ def refine(scene_path, interaction_report, out):
         update_progress(entity, progress)
         diagnostics[eid] = dict(protected_frames=protected, progress_before=initial.tolist(),
                                 progress_after=progress.tolist(), mask_frames=np.flatnonzero(active).tolist(),
-                                timing=timing, strong_windows=[row[-1] for row in windows])
+                                timing=timing, strong_windows=[row[-1] for row in windows],
+                                side_witnesses=[row[-1] for row in sides])
     validate_scene(result, len(bundle['times_s']))
     output = new_run(out)
     write_json(output/'scene.json', result)

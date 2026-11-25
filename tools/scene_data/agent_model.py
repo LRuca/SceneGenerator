@@ -226,7 +226,8 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
                 common = json.loads(local_variant.read_text(encoding="utf-8"))['groups']
                 candidates = {'shared': retimed_scene, 'local': local_scene}
                 timing = json.loads(retiming_report.read_text(encoding="utf-8"))
-                if any(row.get('strong_windows') for row in timing['entities'].values()):
+                if any(row.get('strong_windows') or row.get('side_witnesses')
+                       for row in timing['entities'].values()):
                     candidates['shared_before_retiming'] = fitted_scene
                 selected_route, scores = compare_candidates(candidates, common, spatial)
                 write(out/'route_selection.json', dict(selected=selected_route, candidates=scores))

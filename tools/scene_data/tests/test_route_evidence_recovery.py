@@ -50,6 +50,11 @@ class RouteEvidenceRecovery(unittest.TestCase):
         self.assertTrue(crossing["side_only"])
         report = dict(kind="passage",event=event,crossings=[dict(location=crossing,hits=[],side_at_witness=True)])
         self.assertEqual(assessment([report])["required_failures"],[])
+        occlusion = dict(kind="occludes",event=dict(subject="actor",object="row",subject_part="occupancy",
+                         object_part="p0",subject_landmark="front",enforce_local_order=True),
+                         frames=[dict(frame=6,source_region_overlap=12,source_region_subject_in_front=0)])
+        self.assertEqual(assessment([report,occlusion])["required_failures"][0]["reason"],
+                         "source_occlusion_not_reproduced")
         report["crossings"][0]["side_at_witness"] = False
         self.assertEqual(assessment([report])["required_failures"][0]["reason"],"wrong_or_unknown_side_at_witness")
 
@@ -58,11 +63,12 @@ class RouteEvidenceRecovery(unittest.TestCase):
         initial = np.array([0.,.1,.7,.8,.9,1.])
         costs = (grid-initial[:,None])**2
         windows = [(2,3,grid-.5,{}),(3,4,grid-.6,{})]
-        enforce_crossing_windows(costs,windows)
+        enforce_crossing_windows(costs,windows,[(5, grid-.85,{})])
         out = ordered_progress(costs,grid,initial,np.arange(6),1.,regularize_speed=True)
         self.assertLessEqual(out[2],.5)
         self.assertTrue(.5<out[3]<=.6)
         self.assertGreater(out[4],.6)
+        self.assertGreater(out[5],.85)
         self.assertTrue((np.diff(out)>=0).all())
 
 
