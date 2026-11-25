@@ -6,6 +6,7 @@ import numpy as np
 import torch
 
 from .continuous_crop import EDGES, edge_coordinates, projected_edges
+from .finite_barrier import annotate_span
 from .geometry import part_mesh, render_parts, scene_parts
 from .passage_events import crossing_report, observed_events
 from .physical_audit import bound, box_overlap
@@ -85,36 +86,51 @@ def review(scene_path, groups, spatial, out, width=160):
         result = []
         for location in event['crossings']:
             first, last = location['frames']
-            points = []
+            points, bottom_samples = [], []
             for t in range(first, last+1):
                 items = selected(t, subject, location['part'])
                 if not items:
                     points.append(np.full(3, np.nan))
+                    bottom_samples.append(np.nan)
                     continue
                 p = items[0]
                 if p['kind'] == 'cage':
-                    rings = np.asarray(p['vertices']).reshape(-1, 4, 3).mean(1)
+                    sections = np.asarray(p['vertices']).reshape(-1, 4, 3)
+                    rings = sections.mean(1)
                     station = location.get('station')
                     if station is None:
                         station = entities[subject]['deformation']['landmarks'][location['landmark']]['station']
                     index = station*(len(rings)-1)
                     low = int(index)
-                    position = rings[low]+(index-low)*(rings[min(low+1,len(rings)-1)]-rings[low])
+                    high = min(low+1,len(rings)-1)
+                    section = sections[low] + (index-low)*(sections[high]-sections[low])
+                    position = section.mean(0)
+                    bottom_samples.append(float((section@up).min()))
                 else:
                     position = (np.asarray(p['canonical_to_world']) @
                                 [*location.get('anchor', [0,0,0]), 1])[:3]
+                    bottom_samples.append(float(position@up))
                 points.append(position)
             relative = np.asarray(points)-origin
             radius = .5*np.linalg.norm(matrix[:3,:3].T@lateral)
             x, y = torch.as_tensor(relative@forward), torch.as_tensor(relative@lateral)
             hits = crossing_report(x, y/max(radius,1e-5), first, sign)
+            if event.get('finite_span'):
+                axis = matrix[:3,0]
+                along_span = relative@axis/(.5*(axis@axis))
+                annotate_span(hits,first,along_span)
             state = entities[subject].get('deformation', {})
             width = 0.
             if state.get('schema') == 'scene_baseline.spline_box.v1' and event['side'] in ('near', 'far'):
                 from .spline_box import section_dimensions
                 width = float(section_dimensions(state)[1])
             for hit in hits:
-                hit['clearance_radii'] = abs(hit['lateral_radii'])-1.-width/(2*max(radius,1e-5))
+                if event.get('finite_span'):
+                    low = np.interp(hit['frame']-first,np.arange(len(bottom_samples)),bottom_samples)
+                    top = origin@up + radius
+                    hit['clearance_radii'] = float((low-top)/max(radius,1e-5))
+                else:
+                    hit['clearance_radii'] = abs(hit['lateral_radii'])-1.-width/(2*max(radius,1e-5))
                 hit['time_s'] = float(np.interp(hit['frame'], np.arange(n), bundle['times_s']))
             row = dict(location=location, hits=hits)
             if location.get('side_only'):
@@ -160,12 +176,42 @@ def review(scene_path, groups, spatial, out, width=160):
                 if kind == 'traverses':
                     passage = scene['passages'][relation['object']]
                     roots = np.asarray(entities[relation['subject']]['entity_to_world'])
-                    frames = [key['frame'] for key in relation['keys']]
-                    relative = (roots[frames,:3,3]-passage['origin'])/passage['width']
-                    rows.append(dict(kind=kind, event=relation,
-                        frames=[dict(frame=t, signed_distance=float(distance), lateral_offset=float(lateral))
-                                for t, distance, lateral in zip(frames, relative@passage['inward'],
-                                                               relative@passage['right'])]))
+                    first,last = phase['frames']
+                    relative = (roots[first:last+1,:3,3]-passage['origin'])/passage['width']
+                    d, lateral = relative@passage['inward'], relative@passage['right']
+                    locations = [dict(frame=t,signed_distance=float(distance),lateral_offset=float(offset))
+                                 for t,distance,offset in zip(range(first,last+1),d,lateral)]
+                    for i in np.flatnonzero((d[:-1]<=0)&(d[1:]>0)):
+                        fraction = -d[i]/(d[i+1]-d[i])
+                        point = relative[i] + fraction*(relative[i+1]-relative[i])
+                        x = float(point@passage['right'])
+                        y = float(point@up)*passage['width']
+                        height = passage.get('height')
+                        locations.append(dict(frame=float(first+i+fraction),signed_distance=0.,
+                                              lateral_offset=x,crossing_sample=True,
+                                              within_opening=bool(abs(x)<=.5 and
+                                                  (height is None or 0<=y<=height))))
+                    locations.sort(key=lambda row:row['frame'])
+                    rows.append(dict(kind=kind,event=relation,frames=locations))
+                    continue
+                if kind == 'supported_by' and relation.get('action_ids'):
+                    samples = []
+                    for t in relation['evidence_frames']:
+                        a = selected(t,relation['subject'],relation['subject_part'])
+                        b = selected(t,relation['object'],relation['object_part'])
+                        matches = False
+                        if a and b and a[0]['kind'] not in ('terrain','cage') and b[0]['kind'] in ('box','plane'):
+                            actor = np.asarray(a[0]['canonical_to_world'])
+                            support = np.asarray(b[0]['canonical_to_world'])
+                            anchors = np.asarray(relation.get('subject_anchors',[relation.get('subject_anchor')]))
+                            points = anchors@actor[:3,:3].T+actor[:3,3]
+                            spans = np.linalg.norm(support[:3,:3],axis=0)
+                            local = (points-support[:3,3])@(support[:3,:3]/spans)
+                            unit = np.linalg.norm(actor[:3,1])
+                            matches = bool((np.abs(local[:,2]-spans[2]/2)<=.08*unit).all()
+                                           and (np.abs(local[:,:2])<=spans[:2]/2+.03*unit).all())
+                        samples.append(dict(frame=t,matches=matches))
+                    rows.append(dict(kind=kind,event=relation,frames=samples))
                     continue
                 if kind not in ('occludes', 'in_front_of', 'above'):
                     continue

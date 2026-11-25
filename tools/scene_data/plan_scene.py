@@ -46,6 +46,10 @@ Return one JSON object:
                  "repeat": {"count": 2-12, "part": "cylinder"|"box"} (object only, optional),
                  "material": "neutral"|"wood"|"plastic"|"metal"|"fabric"|"fur"|"stone",
                  "evidence": "frames and why it matters for occlusion or layout"}],
+ "actions": [{"id":"stable_lowercase_id","subject":"entity ID","reference":"another entity, structure or support ID, or null",
+              "description":"free-text action to preserve","frames":[<supplied geometry_frame>],
+              "predicates":["projection"|"depth_order"|"finite_crossing"|"clearance"|"contact"|"order"],
+              "required":true|false,"evidence":"what the source actually shows"}],
  "tool_focus": [{"frames": [<supplied geometry_frame>], "evidence": "brief change in pose, contact, or occlusion that determines the action"}],
  "passages": [{"id": "lowercase_snake_case", "wall": "structure ID",
                 "evidence": "visible inner boundary and how it relates to the action",
@@ -89,6 +93,15 @@ four inner corners clockwise from upper left in full-frame coordinates, in at le
 two supplied views. With clear evidence that a listed entity goes through it, give
 at least three ordered depth keys from negative (camera side) through zero (at the
 opening) to positive (behind it). Omit traversal if it only walks past the opening.
+actions: Nominate the important visible actions freely, including actions for which no
+existing tool is obvious. Bind the participant and, when there is one, the specific
+reference object. Use several supplied frames covering the action. Use finite_crossing
+when movement must go from one side of a bounded opening, obstacle or reference span
+to the other; use clearance if the body must clear a solid. Use order when several
+visible parts follow one another through the same crossing. Use projection for
+frame-boundary or visible-footprint requirements, contact for actual visible contact.
+Only list conditions that are central to this action and supported in the source.
+An action description is not a tool name.
 prompt_assessment: split the original prompt into its claims and judge each one from
 the frames. Each quote must be copied verbatim from the original prompt.
 Return JSON only.
@@ -283,7 +296,9 @@ def normalize(doc, source_prompt, allowed_frames, frame_count):
         frames = sorted({t for t in item["frames"] if type(t) is int and t in allowed_frames})[:4]
         if frames and item["evidence"].strip():
             tool_focus.append(dict(frames=frames, evidence=item["evidence"].strip()[:400]))
-    return dict(analysis=analysis.strip(), entities=entities, supports=supports, structures=structures,
+    from tools.scene_data.action_constraints import normalize_actions
+    actions = normalize_actions(doc.get("actions"), {e["id"] for e in entities}, names, allowed_frames)
+    return dict(analysis=analysis.strip(), entities=entities, supports=supports, structures=structures, actions=actions,
                 passages=passages, tool_focus=tool_focus, prompt_assessment=claims,
                 camera_evidence=camera.strip() if isinstance(camera, str) and camera.strip() else analysis.strip(),
                 control_prompt=control.strip() if isinstance(control, str) and control.strip() else source_prompt,

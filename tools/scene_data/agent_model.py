@@ -164,6 +164,24 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if joint_bends:
         from scene_baseline.arc_box import fit_scene
         structural = fit_scene(structural, joint_bends, out/'initial_bend', initialize_only=True)
+    finite_report = {}
+    if interaction_hypotheses and spatial.get('finite_observations'):
+        from tools.scene_data.action_constraints import resolve_finite
+        fitted, _, bundle = load_scene(structural)
+        original = json.loads(saved_interactions.read_text(encoding="utf-8"))
+        replacement, document, finite_report = resolve_finite(fitted,bundle,original,spatial['finite_observations'])
+        write(out/'finite_geometry.json',finite_report)
+        if any(row['status']=='compiled' for row in finite_report.values()):
+            structural = out/'finite_structure.json'
+            write(structural,replacement)
+        if document['groups']:
+            saved_interactions = out/'resolved_interaction_hypotheses.json'
+            write(saved_interactions,document)
+            groups = document['groups']
+            passage_phases = [item for group in groups for phase in group['phases'] for item in observed_events(phase)]
+        else:
+            groups, passage_phases, has_corridor = [], [], False
+            interaction_hypotheses = None
     local_variant = None
     tracks = spatial.get('repeated_member_tracks', {})
     member_specs = [spec for spec in structure.get('shapes', []) if spec.get('member_evidence')] if structure_hypotheses else []
@@ -280,6 +298,13 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if groups or spatial:
         from scene_baseline.event_review import review as review_events
         review_events(out/'fit/scene.json', groups, spatial, out/'final_events.json')
+        if spatial.get('action_ledger'):
+            from tools.scene_data.action_constraints import verify_actions
+            events = json.loads((out/'final_events.json').read_text(encoding="utf-8"))['events']
+            actions = verify_actions(spatial['action_ledger'],events,finite_report)
+            write(out/'action_coverage.json',dict(scene=ref(out/'fit/scene.json'), actions=actions,
+                required_failures=[a['id'] for a in actions if a['required'] and a['status']!='verified']))
+
         if 'repeated_member_tracks' in spatial and passage_phases:
             from tools.scene_data.route_acceptance import assessment
             events = json.loads((out/'final_events.json').read_text(encoding="utf-8"))['events']

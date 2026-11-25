@@ -186,7 +186,9 @@ def shared_route(scene, events, diagnostics=None):
         stations = state["landmarks"]
         corridor = [dict(object_part=name, side=agreed[name][0][1]["side"],
                          evidence=agreed[name][0][1]["evidence"],
-                         crossings=[c for _, e in agreed[name] for c in e["crossings"]])
+                         crossings=[c for _, e in agreed[name] for c in e["crossings"]],
+                         action_ids=list(dict.fromkeys(a for _,e in agreed[name] for a in e.get("action_ids",[]))),
+                         action_predicates=list(dict.fromkeys(k for _,e in agreed[name] for k in e.get("action_predicates",[]))))
                     for name in order]
         corridor, rejected = compatible_crossings(corridor, stations, orientation)
         diagnostics.append(dict(entity=subject, obstacle=obstacle, station_sign=orientation,
@@ -198,6 +200,7 @@ def shared_route(scene, events, diagnostics=None):
         event = dict(subject=subject, object=obstacle, axis=axis, object_part=anchor["object_part"],
                      side=anchor["side"], evidence=anchor["evidence"], crossings=anchor["crossings"],
                      station_sign=orientation, source_candidate=True,
+                     action_ids=anchor["action_ids"],action_predicates=anchor["action_predicates"],
                      corridor=[*corridor[:-1], {k: v for k, v in anchor.items() if k != "crossings"}])
         windows = [row["frames"] for gate in corridor for row in gate["crossings"]]
         phase = dict(frames=[min(w[0] for w in windows), max(w[1] for w in windows)],

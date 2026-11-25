@@ -262,7 +262,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     from .ownership_evidence import source_owners
     from .source_visibility_constraints import ordinal_residual
     from .temporal_occupancy import visible_spans
-    from . import spline_box, spline_joint, terrain
+    from . import finite_barrier, spline_box, spline_joint, terrain
     scene, _, a = load_scene(scene_path)
     if scene.get('interaction_refinement'):
         raise ValueError('Refit from the original pre-interaction scene to retain the adjustment budget')
@@ -999,7 +999,10 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             raise ValueError('Passage obstacle part must have a volumetric primitive')
         radius = .5*(part[:3,:3].T @ lateral).norm().detach()
         if state.get('spline'):
-            radius = radius + .5*state['section'][1]
+            radius = radius + .5*state['section'][0 if event['side'] == 'above' else 1]
+        span_axis = None
+        if event.get('finite_span'):
+            span_axis = part[:3,0] / (.5*part[:3,0].square().sum().clamp_min(1e-10))
         locations = []
         for item in event['crossings']:
             part_id = part_index(subject,item['part'])
@@ -1013,7 +1016,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 raise ValueError('Only a continuous sweep uses a normalized station')
             first, last = item['frames']
             locations.append((part_id, station, f(item.get('anchor', [0,0,0])), first, last))
-        route_events.append((event, origin, direction, lateral, radius.clamp_min(1e-5), sign, near_sign, locations))
+        route_events.append((event, origin, direction, lateral, radius.clamp_min(1e-5), sign, near_sign, locations, span_axis))
         solid_pairs.add((subject,obstacle))
         passage_pairs.add((subject,obstacle))
 
@@ -1028,7 +1031,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     def route_error(geometry, reports=None):
         losses = []
         side_losses = []
-        for event, origin, direction, lateral, radius, sign, near_sign, locations in route_events:
+        for event, origin, direction, lateral, radius, sign, near_sign, locations, span_axis in route_events:
             matrix = geometry[event['subject']]
             crossings = []
             estimates = []
@@ -1039,6 +1042,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     losses.append(torch.relu(1-sign*side[-1]).square())
                 else:
                     loss, when = passage_events.crossing_terms(progress, side, first, sign)
+                    if span_axis is not None:
+                        loss = loss + finite_barrier.span_terms(progress,(points-origin)@span_axis)
                     losses.append(loss)
                     estimates.append(when)
                 if reports is not None:

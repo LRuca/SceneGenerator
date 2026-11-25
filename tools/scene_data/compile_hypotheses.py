@@ -1000,7 +1000,8 @@ def opening_phases(plan, walls, masks, mapping, source_hw, model_hw):
             continue
         phases.append(dict(frames=[frames[0], frames[-1]], evidence=traversal["evidence"],
                            relations=[dict(kind="traverses", subject=traversal["subject"],
-                                           object=opening["id"], basis="inferred", keys=keys,
+                                           object=opening["id"], reference_structure=opening["wall"],
+                                           basis="inferred", keys=keys,
                                            evidence_frames=supported, evidence=traversal["evidence"])]))
     return passage_ids, phases
 
@@ -1362,8 +1363,6 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
                        entities=spatial, source_observations=observations, repeated_member_tracks=strips, **common)
     from scene_baseline.temporal_occupancy import validate as validate_spatial
     validate_spatial(spatial_doc, geometry, (n, h, w), modeled)
-    write_json(out / "spatial_hypotheses.json", spatial_doc)
-    written["spatial"] = "spatial_hypotheses.json"
     layout += walls
     if layout or shapes:
         structure = dict(schema="scene_baseline.structure_hypotheses.v1", source_video=reference(video),
@@ -1391,16 +1390,33 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     member_passages = observed_passages(spatial, strips, occlusions)
     phases += order_phases + traversal_phases + human_supports + member_passages
     report["member_passage_count"] = len(member_passages)
+    from tools.scene_data.action_constraints import build_ledger, finite_observations
+    actions = plan.get("actions", [])
+    missing = {}
+    finite = finite_observations(actions, dispatch, spatial, shapes, active_masks, missing)
+    if actions:
+        spatial_doc["action_ledger"] = build_ledger(actions, phases, spatial, finite, missing)
+        report["action_coverage"] = spatial_doc["action_ledger"]
+    if finite:
+        spatial_doc["finite_observations"] = finite
+    write_json(out / "spatial_hypotheses.json", spatial_doc)
+    written["spatial"] = "spatial_hypotheses.json"
     background_members = sorted({r["subject"] for p in order_phases for r in p["relations"]
                                  if r["subject"] not in all_masks}
                                 | {r["object"] for p in order_phases for r in p["relations"]
                                    if r["object"] not in all_masks and r["kind"] != "in_front_of"})
+    if finite and not phases:
+        windows = [t for item in finite.values() for row in item["stations"] for t in
+                   (row["samples"][0]["frame"], row["samples"][1]["frame"])]
+        phases.append(dict(frames=[min(windows),max(windows)], relations=[],
+                           evidence="Deferred source endpoint fit for finite crossing."))
     if phases:
         claims = [c for c in plan["prompt_assessment"] if c.get("quote") and c["quote"] in recipe["source_prompt"]]
         if not claims:
             claims = [dict(quote=recipe["source_prompt"], status="unknown",
                            evidence="No verbatim planner claim survived; the prompt is left unassessed.")]
         involved = {r[k] for p in phases for r in p["relations"] for k in ("subject", "object") if r.get(k)}
+        involved.update(item["subject"] for item in finite.values())
         members = [dict(entity=e, adjust=["root", "tilt"]) for e in rigid]
         members += [dict(entity=e, adjust=["root", "axis_shape", "section_size"] if e in bent else ["root"])
                     for e in active_masks if e not in rigid and e in involved]

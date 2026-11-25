@@ -90,6 +90,8 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'route_retiming':out/'shared_candidate/report.json',
         'route_evidence':out/'route_evidence.json',
         'route_selection':out/'route_selection.json',
+        'action_coverage':out/'action_coverage.json',
+        'finite_geometry':out/'finite_geometry.json',
         'route_acceptance':out/'route_acceptance.json',
         'structure_hypotheses':out/'structure_hypotheses.json',
         'candidate_selection':out/'candidate_selection.json',
@@ -173,6 +175,11 @@ def record(out,review):
             verdict=json.loads(verify(gate).read_text(encoding='utf-8'))
             if verdict['scene'] != packet['evidence']['scene'] or verdict['required_failures']:
                 raise ValueError('Source-witnessed route events must pass before acceptance')
+        coverage=packet['evidence'].get('action_coverage')
+        if coverage:
+            checked=json.loads(verify(coverage).read_text(encoding='utf-8'))
+            if checked['scene'] != packet['evidence']['scene'] or checked['required_failures']:
+                raise ValueError('Source-witnessed required actions must pass before acceptance')
         if not packet['candidate_available']:raise ValueError('No rendered candidate to accept')
         if 'comparison' not in inspected or not any(key.startswith('render/') and key.endswith('.mp4') for key in inspected):
             raise ValueError('Acceptance needs source/proxy comparison and temporal proxy video inspection')

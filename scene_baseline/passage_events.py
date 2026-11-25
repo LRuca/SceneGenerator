@@ -25,6 +25,8 @@ def validate(events, start, end, members, entity_ids):
             raise ValueError('Passage needs a moving subject, modeled obstacle, axis, side and source evidence')
         if 'root' not in members[subject]:
             raise ValueError('Passage subject requires adjustable root')
+        if event.get('finite_span') and (event['side'] != 'above' or event['axis'] not in ('z','-z')):
+            raise ValueError('A finite horizontal barrier needs an above passage along its local normal')
         if 'station_sign' in event and (type(event['station_sign']) is not int or event['station_sign'] not in (-1, 1)):
             raise ValueError('Passage station direction must be +1 or -1')
         corridor = event.get('corridor', [])

@@ -209,6 +209,20 @@ def main():
                 review['failure'] = dict(stage=first.get('stage','interaction'), entity=first['entity'],
                                          frames=first['frames'], evidence=evidence)
             notes.append(evidence)
+    coverage = packet['evidence'].get('action_coverage')
+    if coverage and review['decision'] == 'accept':
+        checked = read_json(verify(coverage))
+        failed = next((a for a in checked['actions'] if a['id'] in checked['required_failures']),None)
+        if failed:
+            enough = packet['repair_attempt'] < packet['max_repairs']
+            missing = [k for k,v in failed['coverage'].items() if v['status']!='verified']
+            evidence = f"Source action {failed['id']} has unverified geometry: {', '.join(missing)}."
+            review['decision'] = 'revise' if enough else 'skip'
+            if enough:
+                review['revision'] = evidence
+                review['failure'] = dict(stage='interaction',entity=failed['subject'],
+                                         frames=failed['frames'],evidence=evidence)
+            notes.append(evidence)
     recorded = record(out, review)
     write_json(folder / "review.json", dict(schema="scene_data.vlm_review.v1", decision=recorded["decision"],
                                             downgrades=notes, model=raw.get("model"), usage=usage(raw),

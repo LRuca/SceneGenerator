@@ -15,7 +15,7 @@ from tools.scene_data.vlm_client import chat_json, image_part, text_part, usage
 STAGES = ("observation", "landmarks", "representation", "structure", "interaction", "visibility")
 MAX_VIEWS = 16
 PROMPT = """Select existing geometry tools for a coarse white model of these source frames.
-Return one JSON object with arrays representations, occlusions, axes, wall_regions, supports, member_ends.
+Return one JSON object with arrays representations, occlusions, axes, wall_regions, supports, member_ends, finite_observations.
 Use only supplied entity IDs, geometry frame numbers and source images. Every row
 needs an evidence string explaining what is actually visible. Positions are [x,y]
 fractions of the full source image, not a crop. Do not use guessed hidden positions.
@@ -82,6 +82,18 @@ planned opening, mark intact nearby wall material on the same side of any
 foreground blockage as the opening. The polygon should surround the opening
 in projection if feasible, but do not include the opening as visible material.
 For a visible foreground terrain crest, mark its visible face only.
+finite_observations: For a nominated action requiring finite_crossing and clearance
+over a bounded physical edge/rail, return {action, obstacle, evidence,
+views:[{frame, ends:[[x,y],[x,y]], thickness, evidence}],
+stations:[{landmark, before:{frame,point:[x,y]}, after:{frame,point:[x,y]}, evidence}]}.
+Identify the actual transversal edge that the subject clears, rather than the enclosing
+box, and mark the same two physical ends in the same order in several supplied views.
+If visible, thickness is apparent width measured normal to that edge, as a fraction of
+image width. Skip hidden edges and uncertain endpoints. Each station must be one of
+the corresponding spline's named landmarks. Mark its directly visible position on a
+before and after frame where you can bracket its passage. Follow source evidence for
+the crossing direction and which obstacle is cleared, and use separate windows for
+different body landmarks when supported. Do not invent a coordinate for a hidden end.
 Return empty arrays for tools that lack direct source support.
 """
 
@@ -205,12 +217,16 @@ def choose(run, plan_path, annotations_path, out, parent=None):
         frames = Counter(row["frame"] for event in prior for row in event["frames"])
         focus = [t for t, _ in frames.most_common(4)]
     focus = list(focus)
+    action_frames = [t for action in plan.get("actions", []) if "finite_crossing" in action["predicates"]
+                     for t in action["frames"]]
+    focus += action_frames[:8]
     focus += [t for event in plan.get("tool_focus", []) for t in event["frames"]][:6]
     focus += [view["frame"] for opening in plan.get("passages", []) for view in opening["views"]][:4]
     pose_frames = [row["geometry_frame"] for row in annotations["observations"] if row["kind"] == "landmark"]
     frames = frame_budget(n, focus, pose_frames)
     context = dict(entities=entities, supports=support, structures=structures, openings=plan.get("passages", []),
-                   actions=plan.get("analysis"), failed_render_checks=prior, reviewer_failure=failure,
+                   actions=plan.get("actions", []), scene_analysis=plan.get("analysis"),
+                   failed_render_checks=prior, reviewer_failure=failure,
                    source_frames=frames)
     if parent:
         context["reviewer_note"] = decision.get("revision")
@@ -236,12 +252,13 @@ def choose(run, plan_path, annotations_path, out, parent=None):
     raw, reply = chat_json(PROMPT, parts)
     write_json(out / "response.json", raw)
     proposals = {key: list_of_dicts(reply.get(key), limit) for key, limit in
-                 (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24), ("supports", 24), ("member_ends", 32))}
+                 (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24), ("supports", 24), ("member_ends", 32), ("finite_observations", 12))}
     if previous:
         keys = {"representations": ("entity", "representation"),
                 "occlusions": ("frame", "front", "back", "front_part", "back_part"),
                 "axes": ("frame", "entity", "from_part", "to_part"),
-                "wall_regions": ("frame", "entity"), "supports": ("frame", "entity", "surface"), "member_ends": ("frame", "entity", "top")}
+                "wall_regions": ("frame", "entity"), "supports": ("frame", "entity", "surface"), "member_ends": ("frame", "entity", "top"),
+                "finite_observations": ("action", "obstacle")}
         for name, fields in keys.items():
             present = {tuple(repr(row.get(f)) for f in fields) for row in proposals[name]}
             proposals[name] += [row for row in previous.get(name, [])
