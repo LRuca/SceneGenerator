@@ -1,6 +1,7 @@
 """Evaluate a bounded translation of a source-fitted rigid actor on finite terrain."""
 
 from collections import defaultdict
+from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -120,15 +121,18 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask):
                             loss='soft_l1', max_nfev=25)
         displacement[t] = fit.x / max(1., np.linalg.norm(fit.x) / limits[t])
 
-    # Feather each correction into neighboring visible frames, never across a gap.
-    corrected = displacement.copy()
+    # Each evidence frame has its own correction and shared, visible neighbors.
+    windows = {}
     shown = np.asarray(actor['renderable'], bool)
-    for t in np.flatnonzero(shown):
-        if t in contacts:
-            continue
-        neighbors = [displacement[i] for i in (t - 1, t + 1) if 0 <= i < n and i in contacts]
-        if neighbors:
-            corrected[t] = np.sum(neighbors, axis=0) / (len(neighbors) + 1)
+    for t in sorted(by_frame):
+        window = np.zeros_like(displacement)
+        window[t] = displacement[t]
+        for neighbor in (t - 1, t + 1):
+            if 0 <= neighbor < n and shown[neighbor] and neighbor not in contacts:
+                touching = sum(i in contacts for i in (neighbor - 1, neighbor + 1))
+                window[neighbor] = displacement[t] / (touching + 1)
+        windows[t] = window
+    corrected = np.sum(list(windows.values()), axis=0)
 
     def contact_results(delta):
         report = []
@@ -141,7 +145,8 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask):
                     triangles=triangles, source=(uv, camera[t], intrinsics[t], image_wh)))
         return report
 
-    frames = np.flatnonzero(np.linalg.norm(corrected, axis=1) > 1e-9)
+    active = np.any([np.linalg.norm(window, axis=1) > 1e-9 for window in windows.values()], axis=0)
+    frames = np.flatnonzero(active)
     width = min(160, w)
     height = max(1, round(h * width / w))
     sx, sy = width / w, height / h
@@ -157,20 +162,22 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask):
                               interpolation=cv2.INTER_AREA) > 0
         occupancy[t] = (owned, background, observed, K)
 
+    @lru_cache(maxsize=256)
+    def frame_iou(t, shift):
+        parts, background, observed, K = occupancy[t]
+        moved = []
+        for part in parts:
+            matrix = np.array(part['canonical_to_world'])
+            matrix[:3, 3] += shift
+            moved.append(dict(part, canonical_to_world=matrix))
+        depth = render_parts(moved, K, camera[t], height, width)[0]
+        visible = depth < background
+        return np.count_nonzero(observed & visible) / np.count_nonzero(observed | visible)
+
+    mask_frames = [t for t in occupancy if occupancy[t][2].any()]
+
     def occupancy_iou(delta):
-        scores = []
-        for t, (parts, background, observed, K) in occupancy.items():
-            if not observed.any():
-                continue
-            moved = []
-            for part in parts:
-                matrix = np.array(part['canonical_to_world'])
-                matrix[:3, 3] += delta[t]
-                moved.append(dict(part, canonical_to_world=matrix))
-            depth = render_parts(moved, K, camera[t], height, width)[0]
-            visible = depth < background
-            scores.append(np.count_nonzero(observed & visible) / np.count_nonzero(observed | visible))
-        return np.asarray(scores)
+        return np.asarray([frame_iou(t, tuple(delta[t])) for t in mask_frames])
 
     baseline = np.zeros_like(corrected)
     first = contact_results(baseline)
@@ -178,31 +185,58 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask):
     baseline_matches = np.array([row['matches'] for row in first])
     keys = sorted(set(frames) & source_points.keys())
     initial_landmarks = np.array([np.linalg.norm(landmark_error(t, baseline[t])) for t in keys])
-    trials = []
-    best = None
-    for fraction in (1., .5, .25):
-        delta = fraction * corrected
+    def assess(delta):
         results = contact_results(delta)
         matches = np.array([row['matches'] for row in results])
         difference = occupancy_iou(delta) - initial_iou
         worst_iou = float(difference.min(initial=0.))
         mean_iou = float(difference.mean()) if len(difference) else 0.
         landmarks = np.array([np.linalg.norm(landmark_error(t, delta[t])) for t in keys])
-        worst_landmark = float((landmarks-initial_landmarks).max(initial=0.))
-        preserved = bool(len(difference) and not np.any(baseline_matches & ~matches)
+        worst_landmark = float((landmarks - initial_landmarks).max(initial=0.))
+        checked = set(np.flatnonzero(np.linalg.norm(delta, axis=1) > 1e-9)) & contacts.keys()
+        preserved = bool(checked <= set(mask_frames) and not np.any(baseline_matches & ~matches)
                          and mean_iou >= -.01 and worst_iou >= -.04
                          and worst_landmark <= max(2., .004 * min(image_wh)))
-        count = int(matches.sum())
-        trials.append(dict(fraction=fraction, matching_contacts=count, mean_iou_delta=mean_iou,
-                           worst_iou_delta=worst_iou, worst_landmark_delta_px=worst_landmark,
-                           preserved=preserved))
-        ranking = (count, mean_iou, -worst_landmark)
-        if preserved and count > baseline_matches.sum() and (best is None or ranking > best[0]):
-            best = ranking, delta
-    if best is not None:
+        return dict(matching_contacts=int(matches.sum()), mean_iou_delta=mean_iou,
+                    worst_iou_delta=worst_iou, worst_landmark_delta_px=worst_landmark, preserved=preserved)
+
+    def rank(report):
+        return report['matching_contacts'], report['mean_iou_delta'], -report['worst_landmark_delta_px']
+
+    fractions = (1., .5, .25)
+    trials = []
+    best = assess(baseline)
+    delta = baseline
+    chosen_windows = {}
+    for fraction in fractions:
+        candidate = fraction * corrected
+        report = assess(candidate)
+        trials.append(dict(fraction=fraction, **report))
+        if (report['preserved'] and report['matching_contacts'] > baseline_matches.sum()
+                and rank(report) > rank(best)):
+            delta, best = candidate, report
+            chosen_windows = dict.fromkeys(windows, fraction)
+
+    # Try each time window independently when the full correction fails the source checks.
+    local_delta, local_best, local_windows = baseline, assess(baseline), {}
+    for frame, window in windows.items():
+        decision = None
+        for fraction in fractions:
+            candidate = local_delta + fraction * window
+            report = assess(candidate)
+            if (report['preserved'] and report['matching_contacts'] > local_best['matching_contacts']
+                    and (decision is None or rank(report) > rank(decision[2]))):
+                decision = fraction, candidate, report
+        if decision:
+            local_windows[frame], local_delta, local_best = decision
+    if rank(local_best) > rank(best):
+        delta, best, chosen_windows = local_delta, local_best, local_windows
+    if chosen_windows:
         adjusted = pose.copy()
-        adjusted[:, :3, 3] += best[1]
+        adjusted[:, :3, 3] += delta
         actor['entity_to_world'] = adjusted.tolist()
-    return dict(entity=actor['id'], status='adjusted' if best else 'protected',
+    return dict(entity=actor['id'], status='adjusted' if chosen_windows else 'protected',
                 contact_count=len(first), baseline_matching_contacts=int(baseline_matches.sum()),
-                matching_contacts=best[0][0] if best else int(baseline_matches.sum()), trials=trials)
+                matching_contacts=best['matching_contacts'], trials=trials,
+                chosen_windows=[dict(frame=frame, fraction=fraction) for frame, fraction in chosen_windows.items()],
+                selected=best)
