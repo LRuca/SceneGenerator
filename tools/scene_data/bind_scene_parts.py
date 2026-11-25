@@ -135,7 +135,40 @@ def compatible_crossings(gates, stations, sign):
     return result, rejected
 
 
-def shared_route(scene, events, diagnostics=None):
+def terminal_surface_gate(subject, obstacle, parts, root, forward, up, last, relations):
+    """Offer a route exit control from repeated, named local depth evidence."""
+    center = (root @ np.asarray(parts[last]["object_part"]["unused"])) if False else None
+    last_part = parts[last["object_part"]]
+    end = (root @ np.asarray(last_part["canonical_to_entity"]))[:3, 3] @ forward
+    following = []
+    for name, part in parts.items():
+        if part["kind"] != "cylinder":
+            continue
+        matrix = root @ np.asarray(part["canonical_to_entity"])
+        along = matrix[:3, 3] @ forward
+        if along > end + 1e-5 and abs(matrix[:3, 1] @ up) > .99*np.linalg.norm(matrix[:3, 1]):
+            following.append((along, name))
+    if not following:
+        return None
+    _, name = min(following)
+    frames = defaultdict(set)
+    for rel in relations:
+        if rel["kind"] != "occludes" or not rel.get("require_overlap") or not rel.get("enforce_local_order"):
+            continue
+        for actor, fixture, side in (("subject", "object", "near"), ("object", "subject", "far")):
+            if (rel[actor] == subject and rel[fixture] == obstacle and rel.get(actor+"_landmark")
+                    and rel.get(fixture+"_part") == name):
+                frames[side].update(row["frame"] for row in rel.get("source_regions", []))
+    if len(frames) != 1:
+        return None
+    side, witnesses = next(iter(frames.items()))
+    if len(witnesses) < 2 or max(witnesses) < min(c["frames"][0] for c in last["crossings"]):
+        return None
+    return dict(object_part=name, side=side, surface_frames=sorted(witnesses),
+                evidence="Repeated source-local surface depth bounds the terminal side of the route.")
+
+
+def shared_route(scene, events, diagnostics=None, *, relations=()):
     """Assemble mutually compatible, source-supported crossings along one row."""
     entities = {e["id"]: e for e in scene["entities"]}
     eligible = defaultdict(list)
@@ -197,12 +230,19 @@ def shared_route(scene, events, diagnostics=None):
         if len(corridor) < 2:
             continue
         anchor = corridor[-1]
+        ordered_gates = [*corridor[:-1], {k: v for k, v in anchor.items() if k != "crossings"}]
+        exit_gate = terminal_surface_gate(subject, obstacle, parts, root, forward, up, anchor, relations)
+        if exit_gate:
+            ordered_gates.append(exit_gate)
+            diagnostics[-1]["terminal_surface"] = exit_gate
         event = dict(subject=subject, object=obstacle, axis=axis, object_part=anchor["object_part"],
                      side=anchor["side"], evidence=anchor["evidence"], crossings=anchor["crossings"],
                      station_sign=orientation, source_candidate=True,
                      action_ids=anchor["action_ids"],action_predicates=anchor["action_predicates"],
-                     corridor=[*corridor[:-1], {k: v for k, v in anchor.items() if k != "crossings"}])
+                     corridor=ordered_gates)
         windows = [row["frames"] for gate in corridor for row in gate["crossings"]]
+        if exit_gate:
+            windows.append([exit_gate['surface_frames'][0], exit_gate['surface_frames'][-1]])
         phase = dict(frames=[min(w[0] for w in windows), max(w[1] for w in windows)],
                      evidence="Named source crossings share the same ordered row of obstacles.", relations=[],
                      passage_events=[event])
@@ -258,7 +298,9 @@ def bind_interactions(document, scene, arrays, tracks, *, use_shared_route=True,
                                           frames=sorted({c.get("witness_frame", c["frames"][0])
                                                          for _, e in choices for c in e["crossings"]})))
         candidates = accepted
-        routes, consumed = shared_route(scene, candidates, route_diagnostics) if use_shared_route else ([], set())
+        relations = [relation for phase in group["phases"] for relation in phase["relations"]]
+        routes, consumed = (shared_route(scene, candidates, route_diagnostics, relations=relations)
+                            if use_shared_route else ([], set()))
         for phase, event in candidates:
             if id(event) not in consumed:
                 phase.setdefault("passage_events", []).append(event)

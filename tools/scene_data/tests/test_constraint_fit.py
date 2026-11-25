@@ -74,6 +74,23 @@ class ConstraintFitTest(unittest.TestCase):
         self.assertEqual([gate["side"] for gate in route["corridor"]], ["near", "far", "near"])
         self.assertEqual(phases[0]["frames"], [0, 6])
 
+        observations = [dict(kind="occludes", subject="moving", object="row", object_part="p2",
+                             subject_landmark="front", require_overlap=True, enforce_local_order=True,
+                             source_regions=[dict(frame=frame)]) for frame in (5, 6)]
+        phases, used = shared_route(scene, events[:2], relations=observations)
+        route = phases[0]["passage_events"][0]
+        self.assertEqual(len(used), 2)
+        self.assertEqual(route["object_part"], "p1")
+        self.assertEqual(route["corridor"][-1]["object_part"], "p2")
+        self.assertEqual(route["corridor"][-1]["surface_frames"], [5, 6])
+        self.assertNotIn("crossings", route["corridor"][-1])
+        self.assertEqual(phases[0]["frames"], [0, 6])
+
+        conflict = dict(observations[0], subject="row", object="moving", subject_part="p2",
+                        object_landmark="front")
+        phases, _ = shared_route(scene, events[:2], relations=[*observations, conflict])
+        self.assertEqual(len(phases[0]["passage_events"][0]["corridor"]), 2)
+
 
     def test_same_side_passage_can_share_a_route(self):
         parts = []
