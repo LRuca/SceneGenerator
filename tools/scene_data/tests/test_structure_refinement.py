@@ -106,6 +106,33 @@ class StructureTests(unittest.TestCase):
         p4=project((local*report['world_size'])@np.asarray(fitted['entity_to_world'])[0,:3,:3].T+np.asarray(fitted['entity_to_world'])[0,:3,3],a,4)
         self.assertGreater(np.mean(np.linalg.norm(p4-p0,axis=1)),10)
 
+    def test_single_depth_measurement_does_not_flatten_a_witnessed_volume(self):
+        from scene_baseline.structure_refinement import fit_depth_anchored_assembly
+
+        a = cameras(moving=True)
+        up = np.array([0., -1., 0.])
+        size = np.array([1.5, .6, 1.8])
+        center = np.array([0., .4, 4.])
+        local = np.array(list(itertools.product([-.5, .5], repeat=3)))
+        rotation = np.diag([1., -1., -1.]) @ Rotation.from_euler('y', .35).as_matrix()
+        world = (local * size) @ rotation.T + center
+        keys = []
+        for t in range(5):
+            uv = (project(world, a, t) + .5) / [128, 96]
+            keys.append(dict(frame=t, corners=[dict(local=v, uv=p) for v, p in zip(local, uv)]))
+        spec = dict(entity='volume', evidence='Observed adjacent faces', keyframes=keys,
+                    unsegmented_background=True, parts=[dict(id='body', kind='box', center=[0,0,0], size=[1,1,1])])
+        entity = dict(id='volume', motion='static', initialization={})
+        _, report = fit_depth_anchored_assembly(entity, spec, a, up, {}, (center, np.array([0., 0., 1.])))
+        self.assertEqual(report['depth_anchor_selection']['selected'], 'scale_only')
+        np.testing.assert_allclose(report['world_size'], size, rtol=.15)
+
+        for key in keys:
+            key['corners'] = [p for p in key['corners'] if p['local'][2] == .5]
+        _, report = fit_depth_anchored_assembly(entity, spec, a, up, {}, (center, np.array([0., 0., 1.])))
+        self.assertEqual(report['depth_anchor_selection']['selected'], 'depth_plane')
+        self.assertFalse(report['depth_anchor_selection']['held_out_frames'])
+
     def test_background_corners_outside_crop_do_not_supply_exact_coordinates(self):
         a = cameras(moving=True)
         up = np.array([0., -1., 0.])

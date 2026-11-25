@@ -724,6 +724,44 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
     return updated,report
 
 
+def fit_depth_anchored_assembly(entity, spec, a, up, binding, anchor):
+    """A single depth sample can fix scale without placing all corners on its plane."""
+    choices = {'depth_plane': {'depth_plane': anchor}, 'scale_only': {'depth_gauge': anchor}}
+    keys = sorted(spec['keyframes'], key=lambda key: key['frame'])
+    _, h, w = a['depth'].shape
+    image_wh = np.array([w, h])
+    visible = {key['frame']: [p for p in key['corners'] if all(0 <= uv <= 1 for uv in p['uv'])]
+               for key in keys}
+    depth_coordinates = {p['local'][2] for points in visible.values() for p in points}
+    usable = [t for t, points in visible.items() if len(points) >= 3]
+    selected = 'depth_plane'
+    scores = {}
+    if len(usable) >= 3 and len(depth_coordinates) > 1:
+        folds = [usable[i::3] for i in range(3)]
+        for name, options in choices.items():
+            error = []
+            for held in folds:
+                train = [key for key in keys if key['frame'] not in held]
+                fitted, report = fit_assembly(entity, dict(spec, keyframes=train), a, up, binding, **options)
+                pose = np.asarray(fitted['entity_to_world'][0])
+                for t in held:
+                    points = visible[t]
+                    local = np.asarray([p['local'] for p in points]) * report['world_size']
+                    pixel = np.asarray([p['uv'] for p in points]) * image_wh - .5
+                    projected = project(local @ pose[:3, :3].T + pose[:3, 3], a, t)
+                    error.extend(np.linalg.norm(projected - pixel, axis=1))
+            scores[name] = np.quantile(error, [.5, .75, .9])
+        plane, scale = scores['depth_plane'], scores['scale_only']
+        tolerance = max(1., .003 * max(image_wh))
+        if np.all(scale[:2] + tolerance <= plane[:2]) and scale[2] <= plane[2] + max(tolerance, .05 * plane[2]):
+            selected = 'scale_only'
+    fitted, report = fit_assembly(entity, spec, a, up, binding, **choices[selected])
+    report['depth_anchor_selection'] = dict(selected=selected, quantiles=[.5, .75, .9],
+                                           held_out_px={k: v.tolist() for k, v in scores.items()},
+                                           held_out_frames=usable if scores else [])
+    return fitted, report
+
+
 def refine(scene_path, hypothesis_path, source_video, out):
     from .scene import load_scene,validate_scene
     scene,_,original=load_scene(scene_path)
@@ -836,10 +874,17 @@ def refine(scene_path, hypothesis_path, source_video, out):
             entity = dict(id=eid, label=spec.get('label', eid), motion='static',
                           observed=[False]*n, renderable=[True]*n, initialization={},
                           semantic_style=dict(role='background', material=spec.get('material','neutral')))
-        fitted, report = fit_assembly(entity, spec, a, up, binding, depth_plane=depth_plane,
-                                      depth_gauge=depth_gauge)
+        test_depth = (depth_plane is not None and 'depth_anchor' in spec and not spec.get('attachment')
+                      and spec.get('unsegmented_background') and len(spec['parts']) == 1
+                      and spec['parts'][0]['kind'] == 'box')
+        if test_depth:
+            fitted, report = fit_depth_anchored_assembly(entity, spec, a, up, binding, depth_plane)
+        else:
+            fitted, report = fit_assembly(entity, spec, a, up, binding, depth_plane=depth_plane,
+                                          depth_gauge=depth_gauge)
         if 'depth_anchor' in spec:
-            report['depth_anchor'] = dict(kind='shared_scale_depth' if depth_gauge else 'source_point_camera_depth',
+            used_gauge = depth_gauge is not None or report.get('depth_anchor_selection', {}).get('selected') == 'scale_only'
+            report['depth_anchor'] = dict(kind='shared_scale_depth' if used_gauge else 'source_point_camera_depth',
                                           **spec['depth_anchor'])
         replacements[eid] = fitted
         shape_reports.append(report)
