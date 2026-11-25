@@ -203,6 +203,8 @@ class CompileTests(unittest.TestCase):
                                   ["floor", "ramp"], 9, [])
         actual = {(rel["subject_part"], rel["object"]): rel["evidence_frames"]
                   for phase in phases for rel in phase["relations"]}
+        self.assertTrue(all(rel["contact_scope"] == "evidence_frames"
+                            for phase in phases for rel in phase["relations"]))
         self.assertEqual(actual, {
             ("leading_wheel_volume", "floor"): [1],
             ("leading_wheel_volume", "ramp"): [3],

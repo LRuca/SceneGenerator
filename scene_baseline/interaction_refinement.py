@@ -95,6 +95,9 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
                     if rel.get('object') not in wall_ids or 'root' not in adjust or rel['basis'] != 'observed':
                         raise ValueError('Foreground relation needs observed evidence, an adjustable subject and a modeled wall')
                 if rel['kind'] == 'supported_by':
+                    scope = rel.get('contact_scope', 'phase')
+                    if scope not in ('phase', 'evidence_frames') or (scope == 'evidence_frames' and rel['basis'] != 'observed'):
+                        raise ValueError('Frame-specific support requires observed contact')
                     if rel.get('tangent_motion', 'free') not in ('free', 'follow'):
                         raise ValueError('Support tangent motion must be free or follow')
                     anchors = np.asarray(rel.get('subject_anchors', [rel.get('subject_anchor')]), dtype=float)
@@ -717,7 +720,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     part = entities[obj]['parts'][j]
                     layout_plane = (part['kind'] == 'plane' and
                                     entities[obj]['initialization'].get('representation') == 'layout_surface')
-                    supports.append((subject, i, anchors, obj, j, gate, multi, layout_plane,
+                    support_gate = gate
+                    if rel.get('contact_scope') == 'evidence_frames':
+                        support_gate = torch.zeros_like(gate)
+                        support_gate[rel['evidence_frames']] = True
+                    supports.append((subject, i, anchors, obj, j, support_gate, multi, layout_plane,
                                      rel.get('tangent_motion') == 'follow', rel['basis']))
                 else:
                     relations.append((rel, gate))

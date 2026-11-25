@@ -1088,6 +1088,7 @@ def relations_for(entity, category, rows, signs, shown, surfaces, n_geometry, ke
     def relation(part, surface, basis, frames):
         return dict(kind="supported_by", basis=basis, subject=entity, subject_part=part, object=surface,
                     object_part="surface", subject_anchor=[0, -.5, 0], evidence_frames=frames,
+                    **({"contact_scope": "evidence_frames"} if basis == "observed" else {}),
                     evidence=(f"VLM marks {part} touching {surface} on frames {frames}."
                               if basis == "observed" else
                               f"A grounded {category} keeps {part} on {surface} while visible."))
