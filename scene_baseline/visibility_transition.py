@@ -259,6 +259,9 @@ def fit_boundary(scene, entity, event, name, a, intrinsics, h, w, *, reserved_fr
         velocity = (roots[neighbor,:3,3]-roots[adjacent,:3,3])/(times[neighbor]-times[adjacent])
         baseline[hidden,:3,3] += velocity*(times[hidden]-times[adjacent])
     proxy = dict(entity, entity_to_world=baseline.tolist(), renderable=[True]*len(times))
+    if 'exists' in proxy:
+        proxy['exists'] = list(entity['exists'])
+        proxy['exists'][hidden] = True
     costs, directions, predicted, contexts = [], [], [], []
     for sample, frame in zip(samples, frames):
         camera = a['c2w'][frame]
@@ -346,6 +349,9 @@ def fit_boundary(scene, entity, event, name, a, intrinsics, h, w, *, reserved_fr
     entity['entity_to_world'] = roots.tolist()
     for frame in frames:
         entity['renderable'][int(frame)] = int(frame) != int(hidden) or geometric_hidden
+    if 'exists' in entity and geometric_hidden:
+        entity['exists'][int(hidden)] = True
+        entity['state_source'][int(hidden)] = 'source_occlusion_boundary'
 
     diagnostics = []
     for frame, shift, (camera, blocker, target) in zip(frames, chosen, contexts):

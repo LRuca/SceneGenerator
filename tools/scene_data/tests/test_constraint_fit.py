@@ -55,6 +55,25 @@ class ConstraintFitTest(unittest.TestCase):
         self.assertEqual(gap["reappearance"]["occluders"], ["b"])
         self.assertIsNone(gap["reappearance"]["samples"][0]["visible_box"])
 
+    def test_witnessed_single_ends_do_not_invent_a_hidden_path(self):
+        source = np.zeros((8,40,50),bool)
+        source[0:3,14:26,16:22] = True
+        source[6:,14:26,32:38] = True
+        blocker = np.zeros_like(source)
+        blocker[:,:,22:28] = True
+        observation = {("subject",2):[dict(subject="screen")]}
+        gaps = [[3,5],[3,7]]
+        for frames in gaps:
+            masks = source.copy()
+            if frames[1] == 7:
+                masks[6:] = False
+            gap = dict(frames=frames,basis="unresolved_path",evidence="No observed silhouette")
+            compile_transitions(dict(id="subject",unseen_intervals=[gap]),
+                                dict(subject=masks,screen=blocker),observation,{})
+            self.assertEqual(gap["basis"],"unresolved_path")
+            self.assertNotIn("reappearance",gap)
+            self.assertEqual(gap["disappearance"]["samples"][-1],dict(frame=3,visible_box=None,partial=False))
+
     def test_ground_crossings_share_route_and_keep_measured_sides(self):
         parts = []
         for i in range(3):

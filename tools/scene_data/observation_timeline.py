@@ -100,7 +100,7 @@ def review_focus(observations, bends, interactions, events):
 
 
 def compile_transitions(item, masks, occlusions, static_regions):
-    """Convert positive silhouettes bracketing a gap into two fit windows."""
+    """Compile each source-witnessed side of a visibility gap independently."""
     import cv2
 
     from tools.scene_data.compile_hypotheses import edges_box, polygon_mask
@@ -110,13 +110,13 @@ def compile_transitions(item, masks, occlusions, static_regions):
     n, h, w = mask.shape
     for gap in item.get("unseen_intervals", ()):
         start, end = gap["frames"]
-        if gap["basis"] != "unresolved_path" or start == 0 or end == n - 1:
+        if gap["basis"] != "unresolved_path":
             continue
         generated = {}
         for name, boundary, sign in (("disappearance", start, -1), ("reappearance", end, 1)):
             frame = boundary + sign
-            if mask[frame].sum() < 12:
-                break
+            if not 0 <= frame < n or mask[frame].sum() < 12:
+                continue
             target = edges_box(mask[frame], h, w)
             candidates = {r["subject"]: r for t in (frame, boundary)
                           for r in occlusions.get((eid, t), ())}
@@ -136,13 +136,15 @@ def compile_transitions(item, masks, occlusions, static_regions):
                     area = masks[front][frame]
                 elif "polygon" in relation:
                     area = polygon_mask(relation["polygon"], h, w)
+                elif front in static_regions and frame in static_regions[front]:
+                    area = polygon_mask(static_regions[front][frame], h, w)
                 else:
                     continue
                 score = np.count_nonzero(bands & area)
                 if score:
                     foreground[front] = (score, edges_box(area, h, w))
             if not foreground:
-                break
+                continue
             primary = max(foreground, key=lambda front: foreground[front][0])
             _, front = foreground[primary]
             # The visible target is next to one of the blocker silhouette's edges.
@@ -161,3 +163,5 @@ def compile_transitions(item, masks, occlusions, static_regions):
         if len(generated) == 2:
             gap.update(generated, basis="occluded",
                        evidence="Source silhouette disappearance and reappearance have foreground witnesses.")
+        elif generated:
+            gap.update(generated)
