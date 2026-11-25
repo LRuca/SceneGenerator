@@ -106,6 +106,31 @@ class StructureTests(unittest.TestCase):
         p4=project((local*report['world_size'])@np.asarray(fitted['entity_to_world'])[0,:3,:3].T+np.asarray(fitted['entity_to_world'])[0,:3,3],a,4)
         self.assertGreater(np.mean(np.linalg.norm(p4-p0,axis=1)),10)
 
+    def test_background_corners_outside_crop_do_not_supply_exact_coordinates(self):
+        a = cameras(moving=True)
+        up = np.array([0., -1., 0.])
+        local = np.array(list(itertools.product([-.5, .5], repeat=3)))
+        world = (local * [3., .9, .7]) @ np.diag([1., -1., -1.]) + [-1.2, .3, 4.]
+        keys = []
+        for t in (0, 2, 4):
+            uv = (project(world, a, t)+.5)/[128,96]
+            keys.append(dict(frame=t, evidence='Visible corners and left crop',
+                             corners=[dict(local=v.tolist(), uv=p.tolist()) for v,p in zip(local, uv)]))
+        spec = dict(entity='structure', evidence='upright clipped box', keyframes=keys,
+                    unsegmented_background=True, parts=[dict(id='body', kind='box', center=[0,0,0], size=[1,1,1])])
+        old = dict(id='structure', motion='static', initialization={})
+        first, report = fit_assembly(old, spec, a, up, {})
+        self.assertGreater(report['censored_corners'], 0)
+        self.assertGreater(report['corner_observations']-report['censored_corners'], 5)
+        for key in spec['keyframes']:
+            for point in key['corners']:
+                if point['uv'][0] < 0. and 0. < point['uv'][1] < 1.:
+                    point['uv'] = [point['uv'][0]-.4, .9]
+        second, _ = fit_assembly(old, spec, a, up, {})
+        np.testing.assert_allclose(first['entity_to_world'], second['entity_to_world'], atol=1e-6)
+        np.testing.assert_allclose(first['parts'][0]['canonical_to_entity'],
+                                   second['parts'][0]['canonical_to_entity'], atol=1e-6)
+
     def test_hollow_parts_leave_real_center_ray_open(self):
         # A four-wall assembly must not be rendered as its enclosing box.
         a=cameras();pose=np.eye(4);pose[:3,3]=[0,0,4]

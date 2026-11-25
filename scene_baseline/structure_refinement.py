@@ -585,9 +585,16 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
     line_indices = np.asarray(line_indices, dtype=int)
     line_normals = np.asarray(line_normals).reshape(-1, 2)
     line_tangents = np.asarray(line_tangents).reshape(-1, 2)
+    lower = pixels < -.5
+    upper = pixels > np.array([w, h])-.5
+    clipped = (lower | upper).any(axis=1)
+    censored = spec.get('unsegmented_background') is True
+    depth_rows = ~clipped if censored else np.ones(len(pixels), dtype=bool)
+    seed_rows = depth_rows if depth_rows.any() else np.ones(len(pixels), dtype=bool)
     right = a['c2w'][0,:3,0].copy();right -= up*(right@up);right /= np.linalg.norm(right)
     base = np.stack([right, up, np.cross(right,up)],axis=1)
-    affine = np.linalg.lstsq(np.c_[local,np.ones(len(local))],points,rcond=None)[0]
+    seed_local = local[seed_rows]
+    affine = np.linalg.lstsq(np.c_[seed_local,np.ones(len(seed_local))],points[seed_rows],rcond=None)[0]
     axis = affine[0]-up*(affine[0]@up)
     if np.linalg.norm(axis) < 1e-6:
         axis=right
@@ -600,7 +607,7 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
     # A coordinate constant across all observed corners is indistinguishable
     # from a translation. Initialize its size from a declared ratio when the
     # other axis is observed, rather than treating the affine floor as evidence.
-    observed_axes = np.ptp(local, axis=0) > 1e-6
+    observed_axes = np.ptp(seed_local, axis=0) > 1e-6
     initial_size = size.copy()
     for ratio in ratios:
         i, j = ratio['axes']
@@ -608,7 +615,7 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
             initial_size[i] = size[j] * ratio['ratio']
         if observed_axes[i] and not observed_axes[j]:
             initial_size[j] = size[i] / ratio['ratio']
-    center = np.median(points - (local * initial_size) @ rotation.T, axis=0)
+    center = np.median(points[seed_rows] - (seed_local * initial_size) @ rotation.T, axis=0)
     def decode(value):
         return value[:3]*scale,base@Rotation.from_euler('y',value[3]).as_matrix(),np.exp(value[4:])*scale
     def residual(value):
@@ -617,11 +624,11 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
         for t in np.unique(frames):
             gate=frames==t;predicted[gate]=project(world[gate],a,t)
         error = predicted-pixels
-        if depth_gauge is not None:
-            # An off-image corner establishes a crop inequality. Its extrapolated
-            # image coordinates do not describe a visible endpoint.
-            lower = pixels < -.5
-            upper = pixels > np.array([w, h])-.5
+        if censored:
+            # Once a corner is off-screen, its other pixel coordinate is
+            # also unobserved. Only the violated image-edge bounds matter.
+            error[clipped] = 0.
+        if censored or depth_gauge is not None:
             error = np.where(lower, np.maximum(predicted+.5, 0), error)
             error = np.where(upper, np.minimum(predicted-(np.array([w, h])-.5), 0), error)
         signed = (error[line_indices]*line_normals).sum(1)
@@ -639,7 +646,7 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
             gauge_point, gauge_normal = depth_gauge
             terms.append(np.atleast_1d(.15*((c-gauge_point)@gauge_normal)/scale))
         elif surface_points is None:
-            terms.append(((world-points)/scale*(.5 if depth_plane is not None else .035)).ravel())
+            terms.append(((world[depth_rows]-points[depth_rows])/scale*(.5 if depth_plane is not None else .035)).ravel())
         else:
             # Region samples come only from source-positive background pixels.
             # Point-to-plane anchors preserve the shared world-depth gauge;
@@ -704,6 +711,7 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
     report=dict(entity=entity['id'], parts=len(parts),world_size=size.tolist(),yaw_radians=float(solved.x[3]),
                 corner_rms_px=float(np.sqrt(np.mean(error**2))),corner_observations=len(pixels),evaluations=solved.nfev,
                 corner_pixels=pixels.tolist(),corner_frames=frames.tolist(),corner_local=local.tolist(),
+                censored_corners=int(clipped.sum()) if censored else 0,
                 depth_anchor='attached_layout_surface' if depth_plane is not None else ('unoccluded_source_region_plane' if surface_points is not None else 'weak_corner_depth'),
                 attachment=spec.get('attachment'),
                 dimension_ratios=ratios,axes_without_corner_span=np.flatnonzero(~observed_axes).tolist(),
