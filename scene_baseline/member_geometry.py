@@ -7,8 +7,8 @@ from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
 
-def validate_members(spec, frames):
-    evidence = spec.get("member_evidence", [])
+def validate_members(spec, frames, key="member_evidence"):
+    evidence = spec.get(key, [])
     if not isinstance(evidence, list):
         raise ValueError("Repeated member evidence must be a list")
     seen = set()
@@ -43,12 +43,37 @@ def measure(residual, mask, members, names):
             for i, name in enumerate(names) if np.any(mask & (members == i))}
 
 
-def refine(entity, arrays, evidence):
+def holdout_frames(frames, members):
+    """Cover distinct members while preserving their training views."""
+    unique = np.unique(frames)
+    order = np.r_[unique[1::3], unique[::3], unique[2::3]].tolist()
+    coverage = {t: set(members[frames == t]) for t in order}
+    remaining = Counter(members)
+    covered, held = set(), []
+    minimum = {i: min(2, n-1) for i,n in remaining.items()}
+    while len(held) < max(1, len(unique)//3):
+        usable = [t for t in order if all(remaining[i] > max(1, minimum[i]) for i in coverage[t])]
+        if not usable:
+            break
+        frame = max(usable, key=lambda t: len(coverage[t]-covered))
+        held.append(frame)
+        order.remove(frame)
+        covered.update(coverage[frame])
+        remaining.subtract(coverage[frame])
+    return held
+
+
+def refine(entity, arrays, evidence, retained=()):
     names = [part["id"] for part in entity["parts"]]
+
+    evidence = [*evidence, *retained]
+    new = np.arange(len(evidence)) < len(evidence)-len(retained)
     members = np.array([names.index(row["member"]) for row in evidence])
     frames = np.array([row["frame"] for row in evidence])
     h, w = arrays["depth"].shape[1:]
-    test = np.isin(frames, np.unique(frames)[1::3])
+    held = holdout_frames(frames[new], members[new])
+    test = new & np.isin(frames, held)
+    train = ~np.isin(frames, held)
     summary = {name: dict(
         axis_frames=sorted({r["frame"] for r in evidence if r["member"] == name}),
         top_frames=sorted({r["frame"] for r in evidence if r["member"] == name and "top" in r}),
@@ -56,18 +81,18 @@ def refine(entity, arrays, evidence):
         landmark_frames=sorted({r["frame"] for r in evidence if r["member"] == name and "landmark" in r}),
     ) for name in names}
     report = dict(applied=False, members=summary, held_out_frames=np.unique(frames[test]).tolist())
-    if len(np.unique(frames[~test])) < 2 or len(np.unique(members[~test])) < 2 or len(np.unique(members[test])) < 2:
+    if len(np.unique(frames[train & new])) < 2 or len(np.unique(members[train & new])) < 2 or len(np.unique(members[test])) < 2:
         return entity, dict(report, reason="insufficient_independent_views")
     # Unchecked identities only receive the shared transformation. Individual
     # offsets require their own train and held-out evidence.
-    training = Counter(members[~test])
+    training = Counter(members[train & new])
     checked_offsets = sorted({i for i in members[test] if training[i] >= 2})
     offsets_index = {i: j for j, i in enumerate(checked_offsets)}
     root = np.asarray(entity["entity_to_world"][0])
     parts = np.array([p["canonical_to_entity"] for p in entity["parts"]])
     span = np.ptp(parts[:, 0, 3])
     height = np.median(parts[:, 1, 1])
-    if span <= 0 or height <= 0 or not np.allclose(parts[:, :3, 1] @ [1, 0, 1], 0, atol=1e-7):
+    if span <= 0 or height <= 0 or not np.allclose(parts[:, [0,2], 1], 0, atol=1e-7):
         return entity, dict(report, reason="not_an_upright_row")
     spacing = span/max(1, len(parts)-1)
     frame_projection = arrays["K"][frames] @ np.linalg.inv(arrays["c2w"][frames])[:, :3]
@@ -82,7 +107,7 @@ def refine(entity, arrays, evidence):
         fields[field] = mask, points
     landmark_members = {}
     for i, row in enumerate(evidence):
-        if "landmark" in row and not test[i]:
+        if "landmark" in row and train[i]:
             landmark_members.setdefault(row["landmark"]["name"], set()).add(int(members[i]))
     landmarks = [key for key, ids in sorted(landmark_members.items()) if len(ids) >= 2]
     landmark_ids = np.array([landmarks.index(row["landmark"]["name"])
@@ -123,10 +148,17 @@ def refine(entity, arrays, evidence):
     # row topology. They are separate from source evidence and its validation.
     prior = np.r_[[.008,.006,.016,.006,.006,.006],
                   np.full(len(checked_offsets), .008), np.full(len(landmarks), .003)]
+    original_anchor_errors = np.sqrt(np.mean(discrepancy(initial)**2, axis=1))
+    anchor_train = ~new & train
+    anchor_limit = original_anchor_errors + np.maximum(1., .10*original_anchor_errors)
     def objective(value):
         _, _, matrices = decode(value)
         spacing_error = np.maximum(.2-np.diff(matrices[:, 0, 3])/spacing, 0)
-        return np.r_[discrepancy(value)[~test].ravel()/max(h,w), prior*value, .06*spacing_error]
+        errors = discrepancy(value)
+        anchor_error = np.sqrt(np.mean(errors[anchor_train]**2, axis=1))
+        anchor_excess = np.maximum(anchor_error-anchor_limit[anchor_train], 0)
+        return np.r_[errors[train & new].ravel()/max(h,w),
+                     5.*anchor_excess/max(h,w), prior*value, .06*spacing_error]
     bounds = np.r_[[1.5, 1.5, 1.5, .9, .7, .7], np.full(len(checked_offsets), .65),
                    np.full(len(landmarks), .48)]
     result = least_squares(objective, initial, bounds=(-bounds, bounds), loss="soft_l1", f_scale=.008, max_nfev=90)
@@ -134,13 +166,27 @@ def refine(entity, arrays, evidence):
     # candidate is not penalized for having no landmark parameter.
     initial[x_offsets:] = result.x[x_offsets:]
     before = measure(discrepancy(initial), test, members, names)
-    after = measure(discrepancy(result.x), test, members, names)
+    anchors_before = measure(discrepancy(initial), ~new, members, names)
+    # Sparse new marks on one side must not pull previously witnessed ends off
+    # their source pixels. Backtrack the geometry step under the same check.
+    value = result.x.copy()
+    anchors_after = {}
+    for fraction in (1., .75, .5, .25, .125, 0.):
+        value[:x_offsets] = fraction * result.x[:x_offsets]
+        anchors_after = measure(discrepancy(value), ~new, members, names)
+        if all(anchors_after[key] <= error + max(1.5, error*.15)
+               for key,error in anchors_before.items()):
+            break
+    after = measure(discrepancy(value), test, members, names)
+    report.update(retained_before_px=anchors_before, retained_after_px=anchors_after,
+                  geometry_step_fraction=fraction)
     report.update(before_px=before, after_px=after, shared_landmarks=landmarks)
     if not before or np.mean(list(after.values())) + .5 >= np.mean(list(before.values())):
-        return entity, dict(report, reason="held_out_error_did_not_improve")
+        reason = "prior_member_evidence_conflict" if not fraction else "held_out_error_did_not_improve"
+        return entity, dict(report, reason=reason)
     if any(after[key] > value + max(1.5, value*.2) for key, value in before.items()):
         return entity, dict(report, reason="held_out_member_regressed")
-    rotation, center, matrices = decode(result.x)
+    rotation, center, matrices = decode(value)
     if np.any(np.diff(matrices[:, 0, 3]) <= .18*spacing):
         return entity, dict(report, reason="member_order_conflict")
     replacement = deepcopy(entity)

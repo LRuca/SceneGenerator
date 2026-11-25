@@ -64,6 +64,23 @@ class MemberEvidenceTests(unittest.TestCase):
         self.assertFalse(report["applied"])
         self.assertIn(report["reason"], ("held_out_error_did_not_improve", "held_out_member_regressed"))
 
+    def test_shared_fit_preserves_previously_observed_ends(self):
+        entity, arrays, evidence = row_scene()
+        root = np.asarray(entity["entity_to_world"][0])
+        part = np.asarray(entity["parts"][-1]["canonical_to_entity"])
+        h,w = arrays["depth"].shape[1:]
+        retained = []
+        for t in (0,2,5):
+            transform = arrays["K"][t] @ (np.linalg.inv(arrays["c2w"][t]) @ root @ part)[:3]
+            projected = np.array([[0,.5,0,1], [0,-.5,0,1]]) @ transform.T
+            ends = ((projected[:,:2]/projected[:,2:]+.5)/[w,h]).tolist()
+            retained.append(dict(frame=t, member="post_3", axis=ends, top=ends[0], bottom=ends[1],
+                                 evidence="physical ends from earlier view"))
+        _, report = refine(entity, arrays, evidence[:-6], retained)
+        self.assertIn("post_3", report["retained_before_px"])
+        self.assertLessEqual(report["retained_after_px"]["post_3"], 1.5)
+        self.assertEqual(len(report["before_px"]), 3)
+
     def test_view_choice_favors_unanchored_member(self):
         frames = {}
         for t in range(5):

@@ -294,8 +294,19 @@ def inspect(run, compiled, out):
         if evidence:
             from scene_baseline.member_geometry import validate_members
 
+            retained = []
+            for frame, rows in tracks[eid].items():
+                for row in rows:
+                    witness = row.get("observed_ends")
+                    if witness:
+                        retained.append(dict(frame=int(frame), member=row["id"], axis=[witness["top"], witness["bottom"]],
+                                             **witness))
+            if retained:
+                spec["retained_member_evidence"] = retained
+
             spec["member_evidence"] = evidence
             validate_members(spec, n)
+            validate_members(spec, n, "retained_member_evidence")
             report["accepted"][eid] = [{k: v for k,v in row.items() if k != "evidence"} for row in evidence]
     if report["accepted"]:
         report["status"] = "supplemented"

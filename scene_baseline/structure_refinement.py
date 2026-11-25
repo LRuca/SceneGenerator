@@ -126,6 +126,7 @@ def validate(doc, geometry, source_video, shape, entity_ids):
         if 'member_evidence' in spec:
             from .member_geometry import validate_members
             validate_members(spec, n)
+            validate_members(spec, n, 'retained_member_evidence')
         for ratio in spec.get('dimension_ratios', []):
             axes=ratio.get('axes', [])
             if len(axes)!=2 or any(type(v) is not int or v not in (0,1,2) for v in axes) or axes[0]==axes[1] or not np.isfinite(ratio.get('ratio',0)) or ratio.get('ratio',0)<=0 or not ratio.get('evidence'):
@@ -793,7 +794,8 @@ def refine(scene_path, hypothesis_path, source_video, out):
                                           **spec['depth_anchor'])
         if spec.get('member_evidence'):
             from .member_geometry import refine as refine_members
-            fitted, report['member_geometry'] = refine_members(fitted, a, spec['member_evidence'])
+            fitted, report['member_geometry'] = refine_members(
+                fitted, a, spec['member_evidence'], spec.get('retained_member_evidence', []))
             fitted['initialization']['source_member_geometry'] = report['member_geometry']['applied']
         replacements[eid] = fitted
         shape_reports.append(report)
