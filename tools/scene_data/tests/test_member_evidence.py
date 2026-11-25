@@ -5,6 +5,7 @@ from scipy.spatial.transform import Rotation
 
 from scene_baseline.member_geometry import refine, validate_members
 from tools.scene_data.inspect_members import choose_views, normalize
+from tools.scene_data.refit_repeated_parts import changed_bindings
 
 
 def row_scene():
@@ -80,6 +81,12 @@ class MemberEvidenceTests(unittest.TestCase):
         self.assertIn("post_3", report["retained_before_px"])
         self.assertLessEqual(report["retained_after_px"]["post_3"], 1.5)
         self.assertEqual(len(report["before_px"]), 3)
+
+    def test_binding_gate_preserves_prior_assignments(self):
+        previous = {"track_1": "part_1", "track_2": "part_2", "track_3": "part_3"}
+        reassigned = {"track_1": "part_1", "track_2": "part_4", "track_4": "part_2"}
+        self.assertEqual(changed_bindings(previous, reassigned), {"track_2": "part_2", "track_3": "part_3"})
+        self.assertEqual(changed_bindings(previous, dict(previous, track_4="part_4")), {})
 
     def test_view_choice_favors_unanchored_member(self):
         frames = {}

@@ -165,15 +165,17 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         from scene_baseline.arc_box import fit_scene
         structural = fit_scene(structural, joint_bends, out/'initial_bend', initialize_only=True)
     local_variant = None
-    if interaction_hypotheses and spatial.get('repeated_member_tracks'):
+    tracks = spatial.get('repeated_member_tracks', {})
+    member_specs = [spec for spec in structure.get('shapes', []) if spec.get('member_evidence')] if structure_hypotheses else []
+    if tracks and (interaction_hypotheses or member_specs):
+        from tools.scene_data.refit_repeated_parts import refine_scene
+        fitted_structure, _, arrays = load_scene(structural)
+        structural, fitted_structure = refine_scene(
+            structural, fitted_structure, arrays, tracks, out/'member_refit', member_specs=member_specs)
+    if interaction_hypotheses and tracks:
         from tools.scene_data.bind_scene_parts import bind_interactions, bind_members
         from scene_baseline.passage_events import observed_events
-        fitted_structure, _, arrays = load_scene(structural)
-        from tools.scene_data.refit_repeated_parts import refine_scene
-        structural, fitted_structure = refine_scene(
-            structural, fitted_structure, arrays, spatial['repeated_member_tracks'], out/'member_refit')
         document = json.loads(saved_interactions.read_text(encoding="utf-8"))
-        tracks = spatial['repeated_member_tracks']
         bindings = bind_members(fitted_structure, arrays, tracks)
         bound, mapping = bind_interactions(document, fitted_structure, arrays, tracks, bindings=bindings)
         write(out/'part_binding.json', mapping)

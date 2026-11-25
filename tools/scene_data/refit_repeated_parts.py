@@ -122,12 +122,15 @@ def refine_endpoints(entity, arrays, frames, mapping):
     return result, reports
 
 
-def refine_scene(path, scene, arrays, tracks, out):
+def changed_bindings(before, after):
+    return {source: fitted for source, fitted in before.items() if after.get(source) != fitted}
+
+
+def refine_scene(path, scene, arrays, tracks, out, member_specs=()):
     updated = dict(scene, entities=[])
     reports = []
     for entity in scene["entities"]:
-        if (entity["id"] in tracks and entity["motion"] == "static"
-                and not entity["initialization"].get("source_member_geometry")):
+        if entity["id"] in tracks and entity["motion"] == "static":
             entity, report = refine_members(entity, arrays, tracks[entity["id"]])
             if report:
                 reports.append(report)
@@ -138,12 +141,49 @@ def refine_scene(path, scene, arrays, tracks, out):
         mapping, _ = bind_members(updated, arrays, tracks)
         for i, entity in enumerate(updated["entities"]):
             eid = entity["id"]
-            if eid in mapping and not entity["initialization"].get("source_member_geometry"):
+            if eid in mapping:
                 updated["entities"][i], ends[eid] = refine_endpoints(entity, arrays, tracks[eid], mapping[eid])
+    evidence_reports = {}
+    if member_specs:
+        from scene_baseline.member_geometry import refine as fit_member_geometry
+        from tools.scene_data.bind_scene_parts import bind_members
+
+        specs = {spec["entity"]: spec for spec in member_specs}
+        for i, entity in enumerate(updated["entities"]):
+            eid = entity["id"]
+            if eid not in tracks or eid not in specs or entity["motion"] != "static":
+                continue
+            scope = {eid: tracks[eid]}
+            baseline, _ = bind_members(dict(entities=[entity]), arrays, scope)
+            bound = baseline[eid]
+            if not bound:
+                evidence_reports[eid] = dict(applied=False, reason="no_bound_source_members")
+                continue
+            def remap(rows):
+                return [dict(row, member=bound[row["member"]]) for row in rows if row["member"] in bound]
+            spec = specs[eid]
+            evidence = remap(spec["member_evidence"])
+            if not evidence:
+                evidence_reports[eid] = dict(applied=False, reason="new_evidence_for_unbound_members")
+                continue
+            candidate, diagnostic = fit_member_geometry(
+                entity, arrays, evidence, remap(spec.get("retained_member_evidence", [])))
+            evidence_reports[eid] = diagnostic
+            if not diagnostic["applied"]:
+                continue
+            rebound, _ = bind_members(dict(entities=[candidate]), arrays, scope)
+            changes = changed_bindings(bound, rebound[eid])
+            if changes:
+                diagnostic.update(applied=False, reason="source_member_bindings_regressed",
+                                  affected_bindings=changes)
+            else:
+                updated["entities"][i] = candidate
     folder = new_run(out)
     write_json(folder/"report.json", dict(input_scene=reference(path), repeated_members=reports,
-                                          physical_endpoints=ends))
-    if any(row["applied"] for row in reports) or any(row["applied"] for rows in ends.values() for row in rows):
+                                          physical_endpoints=ends, source_member_geometry=evidence_reports))
+    if (any(row["applied"] for row in reports)
+            or any(row["applied"] for rows in ends.values() for row in rows)
+            or any(row["applied"] for row in evidence_reports.values())):
         write_json(folder/"scene.json", updated)
         return folder/"scene.json", updated
     return path, scene

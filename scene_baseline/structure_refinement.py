@@ -792,11 +792,6 @@ def refine(scene_path, hypothesis_path, source_video, out):
         if 'depth_anchor' in spec:
             report['depth_anchor'] = dict(kind='shared_scale_depth' if depth_gauge else 'source_point_camera_depth',
                                           **spec['depth_anchor'])
-        if spec.get('member_evidence'):
-            from .member_geometry import refine as refine_members
-            fitted, report['member_geometry'] = refine_members(
-                fitted, a, spec['member_evidence'], spec.get('retained_member_evidence', []))
-            fitted['initialization']['source_member_geometry'] = report['member_geometry']['applied']
         replacements[eid] = fitted
         shape_reports.append(report)
     scene['entities']=[replacements.pop(e['id'],e) for e in scene['entities']]+layouts+list(replacements.values())
