@@ -29,3 +29,14 @@ class ObservationRecoveryTests(unittest.TestCase):
         with patch.object(run_auto, "read_json", return_value={"policy": "agent", "revision_parent": parent}):
             command = run_auto.package_command(model)
         self.assertEqual(command[-2:], ["--revision-parent", parent])
+
+
+    def test_annotation_batches_preserve_list_of_candidates(self):
+        from tools.scene_data.annotate import merge_results
+
+        first = dict(entity_id="prop", candidate_id=["a", "b"], image_ids=["f0"], reason="Same prop")
+        later = dict(entity_id="prop", candidate_id=["b", "c"], image_ids=["f1"], reason="Same prop")
+        result = merge_results([dict(selections=[row], observations=[]) for row in (first, later)])
+        selected = result["selections"][0]
+        self.assertEqual(selected["candidate_id"], ["a", "b", "c"])
+        self.assertEqual(selected["image_ids"], ["f0", "f1"])

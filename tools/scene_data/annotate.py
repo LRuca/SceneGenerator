@@ -252,23 +252,27 @@ def image_batches(images, limit=MAX_IMAGES):
 def merge_results(results):
     """Union of per-request answers: selections merged per entity (candidate IDs
     unioned), observations de-duplicated on (entity, part, kind, image)."""
+    def strings(value):
+        if isinstance(value, str):
+            return [value]
+        return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
     selections, observations, seen = {}, [], set()
     for result in results:
         for row in result["selections"]:
-            entity = row.get("entity_id")
-            if entity not in selections:
-                selections[entity] = dict(row)
+            if not isinstance(row, dict) or not isinstance(row.get("entity_id"), str):
                 continue
-            kept = selections[entity]
-            ids = (kept.get("candidate_ids") or ([kept["candidate_id"]] if kept.get("candidate_id") else []))
-            new = row.get("candidate_ids") or ([row["candidate_id"]] if row.get("candidate_id") else [])
-            merged = list(dict.fromkeys(ids + new))
-            if merged:
-                kept["candidate_id"] = kept.get("candidate_id") or merged[0]
-                if len(merged) > 1 or kept.get("candidate_ids"):
-                    kept["candidate_ids"] = merged
-            kept["image_ids"] = list(dict.fromkeys(kept.get("image_ids", []) + row.get("image_ids", [])))
+            entity = row["entity_id"]
+            kept = selections.setdefault(entity, dict(row))
+            old = strings(kept.get("candidate_ids")) or strings(kept.get("candidate_id"))
+            new = strings(row.get("candidate_ids")) or strings(row.get("candidate_id"))
+            merged = list(dict.fromkeys(old + new))
+            kept["candidate_id"] = merged if len(merged) > 1 else merged[0] if merged else None
+            kept["candidate_ids"] = merged
+            kept["image_ids"] = list(dict.fromkeys(strings(kept.get("image_ids")) + strings(row.get("image_ids"))))
         for row in result["observations"]:
+            if not isinstance(row, dict):
+                continue
             key = tuple(str(row.get(k)) for k in ("entity_id", "part_id", "kind", "image_id"))
             if key not in seen:
                 seen.add(key)
