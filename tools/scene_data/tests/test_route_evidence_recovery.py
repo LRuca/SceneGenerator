@@ -1,10 +1,12 @@
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
 from scene_baseline.corridor_retiming import enforce_crossing_windows, ordered_progress
 from tools.scene_data.observed_passages import observed_passages
-from tools.scene_data.route_acceptance import assessment
+from tools.scene_data.route_acceptance import assessment, compare_candidates
 from tools.scene_data.route_evidence import identify_member, verify_axis
 
 
@@ -13,6 +15,23 @@ def quad(x, w=.012):
 
 
 class RouteEvidenceRecovery(unittest.TestCase):
+    def test_failed_routes_prefer_visual_diagnostic_without_overruling_events(self):
+        candidates = {"shared": Path("shared/scene.json"), "local": Path("local/scene.json")}
+        failure = dict(kind="continuous_crop", entity="actor", event=dict(side="left"),
+                       frames=[dict(frame=4, matches=False)])
+        shared = dict(events=[failure], source_occupancy_iou={"actor": .4})
+        local = dict(events=[failure], source_occupancy_iou={"actor": .6})
+        with patch("scene_baseline.event_review.review"), patch(
+                "tools.scene_data.route_acceptance.read_json", side_effect=[shared, local]):
+            chosen, scores = compare_candidates(candidates, [], {})
+        self.assertEqual(chosen, "local")
+        self.assertEqual(scores[chosen]["status"], "event_failed")
+        shared["events"] = []
+        with patch("scene_baseline.event_review.review"), patch(
+                "tools.scene_data.route_acceptance.read_json", side_effect=[shared, local]):
+            chosen, _ = compare_candidates(candidates, [], {})
+        self.assertEqual(chosen, "shared")
+
     def test_color_ridge_requires_visible_pixels_and_consistent_patch(self):
         rgb = np.zeros((100,200,3), np.float32)
         rgb[:,37:44] = .9

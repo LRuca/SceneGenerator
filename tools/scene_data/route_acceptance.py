@@ -72,15 +72,27 @@ def assessment(events):
 
 
 def compare_candidates(candidates, groups, spatial):
-    """Use one common set of source events to score the two resulting geometries."""
+    """Keep required events as the acceptance criterion for each candidate."""
     from scene_baseline.event_review import review
 
     scores = {}
     for name, path in candidates.items():
         audit = path.parent / "selection_events.json"
-        review(path, groups, spatial, audit)
-        result = assessment(read_json(audit)["events"])
+        review(path, groups, spatial, audit, measure_occupancy=True)
+        report = read_json(audit)
+        result = assessment(report["events"])
         scores[name] = dict(result, ranking=[len(result[key]) for key in
-                            ("required_failures", "crossing_failures", "local_failures")])
-    chosen = min(scores, key=lambda name: scores[name]["ranking"])
+                            ("required_failures", "crossing_failures", "local_failures")],
+                            source_occupancy_iou=report["source_occupancy_iou"])
+    eligible = [name for name, score in scores.items() if not score["required_failures"]]
+    if eligible:
+        return min(eligible, key=lambda name: scores[name]["ranking"]), scores
+    # When every candidate already failed, show the diagnostic that best
+    # preserves observed motion. Compare only the shared set of observed actors.
+    common = set.intersection(*(set(score["source_occupancy_iou"]) for score in scores.values()))
+    def diagnostic_rank(name):
+        score = scores[name]
+        occupancy = sum(score["source_occupancy_iou"][eid] for eid in sorted(common))
+        return -occupancy, score["ranking"]
+    chosen = min(scores, key=diagnostic_rank)
     return chosen, scores

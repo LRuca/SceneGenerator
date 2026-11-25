@@ -16,7 +16,7 @@ from .structure_refinement import polygon_mask
 from .visibility_transition import SIDES, interval
 
 
-def review(scene_path, groups, spatial, out, width=160):
+def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False):
     scene, _, bundle = load_scene(scene_path)
     entities = {entity['id']: entity for entity in scene['entities']}
     n, h, w = bundle['depth'].shape
@@ -324,9 +324,26 @@ def review(scene_path, groups, spatial, out, width=160):
 
     candidates = []
     corridors = [row['event'] for row in rows if row['kind'] == 'passage' and row['event'].get('corridor')]
-    if corridors:
+    occupancy = {}
+    if corridors or measure_occupancy:
         bindings = (verify(scene[key]) for key in ('geometry_manifest', 'hypothesis', 'masks_manifest'))
         _, _, _, _, masks, ids = load_observations(*bindings)
+    if measure_occupancy:
+        for eid, masks_by_frame in zip(ids, masks):
+            if eid not in entities or entities[eid]['motion'] == 'static':
+                continue
+            intersection = union = 0
+            for t, mask in enumerate(masks_by_frame):
+                if not mask.any():
+                    continue
+                target = cv2.resize(mask.astype('uint8'), (width, height),
+                                    interpolation=cv2.INTER_NEAREST_EXACT).astype(bool)
+                predicted = visible(t)[eid]
+                intersection += int((target & predicted).sum())
+                union += int((target | predicted).sum())
+            if union:
+                occupancy[eid] = intersection / union
+    if corridors:
         for event in corridors:
             subject, obstacle = event['subject'], event['object']
             if subject not in ids:
@@ -346,4 +363,4 @@ def review(scene_path, groups, spatial, out, width=160):
                     candidates.append(dict(subject=subject, object=obstacle, object_part=name,
                                            source_mask_overlaps=positive))
     write_json(out, dict(scene=reference(scene_path), frames_hw=list(shape), events=rows,
-               candidate_passages=candidates, metrics_role='advisory_only'))
+               candidate_passages=candidates, source_occupancy_iou=occupancy, metrics_role='advisory_only'))
