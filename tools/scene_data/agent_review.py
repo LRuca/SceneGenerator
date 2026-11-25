@@ -123,6 +123,8 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
             path = out/('passage_'+stage)/name
             if path.is_file():
                 evidence['passage_'+stage+'/'+name] = ref(path)
+    for path in sorted((out/'route_candidate_reviews').glob('*/terminal_sweep/report.json')):
+        evidence[str(path.relative_to(out))] = ref(path)
     for path in sorted((out/'scene_views').glob('frame_*.jpg')):
         evidence['scene_views/'+path.name] = ref(path)
     for filename in ('contact.jpg', 'manifest.json', 'views.mp4'):

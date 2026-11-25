@@ -1,7 +1,7 @@
 """Evaluate independently witnessed route events on the actual rendered scene."""
 from collections import defaultdict
 
-from scene_baseline.storage import read_json
+from scene_baseline.storage import read_json, reference
 
 
 def assessment(events):
@@ -71,20 +71,28 @@ def assessment(events):
                 required_failures=required, crossing_failures=crossings, local_failures=local)
 
 
-def compare_candidates(candidates, groups, spatial):
+def compare_candidates(candidates, groups, spatial, *, finite_report=None):
     """Keep required events as the acceptance criterion for each candidate."""
     from scene_baseline.event_review import review
 
+    from tools.scene_data.action_constraints import verify_actions
+
+    ledger = spatial.get("action_ledger", [])
     scores = {}
     for name, path in candidates.items():
         audit = path.parent / "selection_events.json"
         review(path, groups, spatial, audit, measure_occupancy=True)
         report = read_json(audit)
         result = assessment(report["events"])
-        scores[name] = dict(result, ranking=[len(result[key]) for key in
-                            ("required_failures", "crossing_failures", "local_failures")],
+        actions = verify_actions(ledger, report["events"], finite_report or {})
+        required_actions = {row["id"]: row["status"] for row in actions if row["required"]}
+        metrics = [len(result[key]) for key in ("required_failures", "crossing_failures", "local_failures")]
+        scores[name] = dict(result, required_actions=required_actions, ranking=metrics,
                             source_occupancy_iou=report["source_occupancy_iou"])
-    eligible = [name for name, score in scores.items() if not score["required_failures"]]
+        if path.is_file():
+            scores[name]["scene"] = reference(path)
+    eligible = [name for name, score in scores.items() if not score["required_failures"]
+                and all(status == "verified" for status in score["required_actions"].values())]
     if eligible:
         return min(eligible, key=lambda name: scores[name]["ranking"]), scores
     # When every candidate already failed, show the diagnostic that best

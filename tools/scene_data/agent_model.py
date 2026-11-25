@@ -141,6 +141,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     visible_dir = out/'fit_before_bend' if has_bend else pose_dir
     fit_dir = out/'fit_before_visibility' if refine_boundaries else visible_dir
     retiming_report = None
+    selected_visibility = None
     coarse = out/'occupancy_fit' if interaction_hypotheses or structure_hypotheses else fit_dir
     def fit_occupancy():
         if selected:
@@ -286,10 +287,24 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
                        or row.get('surface_witnesses')
                        for row in timing['entities'].values()):
                     candidates['shared_before_retiming'] = fitted_scene
-                selected_route, scores = compare_candidates(candidates, common, spatial)
+                from scene_baseline.terminal_sweep import refine as refine_terminal
+                from scene_baseline.visibility_transition import refine as refine_visibility
+                finalized = {}
+                for name, candidate in candidates.items():
+                    stage = out/'route_candidate_reviews'/name
+                    if name != 'local':
+                        candidate = refine_terminal(candidate, common, spatial, stage/'terminal_sweep')
+                    if refine_boundaries:
+                        visibility = stage/'visibility'
+                        refine_visibility(candidate, spatial, visibility, scan_masks=True)
+                        candidate = visibility/'scene.json'
+                    finalized[name] = candidate
+                selected_route, scores = compare_candidates(finalized, common, spatial, finite_report=finite_report)
                 write(out/'route_selection.json', dict(selected=selected_route, candidates=scores))
                 pre_interaction_dir.mkdir()
-                copyfile(candidates[selected_route], pre_interaction_dir/'scene.json')
+                copyfile(finalized[selected_route], pre_interaction_dir/'scene.json')
+                if refine_boundaries:
+                    selected_visibility = finalized[selected_route].parent
                 retiming_report = None
                 fit_dir = pre_interaction_dir
                 report_dir = local_fit if selected_route == 'local' else out/'interaction_fit'
@@ -305,10 +320,16 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if refine_boundaries:
         from scene_baseline.visibility_transition import refine as refine_visibility
         visibility_input = retiming_report.with_name('scene.json') if retiming_report else fit_dir/'scene.json'
-        if has_corridor:
-            from scene_baseline.terminal_sweep import refine as refine_terminal
-            visibility_input = refine_terminal(visibility_input, groups, spatial, out/'terminal_sweep')
-        refine_visibility(visibility_input, spatial, visible_dir, scan_masks=True)
+        if selected_visibility:
+            from shutil import copyfile
+            visible_dir.mkdir(exist_ok=True)
+            for name in ('scene.json', 'visibility_report.json'):
+                copyfile(selected_visibility/name, visible_dir/name)
+        else:
+            if has_corridor:
+                from scene_baseline.terminal_sweep import refine as refine_terminal
+                visibility_input = refine_terminal(visibility_input, groups, spatial, out/'terminal_sweep')
+            refine_visibility(visibility_input, spatial, visible_dir, scan_masks=True)
         result['visibility_policy'] = 'source_bound_local_geometry_transitions'
     if has_bend:
         from shutil import copyfile
