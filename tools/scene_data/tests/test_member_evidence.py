@@ -5,7 +5,7 @@ from scipy.spatial.transform import Rotation
 
 from scene_baseline.member_geometry import consistent_axes, match_inventory, refine, validate_members
 from tools.scene_data.inspect_members import choose_views, normalize
-from tools.scene_data.refit_repeated_parts import changed_bindings
+from tools.scene_data.refit_repeated_parts import changed_bindings, corroborated_member_marks
 
 
 def row_scene():
@@ -177,6 +177,16 @@ class MemberEvidenceTests(unittest.TestCase):
                         if r["frame"] == 0 else r for r in tracks]
         _, report = match_inventory(entity, arrays, inconsistent)
         self.assertTrue(all(row["status"] != "matched_by_complete_view_order" for row in report.values()))
+
+    def test_inventory_keeps_only_local_marks_on_the_same_shaft(self):
+        inventory = [dict(member="first", frame=t, axis=[[.2, .1], [.22, .8]]) for t in (1, 2)]
+        good = dict(member="first", frame=1, axis=[[.201, .15], [.221, .75]],
+                    landmark=dict(name="seam", point=[.21, .5]), bottom=[.34, .81])
+        competing = dict(good, frame=2, axis=[[.28, .15], [.3, .75]])
+        merged = corroborated_member_marks(inventory, [good, competing], (180, 320))
+        self.assertEqual(merged[0]["landmark"], good["landmark"])
+        self.assertNotIn("bottom", merged[0])
+        self.assertEqual(merged[1], inventory[1])
 
     def test_view_choice_favors_unanchored_member(self):
         frames = {}

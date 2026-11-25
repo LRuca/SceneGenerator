@@ -146,6 +146,42 @@ def changed_bindings(before, after):
     return {source: fitted for source, fitted in before.items() if source in after and after[source] != fitted}
 
 
+def corroborated_member_marks(inventory, guided, shape):
+    """Keep local features when they agree with the independently found shaft."""
+    height, width = shape
+    scale = np.array([width, height])
+    local = {(row["member"], row["frame"]): row for row in guided}
+    combined = []
+    for row in inventory:
+        extra = local.get((row["member"], row["frame"]))
+        if extra is None:
+            combined.append(row)
+            continue
+        first, second = (np.asarray(mark["axis"])*scale for mark in (row, extra))
+        lo = max(first[0, 1], second[0, 1])
+        hi = min(first[1, 1], second[1, 1])
+        if hi-lo < max(4., .025*height):
+            combined.append(row)
+            continue
+        sample = np.array([lo, hi])
+        first_x = np.interp(sample, first[:, 1], first[:, 0])
+        second_x = np.interp(sample, second[:, 1], second[:, 0])
+        tolerance = max(3., .006*width)
+        if np.max(abs(first_x-second_x)) > tolerance:
+            combined.append(row)
+            continue
+        marks = {}
+        direction = first[1]-first[0]
+        normal = np.array([-direction[1], direction[0]])/np.linalg.norm(direction)
+        for key in ("top", "bottom", "landmark"):
+            if key not in row and key in extra:
+                point = extra[key]["point"] if key == "landmark" else extra[key]
+                if abs((np.asarray(point)*scale-first[0])@normal) <= tolerance:
+                    marks[key] = extra[key]
+        combined.append(dict(row, **marks))
+    return combined
+
+
 def refine_scene(path, scene, arrays, tracks, out, member_specs=()):
     updated = dict(scene, entities=[])
     reports = []
@@ -200,8 +236,10 @@ def refine_scene(path, scene, arrays, tracks, out, member_specs=()):
             guided = spec.get("member_evidence", [])
             independent, inventory_report = match_inventory(entity, arrays, spec.get("member_inventory", []))
             witnessed = {row["member"] for row in independent}
+            local = remap(guided)
+            independent = corroborated_member_marks(independent, local, arrays["depth"].shape[1:])
             evidence = [*independent, *consistent_axes(
-                entity, arrays, [row for row in remap(guided) if row["member"] not in witnessed])]
+                entity, arrays, [row for row in local if row["member"] not in witnessed])]
             retained = consistent_axes(entity, arrays, remap(spec.get("retained_member_evidence", [])))
             source_ids = {target: source for source, target in bound.items()}
             checked_specs[eid] = dict(spec, member_evidence=[
