@@ -166,7 +166,7 @@ def interval(mask, axis):
     return (int(coordinates.min()), int(coordinates.max())+1) if coordinates.size else None
 
 
-def match_scores(depth, blocker, shifts, axis, side, target, edge, pad, partial=False):
+def match_scores(depth, blocker, shifts, axis, side, target, edge, pad, partial=False, *, cross_target=None):
     """Score translated image support against the selected physical boundary."""
     h, w = blocker.shape
     size = (w, h)[axis]
@@ -196,6 +196,10 @@ def match_scores(depth, blocker, shifts, axis, side, target, edge, pad, partial=
             error = 3
         else:
             error = sum(abs(a-b) for a,b in zip(extent,target))/width
+            if cross_target is not None:
+                transverse = interval(visible, 1-axis)
+                target_size = max(3., cross_target[1]-cross_target[0])
+                error += .65*sum(abs(a-b) for a,b in zip(transverse,cross_target))/target_size
             if partial:
                 fraction = min(.8, (target[1]-target[0])/width)
                 error += 2*abs(visible.sum()/total-fraction)
@@ -259,15 +263,20 @@ def fit_boundary(scene, entity, event, name, a, intrinsics, h, w, *, reserved_fr
         camera = a['c2w'][frame]
         own = scene_parts(dict(entities=[proxy]), int(frame))
         depth, _ = render_parts(own, extended[frame], camera, h+2*pad, w+2*pad)
-        blocker, _ = render_parts(scene_parts(dict(entities=blockers), int(frame)),
-                                  intrinsics[frame], camera, h, w)
+        box = sample['visible_box']
+        # A source-positive fragment must remain visible against every scene
+        # part. A hidden key may only be justified by its source witnesses.
+        foreground_parts = (scene_parts(dict(entities=blockers), int(frame)) if box is None else
+                            [part for part in scene_parts(scene, int(frame)) if part['entity_id'] != entity['id']])
+        blocker, _ = render_parts(foreground_parts, intrinsics[frame], camera, h, w)
         z = (baseline[frame,:3,3]-camera[:3,3])@camera[:3,2]
         if not np.isfinite(depth).any() or z <= 0 or (not edge and not np.isfinite(blocker).any()):
             return dict(status='boundary_geometry_outside_fitting_view')
-        box = sample['visible_box']
         target = None if box is None else (box[axis]*size, box[axis+2]*size)
+        cross_size = (w,h)[1-axis]
+        cross_target = None if box is None else (box[1-axis]*cross_size, box[3-axis]*cross_size)
         score = match_scores(depth, blocker, shifts, axis, side, target, edge, pad,
-                             sample.get('partial', False))
+                             sample.get('partial', False), cross_target=cross_target)
         if target is None and not edge:
             # Prefer the declared side if the blocker covers many possible poses.
             limit = interval(np.isfinite(blocker), axis)[0 if side < 0 else 1]

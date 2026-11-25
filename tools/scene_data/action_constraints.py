@@ -91,6 +91,19 @@ def build_ledger(actions, phases, spatial, finite, missing):
                     if identifier not in crop.get("action_ids", []):
                         crop.setdefault("action_ids", []).append(identifier)
                     record("projection", "crop", dict(frames=crop["frames"], side=crop["side"]))
+            for gap in entity.get("unseen_intervals", ()):
+                for transition in ("disappearance", "reappearance"):
+                    event = gap.get(transition)
+                    if not event or not event.get("samples"):
+                        continue
+                    frames = [row["frame"] for row in event["samples"]]
+                    references = (event.get("occluders") or [event.get("occluder")])
+                    if any(covers(action, entity["id"], reference, frames, "projection") for reference in references):
+                        if identifier not in event.get("action_ids", []):
+                            event.setdefault("action_ids", []).append(identifier)
+                        record("projection", transition, dict(frames=[min(frames), max(frames)],
+                                                              occluders=[ref for ref in references if ref]))
+
         if identifier in finite:
             for kind in set(action["predicates"]) & {"finite_crossing", "clearance", "order"}:
                 record(kind, "pending_geometry", dict(
@@ -125,13 +138,28 @@ def verify_actions(ledger, events, finite_report):
             if kind == "projection":
                 # Rebind older compilations to the source crop events that
                 # actually reached the renderer, using the predicate's reference.
-                crops = [row for row in events if row["kind"] == "continuous_crop"
-                         and covers(action, row["entity"], None, row["event"]["frames"], kind)]
-                if crops:
-                    item["constraints"] = ["crop"]*len(crops)
-                    item["source"] = [dict(frames=row["event"]["frames"], side=row["event"]["side"]) for row in crops]
+                projections = []
+                for row in events:
+                    event = row["event"]
+                    if row["kind"] == "continuous_crop" and covers(
+                            action, row["entity"], None, event["frames"], kind):
+                        projections.append((row, "crop", dict(frames=event["frames"], side=event["side"])))
+                    elif row["kind"] in ("disappearance", "reappearance") and row["frames"]:
+                        frames = [sample["frame"] for sample in row["frames"]]
+                        references = event.get("occluders") or [event.get("occluder")]
+                        if any(covers(action, row["entity"], ref, frames, kind) for ref in references):
+                            projections.append((row, row["kind"], dict(
+                                frames=[min(frames), max(frames)], occluders=[ref for ref in references if ref])))
+                if projections:
+                    bound = {kind for _, kind, _ in projections}
+                    links = [(key, source) for key, source in zip(item["constraints"], item.get("source", []))
+                             if key not in bound]
+                    links.extend((key, source) for _, key, source in projections)
+                    item["constraints"] = [key for key, _ in links]
+                    item["source"] = [source for _, source in links]
                     item.pop("reason", None)
-                    checks.extend(sample["matches"] for row in crops for sample in row["frames"])
+                    checks.extend(sample["matches"] for row, _, _ in projections
+                                  for sample in row["frames"] if "matches" in sample)
             for row in rows_for_action:
                 event = row["event"]
                 if kind == "depth_order" and row["kind"] in ("occludes", "in_front_of"):

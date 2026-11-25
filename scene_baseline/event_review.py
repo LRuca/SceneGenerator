@@ -16,6 +16,21 @@ from .structure_refinement import polygon_mask
 from .visibility_transition import SIDES, interval
 
 
+def visible_box_match(mask, source_box):
+    """Validate the position and extent of a source-visible fragment."""
+    pixels = np.argwhere(mask)
+    if source_box is None:
+        return not len(pixels)
+    if not len(pixels):
+        return False
+    h, w = mask.shape
+    dimensions = np.array([w,h])
+    lo, hi = pixels[:, ::-1].min(axis=0), pixels[:, ::-1].max(axis=0)+1
+    source = np.asarray(source_box).reshape(2,2)*dimensions
+    tolerance = np.maximum(2., .2*(source[1]-source[0]))
+    return bool(np.all(abs(np.array([lo,hi])-source) <= tolerance))
+
+
 def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False):
     scene, _, bundle = load_scene(scene_path)
     entities = {entity['id']: entity for entity in scene['entities']}
@@ -324,14 +339,27 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
                     limits = interval(mask, axis)
                     source = item['visible_box']
                     sample = dict(frame=t, source_box=source, visible_pixels=int(mask.sum()))
+                    matches = visible_box_match(mask, source)
                     if event['cause'] == 'frame_edge':
-                        sample['edge_distance_pixels'] = (None if limits is None else
-                            int(limits[0] if side < 0 else extent-limits[1]))
+                        distance = None if limits is None else int(limits[0] if side < 0 else extent-limits[1])
+                        sample['edge_distance_pixels'] = distance
+                        if item.get('partial'):
+                            matches = matches and distance is not None and distance <= 2
                     else:
-                        blocker = np.isfinite(depth(t, parts(t, event['occluder'])))
-                        blocked_edge = interval(blocker, axis)
-                        sample['occluder_axis_interval'] = blocked_edge
+                        occluders = event.get('occluders') or [event['occluder']]
+                        front = depth(t, [part for name in occluders for part in parts(t, name)])
+                        blocker = np.isfinite(front)
+                        sample['occluder_axis_interval'] = interval(blocker, axis)
                         sample['proxy_visible_axis_interval'] = limits
+                        if source is None:
+                            body = depth(t, parts(t, eid))
+                            projected = np.isfinite(body)
+                            supported_cover = projected & (front < body)
+                            sample['supported_cover_pixels'] = int(supported_cover.sum())
+                            sample['amodal_pixels'] = int(projected.sum())
+                            # Invisible evidence alone does not establish the 3D pose.
+                            matches = matches and bool(projected.any() and supported_cover.sum() == projected.sum())
+                    sample['matches'] = matches
                     samples.append(sample)
                 rows.append(dict(kind=name, entity=eid, event=event, frames=samples))
 

@@ -16,6 +16,37 @@ def named_action(predicates):
 
 
 class ActionConstraintTests(unittest.TestCase):
+    def test_projection_binds_witnessed_disappearance_and_reappearance(self):
+        action = dict(id="action", subject="actor", reference="screen", frames=[1,5],
+                      predicates=["projection"], predicate_references={"projection": "screen"}, required=True)
+        exit_event = dict(cause="occluder", occluder="screen", samples=[{"frame": 1},{"frame": 2}])
+        entry_event = dict(cause="occluder", occluder="screen", samples=[{"frame": 4},{"frame": 5}])
+        entity = dict(id="actor", unseen_intervals=[dict(disappearance=exit_event,reappearance=entry_event)])
+        ledger = build_ledger([action], [], [entity], {}, {})
+        self.assertEqual(exit_event["action_ids"], ["action"])
+        self.assertEqual(ledger[0]["coverage"]["projection"]["constraints"], ["disappearance","reappearance"])
+        pre = dict(kind="disappearance", entity="actor", event=exit_event,
+                   frames=[dict(frame=1,matches=True),dict(frame=2,matches=True)])
+        post = dict(kind="reappearance", entity="actor", event=entry_event,
+                    frames=[dict(frame=4,matches=True),dict(frame=5,matches=False)])
+        self.assertEqual(verify_actions(ledger,[pre,post],{})[0]["status"], "failed")
+        post["frames"][1]["matches"] = True
+        self.assertEqual(verify_actions(ledger,[pre,post],{})[0]["status"], "verified")
+
+    def test_transition_audit_detects_premature_visibility_and_overexposure(self):
+        import numpy as np
+        from scene_baseline.event_review import visible_box_match
+
+        observed = [.2,.3,.27,.6]
+        mask = np.zeros((80,100),bool)
+        self.assertTrue(visible_box_match(mask,None))
+        self.assertFalse(visible_box_match(mask,observed))
+        mask[24:48,20:27] = True
+        self.assertTrue(visible_box_match(mask,observed))
+        self.assertFalse(visible_box_match(mask,None))
+        mask[10:24,20:27] = True
+        self.assertFalse(visible_box_match(mask,observed))
+
     def test_actions_are_open_and_uncompiled_conditions_are_reported(self):
         action = named_action(["finite_crossing","contact"])
         action["description"] = "Balances then swings over a gap"
