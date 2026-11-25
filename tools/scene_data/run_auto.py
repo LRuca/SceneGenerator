@@ -141,6 +141,21 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
                     annotations_path, "--plan", plan_dir / "plan.json", "--dispatch", dispatch_path,
                     "--recipe", model / "recipe.json", "--out", compiled, *inherit)
         report = read_json(compiled / "report.json")
+    from tools.scene_data.inspect_terrain import missing_supports
+    support_inspection = None
+    if missing_supports(plan, report["layout"]):
+        inspection = out / f"support_inspection_r{r}"
+        auto.module(f"support_inspection_r{r}", "inspect_terrain", "--source-run", run,
+                    "--compiled", compiled, "--out", inspection, "--plan", plan_dir / "plan.json",
+                    "--annotations", annotations_path)
+        support_inspection = auto.count(f"support_inspection_r{r}", inspection / "report.json")["status"]
+        if support_inspection == "supplemented":
+            annotations_path = inspection / "annotations.json"
+            compiled = out / f"compile_r{r}_support_refill"
+            auto.module(f"compile_r{r}_support_refill", "compile_hypotheses", "--source-run", run,
+                        "--annotations", annotations_path, "--plan", plan_dir / "plan.json",
+                        "--dispatch", dispatch_path, "--recipe", model / "recipe.json", "--out", compiled, *inherit)
+            report = read_json(compiled / "report.json")
     from tools.scene_data.action_constraints import refill_needed
     if refill_needed(report.get("action_coverage", [])):
         dispatch_dir = out / f"dispatch_r{r}_action_refill"
@@ -217,7 +232,8 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
                 sparse_keys={e: v.get("sparse_keys") for e, v in report["entities"].items() if v.get("sparse_keys")},
                 complete_frames={e: len(v["complete_frames"]) for e, v in report["entities"].items()
                                  if "complete_frames" in v},
-                refill=refill, member_inspection=member_inspection, terrain_inspection=terrain_inspection, compile=str(compiled),
+                refill=refill, member_inspection=member_inspection, support_inspection=support_inspection,
+                terrain_inspection=terrain_inspection, compile=str(compiled),
                 skipped=report["skipped"], revision=decision.get("revision"), failure=decision.get("failure"),
                 annotations=str(annotations_path), dispatch=reference(dispatch_path), event_checks=reference(checks),
                 control_prompt=decision.get("control_prompt"), analysis=decision.get("analysis"))
