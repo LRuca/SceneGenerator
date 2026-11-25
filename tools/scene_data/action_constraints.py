@@ -232,10 +232,14 @@ def verify_actions(ledger, events, finite_report):
     return result
 
 
+def refill_predicates(action):
+    return {kind for kind in ("finite_crossing", "contact")
+            if action["coverage"].get(kind, {}).get("status") == "evidence_insufficient"
+            and reference_for(action, kind)}
+
+
 def refill_needed(actions):
-    return any(action["required"] and reference_for(action,"finite_crossing") and
-               action["coverage"].get("finite_crossing", {}).get("status") == "evidence_insufficient"
-               for action in actions)
+    return any(action["required"] and refill_predicates(action) for action in actions)
 
 
 def finite_observations(actions, dispatch, spatial, shapes, masks, missing):

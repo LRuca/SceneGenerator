@@ -1400,6 +1400,19 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     part_ids = {shape["entity"]: [part["id"] for part in shape["parts"]] for shape in shapes}
     for item in spatial:
         part_ids[item["id"]] = [part["id"] for part in item.get("rigid_pose", {}).get("parts", [])]
+    from scene_baseline.articulated_proxy_v15 import HUMAN_IDS
+    contact_subjects = {}
+    contact_targets = {shape["entity"]: [part["id"] for part in shape["parts"] if part["kind"] == "box"]
+                       for shape in shapes}
+    for item in spatial:
+        eid = item["id"]
+        if item["kind"] == "two_hinge_human":
+            contact_subjects[eid] = HUMAN_IDS
+        elif "axis_bend" not in item:
+            parts = part_ids[eid] or ["occupancy"]
+            contact_subjects[eid] = parts
+            contact_targets[eid] = parts
+    report["part_support_options"] = dict(subjects=contact_subjects, surfaces=contact_targets)
     solid = {p["id"] for p in layout + walls if p.get("mode") != "perspective"} | {s["entity"] for s in shapes}
     order_phases = [*order_phases, *dispatch.occlusion_phases(active_masks, solid, part_ids, order_phases, strips)]
     order_phases = [phase for phase in order_phases if phase["relations"]]
@@ -1450,12 +1463,15 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     human_supports = dispatch.support_phases(
         {item["id"] for item in spatial if item["kind"] == "two_hinge_human"}, set(surfaces), active_masks)
     terrains.update(rel["object"] for phase in human_supports for rel in phase["relations"])
+    actions = plan.get("actions", [])
+    part_supports = dispatch.part_support_phases(actions, contact_subjects, contact_targets, active_masks, shape_regions)
+    terrains.update(rel["object"] for phase in part_supports for rel in phase["relations"] if rel["object"] not in active_masks)
+    report["part_support_count"] = sum(len(rel["evidence_frames"]) for phase in part_supports for rel in phase["relations"])
     from tools.scene_data.observed_passages import observed_passages
     member_passages = observed_passages(spatial, strips, occlusions)
-    phases += order_phases + traversal_phases + human_supports + member_passages
+    phases += order_phases + traversal_phases + human_supports + part_supports + member_passages
     report["member_passage_count"] = len(member_passages)
     from tools.scene_data.action_constraints import build_ledger, finite_observations
-    actions = plan.get("actions", [])
     missing = {}
     finite = finite_observations(actions, dispatch, spatial, shapes, active_masks, missing)
     if actions:

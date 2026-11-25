@@ -16,7 +16,7 @@ STAGES = ("observation", "landmarks", "representation", "structure", "interactio
 MAX_VIEWS = 16
 PROMPT = """Select existing geometry tools for a coarse white model of these source frames.
 Return one JSON object with arrays representations, occlusions, axes, wall_regions,
-supports, member_ends, finite_observations, opening_observations.
+supports, part_supports, member_ends, finite_observations, opening_observations.
 Use only supplied entity IDs, geometry frame numbers and source images. Every row
 needs an evidence string explaining what is actually visible. Positions are [x,y]
 fractions of the full source image, not a crop. Do not use guessed hidden positions.
@@ -70,6 +70,13 @@ Mark the top and floor contact on its centerline. Skip cropped or hidden ends.
 supports: [{entity, surface, frame, point:[x,y], evidence}], for directly visible
 foot contact of an articulated person with one of the listed support surfaces.
 Describe the contact and mark the actual visible foot, omitting ambiguous cases.
+
+part_supports: [{action, entity, part, surface, surface_part, frame, point:[x,y], evidence}].
+Use the exact IDs listed in part_support_options. Mark a directly visible point
+where the underside of the named actor part rests on the upper face of a named
+rigid part, such as an object on a table or a body on a seat. Mark the touching
+location for the actual action and omit the frame if the contact is hidden or the
+represented parts do not reach it. Do not use this row for a hand grip or a side touch.
 
 axes: [{entity, frame, from_part, to_part, points:[[x,y],[x,y]],
         extra_landmarks:{landmark_id:[x,y]}, evidence}].
@@ -231,13 +238,13 @@ def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=
     focus = list(focus)
     coverage = []
     if action_refill:
+        from tools.scene_data.action_constraints import refill_predicates, reference_for
+
         previous_compile = read_json(action_refill)
         if previous_compile["inputs"]["plan"] != reference(plan_path):
             raise ValueError("Action refill must bind the active source plan")
         coverage = [action for action in previous_compile.get("action_coverage", [])
-                    if action["required"] and any(row["status"]=="evidence_insufficient"
-                                                  for row in action["coverage"].values())]
-        from tools.scene_data.action_constraints import reference_for
+                    if action["required"] and refill_predicates(action)]
         wall_ids = {row["id"] for row in structures if row["kind"] == "wall"}
         def priority(action):
             missing_crossing = action["coverage"].get("finite_crossing", {}).get("status") == "evidence_insufficient"
@@ -271,10 +278,10 @@ def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=
         context["current_splines"] = [row for row in previous["representations"]
                                       if row.get("representation") == "spline" and row.get("entity") in ids]
     if coverage:
+        context["part_support_options"] = previous_compile.get("part_support_options", {})
         context["action_evidence_gaps"] = [
             dict(id=a["id"],subject=a["subject"],reference=a["reference"],predicate_references=a.get("predicate_references",{}),
-                 missing={k:v["reason"] for k,v in a["coverage"].items()
-                          if v["status"]=="evidence_insufficient"}) for a in coverage]
+                 missing={k:a["coverage"][k]["reason"] for k in sorted(refill_predicates(a))}) for a in coverage]
         if previous:
             context["previous_finite_observations"] = previous.get("finite_observations", [])
             context["previous_opening_observations"] = previous.get("opening_observations", [])
@@ -312,7 +319,7 @@ entity ID. Leave all other arrays empty."""
     raw, reply = chat_json(instruction, parts)
     write_json(out / "response.json", raw)
     proposals = {key: list_of_dicts(reply.get(key), limit) for key, limit in
-                 (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24), ("supports", 24),
+                 (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24), ("supports", 24), ("part_supports", 32),
                   ("member_ends", 32), ("finite_observations", 12), ("opening_observations", 12))}
     if requested_splines:
         from tools.scene_data.spline_refill import merge_samples
@@ -323,7 +330,8 @@ entity ID. Leave all other arrays empty."""
         keys = {"representations": ("entity", "representation"),
                 "occlusions": ("frame", "front", "back", "front_part", "back_part"),
                 "axes": ("frame", "entity", "from_part", "to_part"),
-                "wall_regions": ("frame", "entity"), "supports": ("frame", "entity", "surface"), "member_ends": ("frame", "entity", "top"),
+                "wall_regions": ("frame", "entity"), "supports": ("frame", "entity", "surface"),
+                "part_supports": ("frame", "action", "entity", "part", "surface", "surface_part"), "member_ends": ("frame", "entity", "top"),
                 "finite_observations": ("action", "obstacle", "views", "stations"),
                 "opening_observations": ("action", "wall", "id")}
         for name, fields in keys.items():

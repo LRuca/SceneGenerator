@@ -44,6 +44,30 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(self.dispatch.opening_proposals(dict(plan, passages=[stale]),
                                                        {"wall","other"}, {"actor"}), openings)
 
+    def test_action_refill_binds_a_visible_contact_to_two_existing_parts(self):
+        from tools.scene_data.action_constraints import build_ledger, refill_needed
+
+        action = dict(id="put_down", subject="parcel", reference="bench", frames=[2, 6],
+                      predicates=["contact"], required=True)
+        actors = {"parcel": ["base"]}
+        surfaces = {"bench": ["platform"], "other": ["platform"]}
+        outline = [[.2, .4], [.7, .4], [.7, .9], [.2, .9]]
+        hit = dict(action="put_down", entity="parcel", part="base", surface="bench",
+                   surface_part="platform", frame=4, point=[.4, .5], evidence="Visible base touches the top.")
+        self.dispatch.doc["part_supports"] = [
+            dict(hit, frame=0), dict(hit, surface="other"), dict(hit, part="unmodeled"), hit]
+        ledger = build_ledger([action], [], [], {}, {})
+        self.assertTrue(refill_needed(ledger))
+        phases = self.dispatch.part_support_phases(
+            [action], actors, surfaces, {"parcel": self.mask}, {"bench": {4: outline}, "other": {4: outline}})
+        phase, = phases
+        relation, = phase["relations"]
+        self.assertEqual(relation["source_contacts"], [{"frame": 4, "uv": [.4, .5]}])
+        self.assertEqual(relation["object_part"], "platform")
+        ledger = build_ledger([action], phases, [], {}, {})
+        self.assertEqual(ledger[0]["coverage"]["contact"]["status"], "compiled")
+        self.assertFalse(refill_needed(ledger))
+
     def test_spline_uses_box_carrier_and_keeps_a_holdout(self):
         self.dispatch.doc["representations"] = [
             dict(entity="body", representation="spline", evidence="The visible centerline bends.",

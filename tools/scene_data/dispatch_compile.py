@@ -380,6 +380,48 @@ class Dispatch:
                      source_contacts=[dict(frame=t, uv=uv.tolist())], evidence=evidence(row))]))
         return phases
 
+    def part_support_phases(self, actions, subjects, targets, masks, regions):
+        """Compile source-visible bottom-to-top contact between modeled parts."""
+        from tools.scene_data.action_constraints import covers
+        from scene_baseline.structure_refinement import polygon_mask
+
+        by_id = {action["id"]: action for action in actions}
+        support = {}
+        for row in rows(self.doc.get("part_supports"), 48):
+            entity, part, target, target_part = (row.get(k) for k in ("entity", "part", "surface", "surface_part"))
+            identifier, t = row.get("action"), row.get("frame")
+            if not all(isinstance(value, str) for value in (entity, part, target, target_part, identifier)):
+                continue
+            if (entity == target or part not in subjects.get(entity, ()) or target_part not in targets.get(target, ())
+                    or identifier not in by_id or not evidence(row)):
+                continue
+            uv = self.point(t, row.get("point"))
+            if uv is None or not covers(by_id[identifier], entity, target, [t], "contact"):
+                continue
+            if not self.near_mask(uv[None], masks[entity][t]):
+                continue
+            if target in masks:
+                target_mask = masks[target][t]
+            else:
+                outline = regions.get(target, {}).get(t)
+                if outline is None:
+                    continue
+                target_mask = polygon_mask(outline, *masks[entity].shape[1:])
+            if not self.near_mask(uv[None], target_mask):
+                continue
+            support.setdefault((entity, part, target, target_part), {})[t] = (uv.tolist(), evidence(row))
+        phases = []
+        for (entity, part, target, target_part), found in support.items():
+            frames = sorted(found)
+            explanation = " ".join(dict.fromkeys(found[t][1] for t in frames))[:600]
+            relation = dict(kind="supported_by", subject=entity, object=target,
+                            subject_part=part, object_part=target_part, subject_anchor=[0, -.5, 0],
+                            basis="observed", contact_scope="evidence_frames", evidence_frames=frames,
+                            source_contacts=[dict(frame=t, uv=found[t][0]) for t in frames],
+                            evidence=explanation)
+            phases.append(dict(frames=[frames[0], frames[-1]], evidence=explanation, relations=[relation]))
+        return phases
+
     def occlusion_phases(self, masks, solid, parts, phases, strips=None):
         from .compile_hypotheses import polygon_mask
         valid = set(masks) | set(solid)
