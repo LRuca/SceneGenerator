@@ -4,7 +4,26 @@ from copy import deepcopy
 import numpy as np
 from scipy.optimize import least_squares
 
+from scene_baseline.member_geometry import consistent_axes
 from scene_baseline.storage import new_run, reference, write_json
+
+
+def consistent_strips(entity, arrays, frames):
+    """Use projected strips as a proposal, subject to static multi-view agreement."""
+    names = {part["id"] for part in entity["parts"]}
+    rows = []
+    for frame, strips in frames.items():
+        for strip in strips:
+            if strip["id"] not in names:
+                continue
+            polygon = np.asarray(strip["polygon"])
+            axis = np.stack((polygon[:2].mean(0), polygon[2:].mean(0)))
+            if np.ptp(axis[:, 1]) > .025 and np.ptp(polygon[:, 0]) > 0:
+                rows.append(dict(frame=int(frame), member=strip["id"], axis=axis, strip=strip))
+    result = {}
+    for row in consistent_axes(entity, arrays, rows):
+        result.setdefault(str(row["frame"]), []).append(row["strip"])
+    return result
 
 
 def refine_members(entity, arrays, frames, axis=0):
@@ -123,56 +142,73 @@ def refine_endpoints(entity, arrays, frames, mapping):
 
 
 def changed_bindings(before, after):
-    return {source: fitted for source, fitted in before.items() if after.get(source) != fitted}
+    """An overlapping rival is a contradiction. Weak-strip abstention is not."""
+    return {source: fitted for source, fitted in before.items() if source in after and after[source] != fitted}
 
 
 def refine_scene(path, scene, arrays, tracks, out, member_specs=()):
     updated = dict(scene, entities=[])
     reports = []
+    specs = {spec["entity"]: spec for spec in member_specs}
+    filtered = {}
     for entity in scene["entities"]:
         if entity["id"] in tracks and entity["motion"] == "static":
-            entity, report = refine_members(entity, arrays, tracks[entity["id"]])
+            eid = entity["id"]
+            filtered[eid] = consistent_strips(entity, arrays, tracks[eid])
+            if eid in specs:
+                # A pose with physical observations is fit jointly below.
+                # Do not first move its parts toward generated strips.
+                updated["entities"].append(entity)
+                continue
+            entity, report = refine_members(entity, arrays, filtered[eid])
             if report:
                 reports.append(report)
         updated["entities"].append(entity)
     ends = {}
-    if any(row.get("observed_ends") for frames in tracks.values() for rows in frames.values() for row in rows):
+    endpoint_tracks = {eid: frames for eid, frames in filtered.items() if eid not in specs}
+    if any(row.get("observed_ends") for frames in endpoint_tracks.values() for rows in frames.values() for row in rows):
         from tools.scene_data.bind_scene_parts import bind_members
-        mapping, _ = bind_members(updated, arrays, tracks)
+        mapping, _ = bind_members(updated, arrays, endpoint_tracks)
         for i, entity in enumerate(updated["entities"]):
             eid = entity["id"]
             if eid in mapping:
-                updated["entities"][i], ends[eid] = refine_endpoints(entity, arrays, tracks[eid], mapping[eid])
+                updated["entities"][i], ends[eid] = refine_endpoints(entity, arrays, endpoint_tracks[eid], mapping[eid])
     evidence_reports = {}
     if member_specs:
         from scene_baseline.member_geometry import refine as fit_member_geometry
         from tools.scene_data.bind_scene_parts import bind_members
 
-        specs = {spec["entity"]: spec for spec in member_specs}
         for i, entity in enumerate(updated["entities"]):
             eid = entity["id"]
             if eid not in tracks or eid not in specs or entity["motion"] != "static":
                 continue
-            scope = {eid: tracks[eid]}
+            scope = {eid: filtered[eid]}
             baseline, _ = bind_members(dict(entities=[entity]), arrays, scope)
-            bound = baseline[eid]
-            if not bound:
-                evidence_reports[eid] = dict(applied=False, reason="no_bound_source_members")
-                continue
+            bound = baseline[eid].copy()
+            spec = specs[eid]
+            # The source spec created the same part IDs as the initial assembly.
+            # Keep that correspondence provisionally for unbound slots while
+            # excluding collisions with an existing one-to-one association.
+            occupied = set(bound.values())
+            for part in entity["parts"]:
+                name = part["id"]
+                if name not in bound and name not in occupied:
+                    bound[name] = name
             def remap(rows):
                 return [dict(row, member=bound[row["member"]]) for row in rows if row["member"] in bound]
-            spec = specs[eid]
-            evidence = remap(spec["member_evidence"])
+            evidence = consistent_axes(entity, arrays, remap(spec["member_evidence"]))
+            retained = consistent_axes(entity, arrays, remap(spec.get("retained_member_evidence", [])))
             if not evidence:
                 evidence_reports[eid] = dict(applied=False, reason="new_evidence_for_unbound_members")
                 continue
             candidate, diagnostic = fit_member_geometry(
-                entity, arrays, evidence, remap(spec.get("retained_member_evidence", [])))
+                entity, arrays, evidence, retained)
             evidence_reports[eid] = diagnostic
+            diagnostic["rejected_evidence_count"] = len(spec["member_evidence"])-len(evidence)
             if not diagnostic["applied"]:
                 continue
             rebound, _ = bind_members(dict(entities=[candidate]), arrays, scope)
-            changes = changed_bindings(bound, rebound[eid])
+            changes = changed_bindings(baseline[eid], rebound[eid])
             if changes:
                 diagnostic.update(applied=False, reason="source_member_bindings_regressed",
                                   affected_bindings=changes)
@@ -180,7 +216,9 @@ def refine_scene(path, scene, arrays, tracks, out, member_specs=()):
                 updated["entities"][i] = candidate
     folder = new_run(out)
     write_json(folder/"report.json", dict(input_scene=reference(path), repeated_members=reports,
-                                          physical_endpoints=ends, source_member_geometry=evidence_reports))
+                                          physical_endpoints=ends, source_member_geometry=evidence_reports,
+                                          retained_strip_counts={eid: sum(map(len, frames.values()))
+                                                                 for eid, frames in filtered.items()}))
     if (any(row["applied"] for row in reports)
             or any(row["applied"] for rows in ends.values() for row in rows)
             or any(row["applied"] for row in evidence_reports.values())):

@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from scene_baseline.member_geometry import refine, validate_members
+from scene_baseline.member_geometry import consistent_axes, refine, validate_members
 from tools.scene_data.inspect_members import choose_views, normalize
 from tools.scene_data.refit_repeated_parts import changed_bindings
 
@@ -85,8 +85,29 @@ class MemberEvidenceTests(unittest.TestCase):
     def test_binding_gate_preserves_prior_assignments(self):
         previous = {"track_1": "part_1", "track_2": "part_2", "track_3": "part_3"}
         reassigned = {"track_1": "part_1", "track_2": "part_4", "track_4": "part_2"}
-        self.assertEqual(changed_bindings(previous, reassigned), {"track_2": "part_2", "track_3": "part_3"})
+        self.assertEqual(changed_bindings(previous, reassigned), {"track_2": "part_2"})
         self.assertEqual(changed_bindings(previous, dict(previous, track_4="part_4")), {})
+
+    def test_camera_compensated_axes_reject_slot_switch(self):
+        entity, arrays, rows = row_scene()
+        rows = [row for row in rows if row["member"] == "post_1"]
+        rows[-1]["axis"] = [[x+.11, y] for x, y in rows[-1]["axis"]]
+        kept = consistent_axes(entity, arrays, rows)
+        self.assertEqual([row["frame"] for row in kept], list(range(5)))
+
+    def test_camera_compensated_axes_reject_equally_supported_identities(self):
+        entity, arrays, rows = row_scene()
+        rows = [row for row in rows if row["member"] == "post_1"]
+        for row in rows[3:]:
+            row["axis"] = [[x+.12, y] for x, y in row["axis"]]
+        self.assertEqual(consistent_axes(entity, arrays, rows), [])
+
+    def test_camera_compensated_axes_reject_duplicate_identity(self):
+        entity, arrays, rows = row_scene()
+        near = [row for row in rows if row["member"] == "post_1"]
+        duplicate = [dict(row, member="post_0") for row in near]
+        kept = consistent_axes(entity, arrays, [*duplicate, *near])
+        self.assertEqual({row["member"] for row in kept}, {"post_1"})
 
     def test_view_choice_favors_unanchored_member(self):
         frames = {}

@@ -63,6 +63,68 @@ def holdout_frames(frames, members):
     return held
 
 
+def consistent_axes(entity, arrays, rows):
+    """Keep observations supported across views after subtracting camera motion."""
+    if not rows:
+        return []
+    height, width = arrays["depth"].shape[1:]
+    frames = np.array([row["frame"] for row in rows])
+    parts = entity["parts"]
+    ids = {part["id"]: i for i, part in enumerate(parts)}
+    members = np.array([ids[row["member"]] for row in rows])
+    root = np.asarray(entity["entity_to_world"][0])
+    matrices = root @ np.asarray([part["canonical_to_entity"] for part in parts])
+    ends = matrices[:, None, :3, 3] + np.array([.5, -.5])[None, :, None] * matrices[:, None, :3, 1]
+    camera = arrays["K"][frames] @ np.linalg.inv(arrays["c2w"][frames])[:, :3]
+    image = np.einsum("nij,pej->npei", camera, np.concatenate(
+        (ends, np.ones((*ends.shape[:-1], 1))), axis=-1))
+    projected = image[..., :2] / np.maximum(image[..., 2:], 1e-6)
+    top, bottom = projected[:, :, 0], projected[:, :, 1]
+    marks = np.array([row["axis"] for row in rows]).mean(1)*[width, height]-.5
+    vertical = bottom[..., 1] - top[..., 1]
+    at_mark = top[..., 0] + (marks[:, 1, None]-top[..., 1]) * np.divide(
+        bottom[..., 0]-top[..., 0], vertical, out=np.zeros_like(vertical), where=abs(vertical) > 1.)
+    index = np.arange(len(rows))
+    expected = at_mark[index, members]
+    offsets = marks[:, 0]-expected
+    separation = abs(at_mark-expected[:, None])
+    separation[index, members] = np.inf
+    tolerance = np.clip(.24*separation.min(1), 3., .025*width)
+    visible = (image[index, members, :, 2] > 0).all(1) & (vertical[index, members] > 1.)
+    keep = np.zeros(len(rows), bool)
+    for member in np.unique(members):
+        selected = np.flatnonzero((members == member) & visible)
+        if len(selected) < 2:
+            continue
+        distances = abs(offsets[selected, None]-offsets[selected])
+        votes = distances <= np.minimum(tolerance[selected, None], tolerance[selected])
+        support = votes.sum(1)
+        # A second supported cluster indicates a slot change or an ambiguous
+        # identity. Do not decide it by proximity to the current geometry.
+        best = support.argmax()
+        if support[best] < 2 or np.any((~votes[best]) & (support >= support[best])):
+            continue
+        keep[selected[votes[best]]] = True
+    # Two assigned names must not explain the same image ridge. Prefer the
+    # track supported by more views, then the label closer to its own seed.
+    samples = []
+    for member in np.unique(members[keep]):
+        indices = np.flatnonzero(keep & (members == member))
+        shift = np.median(offsets[indices])
+        samples.append((indices, shift))
+    claimed = []
+    for indices, shift in sorted(samples, key=lambda item: (-len(item[0]), abs(item[1]))):
+        for other, other_shift in claimed:
+            i, j = members[indices[0]], members[other[0]]
+            distance = abs(at_mark[indices, i]+shift - at_mark[indices, j]-other_shift)
+            if np.median(distance) <= np.median(tolerance[indices]):
+                keep[indices] = False
+                break
+        else:
+            claimed.append((indices, shift))
+    return [row for row, accepted in zip(rows, keep) if accepted]
+
+
 def refine(entity, arrays, evidence, retained=()):
     names = [part["id"] for part in entity["parts"]]
 
