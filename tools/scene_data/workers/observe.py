@@ -58,7 +58,7 @@ def main():
                 entities=[]
                 for e in c['entities']:
                     query={'woman':'woman','man':'man','railing':'railing','ground':'floor'}.get(e['id'],e['query']) if a.generic_queries else e['query']
-                    entities.append(dict(id=e['id'],label=e['label'],motion='static' if e['motion']=='static' else 'rigid',target_motion=e['motion'],segmentation_prompt=query,fallback_queries=e.get('fallback_queries',[]),additional_visible_frames=e.get('additional_visible_frames',[]),confidence=.5,query_frame=e.get('query_frame',0),query_frame_policy=e.get('query_frame_policy','fixed'),query_parent=e.get('query_parent'),candidate_association=e.get('candidate_association'),parts=[dict(id=e['id']+'_proxy',kind=e['kind'],role=e['role'])]))
+                    entities.append(dict(id=e['id'],label=e['label'],motion='static' if e['motion']=='static' else 'rigid',target_motion=e['motion'],segmentation_prompt=query,fallback_queries=e.get('fallback_queries',[]),additional_visible_frames=e.get('additional_visible_frames',[]),query_box=e.get('query_box_xyxy'),confidence=.5,query_frame=e.get('query_frame',0),query_frame_policy=e.get('query_frame_policy','fixed'),query_parent=e.get('query_parent'),candidate_association=e.get('candidate_association'),parts=[dict(id=e['id']+'_proxy',kind=e['kind'],role=e['role'])]))
                 hyp=dict(schema='scene_baseline.hypothesis.v1',actor='semantic recipe vocabulary; not proof of observed presence',geometry_manifest_sha256=reference(run/'geometry/manifest.json')['sha256'],entities=entities,relations=[],tool_requests=[])
                 write_json(p/'hypothesis.json',hyp)
                 predictor=build_sam3_video_predictor(checkpoint_path='/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/baseline/weights/facebook/sam3/sam3.pt',gpus_to_use=[0],compile=False)
@@ -86,19 +86,27 @@ def main():
                         anchors = [t for t in ent['additional_visible_frames'][:2] if type(t) is int and 0 <= t < len(z['depth'])]
                         base_complete = False
                         extra_masks, extra_ids = [], []
-                        scheduled = [(q, t, False) for q, t in schedule]
-                        scheduled += [(ent['segmentation_prompt'], t, True) for t in anchors]
-                        for attempt_index, (query, query_frame, additional) in enumerate(scheduled):
-                            if additional:
-                                if identity_unresolved or any(track[:, query_frame].any() for track in [base_masks, *extra_masks]):
-                                    continue
-                            elif base_complete:
+                        scheduled = [(q, t, 'text') for q, t in schedule]
+                        scheduled += [(ent['segmentation_prompt'], t, 'visible_anchor') for t in anchors]
+                        if ent['query_box'] is not None and ent['query_frame_policy'] == 'fixed':
+                            scheduled.append(('VLM source-image box', ent['query_frame'], 'image_box'))
+                        for attempt_index, (query, query_frame, mode) in enumerate(scheduled):
+                            additional = mode != 'text'
+                            if additional and (identity_unresolved or any(
+                                track[:, query_frame].any() for track in [base_masks, *extra_masks]
+                            )):
                                 continue
+                            if mode == 'text' and base_complete:
+                                continue
+                            prompt = dict(text=query)
+                            if mode == 'image_box':
+                                x0, y0, x1, y1 = ent['query_box']
+                                prompt = dict(bounding_boxes=[[x0, y0, x1 - x0, y1 - y0]], bounding_box_labels=[1])
                             attempt=attempt_dir/f'{attempt_index:02d}';attempt.mkdir()
                             session=predictor.handle_request(dict(type='start_session',resource_path=str(frames)))['session_id']
                             try:
                                 instances={}
-                                predictor.handle_request(dict(type='add_prompt',session_id=session,frame_index=query_frame,text=query))
+                                predictor.handle_request(dict(type='add_prompt',session_id=session,frame_index=query_frame,**prompt))
                                 for resp in propagate(predictor,session,query_frame,len(z['depth'])):
                                     t=resp['frame_index'];r=resp['outputs'];raw_masks=r['out_binary_masks']
                                     if torch.is_tensor(raw_masks):raw_masks=raw_masks.cpu().numpy()
@@ -106,7 +114,7 @@ def main():
                             finally:
                                 predictor.handle_request(dict(type='close_session',session_id=session));session=None
                             keys = sorted(instances)
-                            suffix = f'_anchor_{query_frame}' if additional else ''
+                            suffix = f'_{mode}_{query_frame}' if additional else ''
                             ids = [f"{ent['id']}:candidate_{k}{suffix}" for k in keys]
                             native_masks=np.stack([instances[k] for k in keys]) if keys else np.empty((0,*native.shape[:3]),bool)
                             np.savez_compressed(attempt/'native_masks.npz',masks=native_masks,ids=np.array(ids,dtype='U100'))
@@ -114,7 +122,7 @@ def main():
                             np.savez_compressed(attempt/'masks.npz',masks=masks,ids=np.array(ids,dtype='U100'))
                             attempt_frame_selection={**frame_selection,'selected_frame':query_frame,'planned_frame':ent['query_frame'],'fallback_policy':'bounded canonical anchors after absent/unique sparse evidence'}
                             evidence=dict(query=query,native_data=reference(attempt/'native_masks.npz'),coordinate_mapping=reference(p/'coordinate_mapping.json'),propagation_requests=[{k:v for k,v in req.items() if k!='session_id'} for req in propagation_requests('',query_frame,len(z['depth']))],query_frame_selection=attempt_frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(attempt/'masks.npz'),policy='canonical fallback after absent or unique sparse evidence; cross-query identity agreement required')
-                            evidence['additional_visible_anchor'] = additional
+                            evidence.update(prompt_mode=mode, prompt=prompt)
                             if len(ids)==1 and not additional:
                                 current_agreements=[attempt_identity_agreement(old,masks[0]) for old in previous_tracks]
                                 agreements.extend(current_agreements)

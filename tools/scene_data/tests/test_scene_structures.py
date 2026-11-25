@@ -255,6 +255,18 @@ class StructureGeometryTests(unittest.TestCase):
         self.assertGreater(heights[0], heights[-1])  # the far end is shorter in the image
         self.assertTrue(all(w > 0 for w in widths))
 
+    def test_depth_order_keeps_each_repeated_part(self):
+        h, w = 80, 100
+        mask = np.zeros((1, h, w), bool)
+        mask[:, 20:50, 15:84] = True
+        mask[:, 20:50, 32:37] = False
+        members = [dict(id="post1", polygon=[[.32, .07], [.37, .07], [.37, .9], [.32, .9]]),
+                   dict(id="post2", polygon=[[.61, .07], [.66, .07], [.66, .9], [.61, .9]])]
+        phases, _ = ch.depth_order({"actor": mask}, np.ones(mask.shape), [], {}, h, w, 1, {"row": {0: members}})
+        relations = [r for phase in phases for r in phase["relations"]]
+        self.assertEqual({(r["subject"], r.get("subject_part"), r.get("object_part")) for r in relations},
+                         {("row", "post1", None), ("actor", None, "post2")})
+
     def test_interpolate_strips_between_observations_only(self):
         first = [[.1, .2], [.2, .2], [.2, .8], [.1, .8]]
         last = [[.3, .2], [.4, .2], [.4, .8], [.3, .8]]

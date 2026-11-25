@@ -759,6 +759,7 @@ def depth_order(masks, depth, walls, shape_regions, h, w, n, strips=None):
     """Observed occlusion from silhouettes that touch with a depth step; entities in front of walls."""
     kernel = np.ones((2 * ORDER_BAND + 1, 2 * ORDER_BAND + 1), np.uint8)
     found = defaultdict(dict)  # (front, back) -> {frame: polygon of the front}
+    member_found = defaultdict(dict)  # (front, back, front_part, back_part) -> frame polygons
     names = sorted(masks)
     for i, a in enumerate(names):
         for b in names[i + 1:]:
@@ -809,11 +810,11 @@ def depth_order(masks, depth, walls, shape_regions, h, w, n, strips=None):
                         elif order == -1:
                             fill = 1.
                     if fill is not None and fill < STRIP_HOLLOW:
-                        found[(shape, e)].setdefault(t, member["polygon"])
+                        member_found[(shape, e, member["id"], "")][t] = member["polygon"]
                     elif fill is not None and fill > STRIP_FILLED:
-                        polygon = polygon_of(masks[e][t], h, w)
+                        polygon = polygon_of(overlap, h, w)
                         if polygon:
-                            found[(e, shape)].setdefault(t, polygon)
+                            member_found[(e, shape, "", member["id"])][t] = polygon
     for plane in walls:
         if plane["role"] != "surface":
             continue
@@ -830,8 +831,16 @@ def depth_order(masks, depth, walls, shape_regions, h, w, n, strips=None):
     # Rows of members and terrain are passed through or over: depth order without separation.
     porous = set(strips or {}) | {p["id"] for p in walls if p["role"] == "surface"}
     phases, report = [], {}
-    for (front, back), frames in sorted(found.items()):
-        report[f"{front}>{back}"] = sorted(frames)
+    records = {(front, back, "", ""): frames for (front, back), frames in found.items()}
+    records.update(member_found)
+    for (front, back, front_part, back_part), frames in sorted(records.items()):
+        key = f"{front}>{back}"
+        report[key] = sorted(set(report.get(key, ())) | set(frames))
+        endpoints = {}
+        if front_part:
+            endpoints["subject_part"] = front_part
+        if back_part:
+            endpoints["object_part"] = back_part
         for group in cluster(frames, 2 * PHASE_PAD):
             start, end = max(0, group[0] - PHASE_PAD), min(n - 1, group[-1] + PHASE_PAD)
             pick = sorted({group[int(round(k))] for k in np.linspace(0, len(group) - 1, min(ORDER_REGIONS, len(group)))})
@@ -840,8 +849,8 @@ def depth_order(masks, depth, walls, shape_regions, h, w, n, strips=None):
                                                evidence_frames=pick,
                                                nonpenetrating=not ({front, back} & porous),
                                                source_regions=[dict(frame=t, polygon=frames[t]) for t in pick],
-                                               evidence=f"Silhouettes of {front} and {back} meet with {front} "
-                                                        f"nearer in VGGT depth on frames {group}.")]))
+                                               evidence=f"Observed boundary or strip evidence puts {front} "
+                                                        f"in front of {back} on frames {group}.", **endpoints)]))
     fronts, backdrops = [], []
     for wall in walls:
         if wall["role"] != "wall":

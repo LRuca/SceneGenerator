@@ -31,6 +31,7 @@ Return one JSON object:
  "entities": [{"id": "lowercase_snake_case", "label": "short noun phrase",
                "query": "short noun phrase for an open-vocabulary video segmenter",
                "query_frame": <one of the supplied geometry_frame values>,
+               "query_box_xyxy": [left, top, right, bottom] (fractions of that full frame),
                "additional_visible_frames": [<up to two supplied frames where this same entity is clearly visible>],
                "category": "vehicle"|"bicycle_rider"|"person"|"generic",
                "role": "primary"|"key_prop"|"support",
@@ -59,7 +60,10 @@ objects. List separately trackable actors and props when their joint motion
 matters. Check for brief crossing actors, changes of direction and reappearances
 across the full sequence. Use additional_visible_frames for an early appearance
 and a later appearance separated from query_frame where this entity is distinctly
-visible. Only report frames with direct visual evidence. Do not list static scenery as an entity.
+visible. In query_box_xyxy, tightly outline this entity alone in query_frame,
+using coordinates in [0,1]. Include its full visible extent without any connected
+actor or prop. Omit the box if you cannot separate it. Only report frames with
+direct visual evidence. Do not list static scenery as an entity.
 structures: at most three static background structures that hide part of an entity or
 bound the space the entities move in: a wall, fence or shelf row behind the action as
 kind wall; a near mound, crest, ledge or slope of the terrain that hides the lower part
@@ -134,6 +138,11 @@ def normalize(doc, source_prompt, allowed_frames, frame_count):
                         role=row.get("role") if row.get("role") in ROLES else "key_prop",
                         material=row.get("material") if row.get("material") in MATERIALS else "neutral",
                         evidence=str(row.get("evidence", "")).strip())
+            box = row.get("query_box_xyxy")
+            if (frame in allowed_frames and isinstance(box, list) and len(box) == 4
+                    and all(type(v) in (int, float) and 0 <= v <= 1 for v in box)
+                    and box[0] < box[2] and box[1] < box[3]):
+                item["query_box_xyxy"] = box
             extra = row.get("additional_visible_frames")
             if isinstance(extra, list):
                 item["additional_visible_frames"] = list(dict.fromkeys(
@@ -228,6 +237,7 @@ def fallback_queries(entity):
 def observations(plan):
     return [dict(id=e["id"], label=e["label"], query=e["query"], query_frame=e["query_frame"],
                  fallback_queries=fallback_queries(e), additional_visible_frames=e.get("additional_visible_frames", []),
+                 **({"query_box_xyxy": e["query_box_xyxy"]} if "query_box_xyxy" in e else {}),
                  role="actor" if e["role"] == "primary" else "prop", motion="rigid_dynamic", kind="box")
             for e in plan["entities"]]
 
