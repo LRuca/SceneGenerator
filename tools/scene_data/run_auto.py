@@ -362,6 +362,7 @@ def main():
                 observe_run = observed / f"{metadata['case']}_n50"
         rounds.append(attempt(auto, 0, plan_dir, observe_run, plan, metadata))
         if rounds[-1]["decision"] == "revise":
+            reviewed_model = Path(rounds[-1]["model"])
             note = new_run(out / "feedback_r1") / "feedback.txt"
             note.write_text(rounds[-1]["revision"] + "\n")
             failure = rounds[-1].get("failure") or {}
@@ -372,7 +373,7 @@ def main():
                 recovered = out / "observation_repair"
                 auto.module("observation_repair", "recover_observations", "--plan", plan_dir / "plan.json",
                             "--source-run", observe_run, "--out", recovered,
-                            "--review", out / "model_r0" / "agent_decision.json")
+                            "--review", reviewed_model / "agent_decision.json")
                 if (recovered / "decision.json").is_file():
                     auto.count("observation_repair", recovered / "decision.json")
                 if (recovered / "plan.json").is_file():
@@ -385,7 +386,7 @@ def main():
                                   "--until", "masks")
                     observe_run = observed / f"{metadata['case']}_n50"
             rounds.append(attempt(auto, 1, plan_dir, observe_run, plan, metadata, feedback=note,
-                                  parent=out / "model_r0", reuse_annotations=reuse_annotations))
+                                  parent=reviewed_model, reuse_annotations=reuse_annotations))
         status = rounds[-1]["decision"]
         if status == "revise":
             status = "skip"
