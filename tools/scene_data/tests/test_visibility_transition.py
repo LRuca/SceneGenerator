@@ -74,6 +74,30 @@ class VisibilityTransitionTests(unittest.TestCase):
             self.assertEqual(conflict['source_frame'], 1)
             self.assertEqual(conflict['reason'], 'mask_absence_conflicts_with_source_key')
 
+    def test_occluder_edge_fit_uses_both_source_masks_and_preserves_hidden_keys(self):
+        from scene_baseline.occlusion_boundary import refine_blockers
+
+        body = entity("body", [[.6,0,5.]]*7, [1.5,1.3,.3], [True]*7)
+        source_front = entity("front", [[-.22,0,3.]]*7, [1.,2.,.2], [True]*7)
+        fit_front = entity("front", [[.06,0,3.]]*7, [1.,2.,.2], [True]*7)
+        source = dict(entities=[body,source_front], ground_normal=[0,1,0])
+        candidate = dict(entities=[body,fit_front], ground_normal=[0,1,0])
+        width = self.size
+
+        def labels(scene, t):
+            return render_parts(scene_parts(scene,t),self.K[t],self.cameras["c2w"][t],width,width)[1]
+
+        truth = np.array([labels(source,t) for t in range(7)])
+        masks = dict(body=truth==0,front=truth==1)
+        bracket = event("occluder","right",[(2,[.5,.3,.8,.7]),(3,[.5,.3,.8,.7]),(4,None)],"front")
+        baseline = labels(candidate,3)
+        shifts = refine_blockers(candidate,body,bracket,self.cameras,self.K,width,width,masks)
+        self.assertTrue(shifts)
+        self.assertTrue(all(row["shift_px"]<0 for row in shifts))
+        self.assertGreater(np.count_nonzero((labels(candidate,3)==0) & masks["body"][3]),
+                           np.count_nonzero((baseline==0) & masks["body"][3]))
+        self.assertEqual(fit_front["entity_to_world"][4][0][3],.06)
+
     def test_partial_crop_retains_only_the_source_visible_component(self):
         traveler = entity('traveler', [[-2.5, 0, 5]]*7, [.5, .5, .4], [True]*7)
         traveler['parts'][0]['id'] = 'tip'

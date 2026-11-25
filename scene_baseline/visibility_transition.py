@@ -458,6 +458,14 @@ def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
     reports = []
     gaps = []
     specs = {spec['id']: spec for spec in hypotheses.get('entities', [])}
+    masks = {}
+    blocker_updates = []
+    if scan_masks:
+        manifest = read_json(verify(scene['masks_manifest']))
+        with np.load(verify(manifest['data']), allow_pickle=False) as data:
+            masks = dict(zip(data['ids'].tolist(), data['masks']))
+    from .occlusion_boundary import refine_blockers
+
     for spec in specs.values():
         entity = entities[spec['id']]
         for invisible in spec.get('unseen_intervals', []):
@@ -465,8 +473,12 @@ def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
                 if name not in invisible:
                     continue
                 event = invisible[name]
-                outcome = (dict(status='static_root') if entity['motion'] == 'static' else
-                           fit_boundary(scene, entity, event, name, a, intrinsics, height, width))
+                if entity['motion'] == 'static':
+                    outcome = dict(status='static_root')
+                else:
+                    updates = refine_blockers(scene, entity, event, a, intrinsics, height, width, masks)
+                    blocker_updates.extend(updates)
+                    outcome = fit_boundary(scene, entity, event, name, a, intrinsics, height, width)
                 reports.append(dict(entity=entity['id'], transition=name, cause=event['cause'],
                                     side=event['side'], occluder=event.get('occluder'), **outcome))
             if (entity['motion'] != 'static' and ('disappearance' in invisible or 'reappearance' in invisible)
@@ -488,47 +500,45 @@ def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
             status = fit_crop_span(entities[eid], crop, a, intrinsics, height, width)
             crop_reports.append(dict(entity=eid, frames=[row['frame'] for row in crop['samples']], status=status))
     review = []
-    if scan_masks:
-        manifest = read_json(verify(scene['masks_manifest']))
-        with np.load(verify(manifest['data']), allow_pickle=False) as data:
-            for entity_id, mask in zip(data['ids'].tolist(), data['masks']):
-                entity = entities.get(entity_id)
-                if not entity or entity['motion'] == 'static' or 'state_source' in entity:
-                    continue
-                spec = specs.get(entity_id, {})
-                intervals = spec.get('unseen_intervals', [])
-                candidates, unresolved = edge_candidates(mask, intervals)
-                review.extend(dict(entity=entity_id, **item) for item in unresolved)
-                manual_frames = {row['frame'] for gap in intervals
-                                 for name in ('disappearance', 'reappearance')
-                                 for row in gap.get(name, {}).get('samples', [])}
-                source_keys = {key['frame'] for key in spec.get('keyframes', [])}
-                source_keys.update(row['frame'] for crop in spec.get('crop_spans', []) for row in crop['samples'])
-                for name, event in candidates:
-                    sample_frames = [row['frame'] for row in event['samples']]
-                    missing = next(row['frame'] for row in event['samples'] if row['visible_box'] is None)
-                    if missing in source_keys:
-                        review.append(dict(entity=entity_id, transition=name, frames=sample_frames,
-                                           reason='mask_absence_conflicts_with_source_key', source_frame=missing))
-                        continue
-                    if manual_frames.intersection(sample_frames):
-                        continue
-                    trial = copy.deepcopy(entity)
-                    outcome = fit_boundary(scene, trial, event, name, a, intrinsics, height, width,
-                                           reserved_frames=manual_frames | source_keys)
-                    if outcome['status'] == 'fitted' and all(row['visible_pixels'] > 0
-                            for row in outcome['frames'] if row['target_axis_interval'] is not None):
-                        entity.update(trial)
-                    else:
-                        review.append(dict(entity=entity_id, transition=name, frames=sample_frames,
-                                           reason=outcome['status'] if outcome['status'] != 'fitted'
-                                           else 'source_positive_silhouette_unmatched'))
-                    reports.append(dict(entity=entity_id, transition=name, cause=event['cause'],
-                                        side=event['side'], evidence_source='reviewed_mask', **outcome))
+    for entity_id, mask in masks.items():
+        entity = entities.get(entity_id)
+        if not entity or entity['motion'] == 'static' or 'state_source' in entity:
+            continue
+        spec = specs.get(entity_id, {})
+        intervals = spec.get('unseen_intervals', [])
+        candidates, unresolved = edge_candidates(mask, intervals)
+        review.extend(dict(entity=entity_id, **item) for item in unresolved)
+        manual_frames = {row['frame'] for gap in intervals
+                         for name in ('disappearance', 'reappearance')
+                         for row in gap.get(name, {}).get('samples', [])}
+        source_keys = {key['frame'] for key in spec.get('keyframes', [])}
+        source_keys.update(row['frame'] for crop in spec.get('crop_spans', []) for row in crop['samples'])
+        for name, event in candidates:
+            sample_frames = [row['frame'] for row in event['samples']]
+            missing = next(row['frame'] for row in event['samples'] if row['visible_box'] is None)
+            if missing in source_keys:
+                review.append(dict(entity=entity_id, transition=name, frames=sample_frames,
+                                   reason='mask_absence_conflicts_with_source_key', source_frame=missing))
+                continue
+            if manual_frames.intersection(sample_frames):
+                continue
+            trial = copy.deepcopy(entity)
+            outcome = fit_boundary(scene, trial, event, name, a, intrinsics, height, width,
+                                   reserved_frames=manual_frames | source_keys)
+            if outcome['status'] == 'fitted' and all(row['visible_pixels'] > 0
+                    for row in outcome['frames'] if row['target_axis_interval'] is not None):
+                entity.update(trial)
+            else:
+                review.append(dict(entity=entity_id, transition=name, frames=sample_frames,
+                                   reason=outcome['status'] if outcome['status'] != 'fitted'
+                                   else 'source_positive_silhouette_unmatched'))
+            reports.append(dict(entity=entity_id, transition=name, cause=event['cause'],
+                                side=event['side'], evidence_source='reviewed_mask', **outcome))
     validate_scene(scene, len(a['times_s']))
     output = new_run(out)
     write_json(output/'scene.json', scene)
     write_json(output/'visibility_report.json', dict(input_scene=reference(scene_path),
-        frames_hw=[height,width], transitions=reports, gaps=gaps, crop_spans=crop_reports, review=review, seconds=time.monotonic()-start,
+        frames_hw=[height,width], transitions=reports, gaps=gaps, crop_spans=crop_reports,
+        blocker_updates=blocker_updates, review=review, seconds=time.monotonic()-start,
         metrics_role='advisory_only'))
     return output/'scene.json'
