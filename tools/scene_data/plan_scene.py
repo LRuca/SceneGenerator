@@ -294,7 +294,7 @@ def fallback_queries(entity):
 def observations(plan):
     return [dict(id=e["id"], label=e["label"], query=e["query"], query_frame=e["query_frame"],
                  fallback_queries=fallback_queries(e), additional_visible_frames=e.get("additional_visible_frames", []),
-                 **({"query_box_xyxy": e["query_box_xyxy"]} if "query_box_xyxy" in e else {}),
+                 **{k: e[k] for k in ("query_box_xyxy", "previous_observation", "recovery_seeds") if k in e},
                  role="actor" if e["role"] == "primary" else "prop", motion="rigid_dynamic", kind="box")
             for e in plan["entities"]]
 

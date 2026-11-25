@@ -171,6 +171,22 @@ def main():
         auto.pipeline("observe", "--recipe", plan_dir / "recipe.json", "--out", observe, "--reuse-source", source,
                       "--until", "masks")
         observe_run = observe / f"{metadata['case']}_n50"
+        from tools.scene_data.recover_observations import observation_targets
+
+        targets = observation_targets(plan, observe_run)
+        if targets:
+            recovered = out / "observation_recovery"
+            auto.module("observation_recovery", "recover_observations", "--plan", plan_dir / "plan.json",
+                        "--source-run", observe_run, "--out", recovered)
+            auto.count("observation_recovery", recovered / "decision.json")
+            if (recovered / "plan.json").is_file():
+                plan_dir = recovered
+                plan = read_json(recovered / "plan.json")
+                write_json(recovered / "recipe.json", build_recipe(plan, metadata))
+                observed = out / "observe_recovery"
+                auto.pipeline("observe_recovery", "--recipe", recovered / "recipe.json",
+                              "--out", observed, "--reuse-source", observe_run, "--reuse-geometry", "--until", "masks")
+                observe_run = observed / f"{metadata['case']}_n50"
         rounds.append(attempt(auto, 0, plan_dir, observe_run, plan, metadata))
         if rounds[-1]["decision"] == "revise":
             note = new_run(out / "feedback_r1") / "feedback.txt"

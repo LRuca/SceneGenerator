@@ -48,7 +48,7 @@ def main():
             else:
                 wait_for(run/'geometry/manifest.json')
                 from scene_baseline.contracts import load_bundle
-                from scene_baseline.storage import reference,write_json,new_run
+                from scene_baseline.storage import reference, write_json, new_run, verify, read_json
                 from sam3.model_builder import build_sam3_video_predictor
                 _,z=load_bundle(run/'geometry/manifest.json');p=new_run(run/a.sam_subdir);frames=p/'frames';frames.mkdir()
                 native=np.load(run/'rgb.npy',mmap_mode='r')[z['frame_indices']]
@@ -58,7 +58,7 @@ def main():
                 entities=[]
                 for e in c['entities']:
                     query={'woman':'woman','man':'man','railing':'railing','ground':'floor'}.get(e['id'],e['query']) if a.generic_queries else e['query']
-                    entities.append(dict(id=e['id'],label=e['label'],motion='static' if e['motion']=='static' else 'rigid',target_motion=e['motion'],segmentation_prompt=query,fallback_queries=e.get('fallback_queries',[]),additional_visible_frames=e.get('additional_visible_frames',[]),query_box=e.get('query_box_xyxy'),confidence=.5,query_frame=e.get('query_frame',0),query_frame_policy=e.get('query_frame_policy','fixed'),query_parent=e.get('query_parent'),candidate_association=e.get('candidate_association'),parts=[dict(id=e['id']+'_proxy',kind=e['kind'],role=e['role'])]))
+                    entities.append(dict(id=e['id'],label=e['label'],motion='static' if e['motion']=='static' else 'rigid',target_motion=e['motion'],segmentation_prompt=query,fallback_queries=e.get('fallback_queries',[]),additional_visible_frames=e.get('additional_visible_frames',[]),query_box=e.get('query_box_xyxy'),previous_observation=e.get('previous_observation'),recovery_seeds=e.get('recovery_seeds',[]),confidence=.5,query_frame=e.get('query_frame',0),query_frame_policy=e.get('query_frame_policy','fixed'),query_parent=e.get('query_parent'),candidate_association=e.get('candidate_association'),parts=[dict(id=e['id']+'_proxy',kind=e['kind'],role=e['role'])]))
                 hyp=dict(schema='scene_baseline.hypothesis.v1',actor='semantic recipe vocabulary; not proof of observed presence',geometry_manifest_sha256=reference(run/'geometry/manifest.json')['sha256'],entities=entities,relations=[],tool_requests=[])
                 write_json(p/'hypothesis.json',hyp)
                 predictor=build_sam3_video_predictor(checkpoint_path='/home/tione/notebook/home/keithanwang/vlm-vla/gafu/sceneblocker/baseline/weights/facebook/sam3/sam3.pt',gpus_to_use=[0],compile=False)
@@ -86,13 +86,32 @@ def main():
                         anchors = [t for t in ent['additional_visible_frames'][:2] if type(t) is int and 0 <= t < len(z['depth'])]
                         base_complete = False
                         extra_masks, extra_ids = [], []
-                        scheduled = [(q, t, 'text') for q, t in schedule]
-                        scheduled += [(ent['segmentation_prompt'], t, 'visible_anchor') for t in anchors]
-                        if ent['query_box'] is not None and ent['query_frame_policy'] == 'fixed':
-                            scheduled.append(('VLM source-image box', ent['query_frame'], 'image_box'))
+                        previous = None
+                        recovery = {seed['frame']: seed for seed in ent['recovery_seeds']}
+                        if ent['previous_observation']:
+                            prior_path = verify(ent['previous_observation'])
+                            expected_sam = root.resolve().parent / 'observe' / run.name / 'sam'
+                            if prior_path != expected_sam / ent['id'] / 'manifest.json':
+                                raise ValueError('Point recovery requires the first observation from this automatic run')
+                            previous = read_json(prior_path)
+                            if previous['geometry_manifest'] != reference(run/'geometry/manifest.json'):
+                                raise ValueError('Point recovery changed source geometry')
+                            with np.load(verify(previous['data']), allow_pickle=False) as original:
+                                base_masks, base_ids = original['masks'], original['ids'].tolist()
+                            if base_ids != previous['candidate_ids']:
+                                raise ValueError('Prior candidate IDs changed')
+                            base_query, base_selection = previous['query'], previous['query_frame_selection']
+                            base_attempt = previous.get('selected_attempt')
+                            attempts = list(previous.get('query_attempts', []))
+                            scheduled = [('VLM source-image points', t, 'image_points') for t in recovery]
+                        else:
+                            scheduled = [(q, t, 'text') for q, t in schedule]
+                            scheduled += [(ent['segmentation_prompt'], t, 'visible_anchor') for t in anchors]
+                            if ent['query_box'] is not None and ent['query_frame_policy'] == 'fixed':
+                                scheduled.append(('VLM source-image box', ent['query_frame'], 'image_box'))
                         for attempt_index, (query, query_frame, mode) in enumerate(scheduled):
                             additional = mode != 'text'
-                            if additional and (identity_unresolved or any(
+                            if additional and mode != 'image_points' and (identity_unresolved or any(
                                 track[:, query_frame].any() for track in [base_masks, *extra_masks]
                             )):
                                 continue
@@ -102,6 +121,9 @@ def main():
                             if mode == 'image_box':
                                 x0, y0, x1, y1 = ent['query_box']
                                 prompt = dict(bounding_boxes=[[x0, y0, x1 - x0, y1 - y0]], bounding_box_labels=[1])
+                            elif mode == 'image_points':
+                                seed = recovery[query_frame]
+                                prompt = dict(points=seed['points'], point_labels=seed['point_labels'], obj_id=1)
                             attempt=attempt_dir/f'{attempt_index:02d}';attempt.mkdir()
                             session=predictor.handle_request(dict(type='start_session',resource_path=str(frames)))['session_id']
                             try:
@@ -123,6 +145,8 @@ def main():
                             attempt_frame_selection={**frame_selection,'selected_frame':query_frame,'planned_frame':ent['query_frame'],'fallback_policy':'bounded canonical anchors after absent/unique sparse evidence'}
                             evidence=dict(query=query,native_data=reference(attempt/'native_masks.npz'),coordinate_mapping=reference(p/'coordinate_mapping.json'),propagation_requests=[{k:v for k,v in req.items() if k!='session_id'} for req in propagation_requests('',query_frame,len(z['depth']))],query_frame_selection=attempt_frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(attempt/'masks.npz'),policy='canonical fallback after absent or unique sparse evidence; cross-query identity agreement required')
                             evidence.update(prompt_mode=mode, prompt=prompt)
+                            if mode == 'image_points':
+                                evidence['visual_evidence'] = recovery[query_frame]['evidence']
                             if len(ids)==1 and not additional:
                                 current_agreements=[attempt_identity_agreement(old,masks[0]) for old in previous_tracks]
                                 agreements.extend(current_agreements)
@@ -145,7 +169,12 @@ def main():
                         ids = base_ids + extra_ids
                         np.savez_compressed(dest/'masks.npz',masks=masks,ids=np.array(ids,dtype='U100'))
                         report=dict(entity=ent['id'],query=base_query,primary_query=ent['segmentation_prompt'],query_attempts=attempts,selected_attempt=base_attempt,query_frame_selection=base_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(dest/'masks.npz'),status='pending_current_chat_visual_identity_review')
-                        report['cross_attempt_identity']=agreements
+                        report['cross_attempt_identity'] = previous.get('cross_attempt_identity', []) if previous else agreements
+                        if previous:
+                            report['previous_observation'] = ent['previous_observation']
+                            if previous.get('status') == 'blocked_observation_evidence':
+                                report.update(status=previous['status'], evidence_issue=previous['evidence_issue'])
+
                         if identity_unresolved:
                             report.update(status='blocked_observation_evidence',evidence_issue={'issue':'unresolved_cross_query_identity','attempts':attempts})
                         if ent['candidate_association']=='temporal_fragments_in_parent' and len(ids)>1:
