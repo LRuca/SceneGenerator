@@ -309,7 +309,23 @@ def expand_calibration(bundle, frames, candidate):
     return np.repeat(K[:1], len(times), axis=0), output
 
 
-def evaluate(a, calibration, tracks, *, rotation_only=False, by_frame=False):
+def heldout_depth_layers(a, tracks):
+    """Partition held-out static tracks by their source depth, before scoring cameras."""
+    depth = np.array([np.median(reference_depth(a, frames, uv)) for frames, uv in tracks])
+    near_count = len(depth)//5
+    if near_count < 12:
+        return {}
+    order = np.argsort(depth, kind='stable')
+    if depth[order[near_count-1]] >= depth[order[len(depth)//2]]:
+        return {}
+    return dict(near=order[:near_count], remaining=order[near_count:])
+
+
+def error_quantiles(errors):
+    return dict(tracks=len(errors), p50_px=float(np.median(errors)), p90_px=float(np.percentile(errors, 90)))
+
+
+def evaluate(a, calibration, tracks, *, rotation_only=False, by_frame=False, depth_layers=None):
     """Predict an unused middle observation of each entirely held-out track."""
     K, c2w = calibration
     errors = []
@@ -336,7 +352,21 @@ def evaluate(a, calibration, tracks, *, rotation_only=False, by_frame=False):
         return frame_errors
     if not errors:
         return None
-    return dict(tracks=len(errors), p50_px=float(np.median(errors)), p90_px=float(np.percentile(errors, 90)))
+    score = error_quantiles(errors)
+    if depth_layers:
+        values = np.asarray(errors)
+        score['depth_layers'] = {name: error_quantiles(values[index]) for name, index in depth_layers.items()}
+    return score
+
+
+def camera_rejection(current, candidate, relative_gain):
+    if candidate['p50_px'] >= current['p50_px']*(1-relative_gain) or candidate['p90_px'] >= current['p90_px']:
+        return 'heldout_error_did_not_improve'
+    for name, baseline in current.get('depth_layers', {}).items():
+        observed = candidate['depth_layers'][name]
+        if observed['p90_px'] > baseline['p90_px'] + max(.5, .15*baseline['p90_px']):
+            return 'heldout_depth_layer_regressed'
+    return None
 
 
 def guard_local_poses(bundle, candidate, coverage, tracks, *, rotation_only=False):
@@ -422,25 +452,37 @@ def calibrate(a, excluded):
              for i, j, H, x, y in homographies if i in frame_map and j in frame_map]
     roi = rotation_candidate(partial, pairs)
     diagnostics['interpolated_frames'] = np.flatnonzero(coverage < 8).tolist()
-    if roi is None:
-        return None, dict(diagnostics, reason='insufficient_rotation_evidence', seconds=time.monotonic()-started)
-    pan = expand_calibration(a, frames, roi)
-    pan[1][:, :3, 3] = roi[1][0, :3, 3]
-    pan, rotation_local = guard_local_poses(a, pan, coverage, test, rotation_only=True)
-    diagnostics['local_validation'] = dict(rotation=rotation_local)
     original = (a['K'], a['c2w'])
     original, vggt_local = guard_local_poses(a, original, coverage, test)
-    diagnostics['local_validation']['vggt'] = vggt_local
-    baseline = evaluate(a, original, test)
-    rotation = evaluate(a, pan, test, rotation_only=True)
-    scores = dict(vggt=baseline, rotation=rotation)
+    diagnostics['local_validation'] = dict(vggt=vggt_local)
+    depth_layers = heldout_depth_layers(a, test)
+    baseline = evaluate(a, original, test, depth_layers=depth_layers)
+    scores = dict(vggt=baseline)
+    current = baseline
     selection = original if any(row['selected'] in ('absolute', 'aligned_vggt')
                                 for row in vggt_local['repairs']) else None
-    if rotation['p50_px'] < baseline['p50_px']*.9 and rotation['p90_px'] < baseline['p90_px']:
-        selection = pan
-        diagnostics['selected'] = 'rotation'
+    rejected = {}
+    if roi is not None:
+        pan = expand_calibration(a, frames, roi)
+        pan[1][:, :3, 3] = roi[1][0, :3, 3]
+        pan, rotation_local = guard_local_poses(a, pan, coverage, test, rotation_only=True)
+        diagnostics['local_validation']['rotation'] = rotation_local
+        rotation = evaluate(a, pan, test, rotation_only=True, depth_layers=depth_layers)
+        scores['rotation'] = rotation
+        reason = camera_rejection(current, rotation, .10)
+        if reason:
+            rejected['rotation'] = reason
+        else:
+            selection, current = pan, rotation
+            diagnostics['selected'] = 'rotation'
+    else:
+        rejected['rotation'] = 'insufficient_rotation_evidence'
+
+    # The translation solver can initialize from source geometry when the
+    # homographies do not establish a rotation-only camera.
+    seed = roi if roi is not None else (partial['K'], partial['c2w'])
     try:
-        full = translation_candidate(partial, roi, filtered)
+        full = translation_candidate(partial, seed, filtered)
     except ImportError:
         diagnostics['translation_backend'] = 'pycolmap_unavailable'
         full = None
@@ -448,13 +490,17 @@ def calibrate(a, excluded):
         shifted = expand_calibration(a, frames, full[:2])
         shifted, translation_local = guard_local_poses(a, shifted, coverage, test)
         diagnostics['local_validation']['translation'] = translation_local
-        full_score = evaluate(a, shifted, test)
+        full_score = evaluate(a, shifted, test, depth_layers=depth_layers)
         scores['translation'] = full_score
-        current = rotation if selection is not None else baseline
-        if (full_score['p50_px'] < min(current['p50_px'], rotation['p50_px'])*.85
-                and full_score['p90_px'] < min(current['p90_px'], rotation['p90_px'])):
+        reason = camera_rejection(current, full_score, .15)
+        if reason:
+            rejected['translation'] = reason
+        else:
             selection = shifted
             diagnostics.update(selected='translation', **full[2])
+    elif 'translation_backend' not in diagnostics:
+        rejected['translation'] = 'no_scale_verified_translation'
+    diagnostics['rejected_candidates'] = rejected
     return selection, dict(diagnostics, validation=scores, seconds=time.monotonic()-started)
 
 

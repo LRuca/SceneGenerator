@@ -4,7 +4,9 @@ from unittest.mock import patch
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from scene_baseline.camera_calibration import guard_local_poses
+from scene_baseline.camera_calibration import (
+    calibrate, camera_rejection, evaluate, guard_local_poses, heldout_depth_layers,
+)
 from tools.scene_data.bind_scene_parts import compatible_crossings, order_source_crossings, shared_route, station_direction
 from tools.scene_data.compile_hypotheses import human_spatial
 from tools.scene_data.observation_timeline import compile_transitions
@@ -26,6 +28,46 @@ class ConstraintFitTest(unittest.TestCase):
             (_, kept), report = guard_local_poses(a, (K, poses), coverage, [])
         np.testing.assert_allclose(kept, poses)
         self.assertEqual(report["repairs"][0]["selected"], "preserved_by_background")
+
+    def test_global_gain_cannot_hide_near_depth_regression(self):
+        n, h, w = 5, 90, 160
+        camera = np.repeat(np.eye(4)[None], n, axis=0)
+        intrinsics = np.repeat(np.array([[125., 0, 80], [0, 125., 45], [0, 0, 1.]])[None], n, axis=0)
+        a = dict(depth=np.full((n, h, w), 6.))
+        a['depth'][:, :, :47] = 2.
+        frames = np.arange(n)
+        tracks = []
+        for i in range(75):
+            near = i < 15
+            pixel = [20+(i%10) if near else 70+(i%30), 20+i%45]
+            uv = np.repeat(np.array(pixel, float)[None], n, axis=0)
+            uv[2, 0] += 1. if near else 3.
+            tracks.append((frames, uv))
+        layers = heldout_depth_layers(a, tracks)
+        baseline = evaluate(a, (intrinsics, camera), tracks, rotation_only=True, depth_layers=layers)
+        candidate = dict(baseline, p50_px=1., p90_px=2., depth_layers=dict(baseline['depth_layers']))
+        candidate['depth_layers']['near'] = dict(candidate['depth_layers']['near'], p90_px=3.)
+        self.assertEqual(len(layers['near']), 15)
+        self.assertEqual(camera_rejection(baseline, candidate, .15), 'heldout_depth_layer_regressed')
+
+    def test_translation_is_considered_without_a_rotation_fit(self):
+        camera = np.repeat(np.eye(4)[None], 5, axis=0)
+        intrinsics = camera[:, :3, :3].copy()
+        bundle = dict(depth=np.ones((5, 10, 12)), rgb=None, K=intrinsics, c2w=camera, times_s=np.arange(5))
+        tracks = [(np.arange(5), np.zeros((5, 2)))]*25
+        repaired = dict(repairs=[])
+        with patch("scene_baseline.camera_calibration.background_tracks", return_value=(tracks, tracks, [])), \
+             patch("scene_baseline.camera_calibration.rotation_candidate", return_value=None), \
+             patch("scene_baseline.camera_calibration.translation_candidate",
+                   return_value=(intrinsics, camera, {})) as translation, \
+             patch("scene_baseline.camera_calibration.guard_local_poses",
+                   side_effect=[((intrinsics, camera), repaired), ((intrinsics, camera), repaired)]), \
+             patch("scene_baseline.camera_calibration.evaluate",
+                   side_effect=[dict(p50_px=4., p90_px=8.), dict(p50_px=.4, p90_px=1.)]):
+            _, report = calibrate(bundle, np.zeros((5, 10, 12), bool))
+        translation.assert_called_once()
+        self.assertEqual(report['selected'], 'translation')
+        self.assertEqual(report['rejected_candidates']['rotation'], 'insufficient_rotation_evidence')
 
     def test_partial_human_extent_survives_compile_without_fake_ankle(self):
         q = np.zeros((3, 100, 100), bool)
