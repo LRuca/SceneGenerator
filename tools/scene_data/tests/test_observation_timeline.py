@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from scene_baseline.storage import reference, write_json
+from scene_baseline.storage import read_json, reference, write_json
 from scene_baseline.visibility_transition import bridge_source_timeline
 from tools.scene_data.compile_hypotheses import mark_human_occlusions
 from tools.scene_data.fit_checkpoints import Checkpoints
@@ -73,6 +73,14 @@ class ObservationTimelineTest(unittest.TestCase):
         event = phases[0]["passage_events"][0]
         self.assertEqual((event["object_part"], event["axis"], event["side"]), ("first", "x", "far"))
         self.assertEqual(event["crossings"], [dict(part="occupancy", landmark="head", frames=[0, 4])])
+
+    def test_source_text_artifacts_are_utf8(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "evidence.json"
+            evidence = {"note": "人物经过障碍物 — 地面接触"}
+            write_json(path, evidence)
+            self.assertEqual(read_json(path), evidence)
+            self.assertIn("地面".encode("utf-8"), path.read_bytes())
 
     def test_checkpoint_reuses_only_when_content_and_code_match(self):
         with tempfile.TemporaryDirectory() as tmp:

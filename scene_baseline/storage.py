@@ -26,11 +26,11 @@ def verify(ref):
     return inside(ref["path"])
 
 def read_json(path):
-    return json.loads(inside(path).read_text())
+    return json.loads(inside(path).read_text(encoding="utf-8"))
 
 def write_json(path,obj):
     p=inside(path);p.parent.mkdir(parents=True,exist_ok=True)
-    with p.open("x") as f: json.dump(obj,f,indent=2,ensure_ascii=False,allow_nan=False)
+    with p.open("x", encoding="utf-8") as f: json.dump(obj,f,indent=2,ensure_ascii=False,allow_nan=False)
 
 def new_run(path):
     p=inside(path);p.mkdir(parents=True,exist_ok=False);return p

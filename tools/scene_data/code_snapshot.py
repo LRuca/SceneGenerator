@@ -56,6 +56,7 @@ def freeze_code(out,driver_root):
 
 def snapshot_environment(snapshot):
     env=os.environ.copy();env['SCENE_DATA_CODE_SNAPSHOT']=str(Path(snapshot)/'snapshot.json')
+    env['PYTHONUTF8']='1'
     env['PYTHONPATH']=str(snapshot)+os.pathsep+env.get('PYTHONPATH','')
     return env
 

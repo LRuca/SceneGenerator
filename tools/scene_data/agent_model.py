@@ -19,7 +19,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if revision_parent is not None:
         previous=validate_decision(revision_parent,require_accept=False)
         if previous['decision']!='revise' or previous['repair_attempt']>=1:raise ValueError('No unused agent-authorized repair')
-        parent_packet=json.loads(verify(previous['packet']).read_text())
+        parent_packet=json.loads(verify(previous['packet']).read_text(encoding="utf-8"))
         if parent_packet['evidence']['source_video']['sha256']!=ref(run_dir/'rgb.mp4')['sha256']:
             raise ValueError('Repair source changed; stop before candidate construction')
     result=dict(status='agent_review_required',review_policy=POLICY,recipe=ref(out/'recipe.json'),
@@ -59,7 +59,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         if not saved_interactions.exists():saved_interactions.write_bytes(supplied)
         # Validate source/prompt bindings before constructing or fitting a scene.
         from scene_baseline.interaction_refinement import validate
-        metadata=json.loads((run_dir/'run.json').read_text())
+        metadata=json.loads((run_dir/'run.json').read_text(encoding="utf-8"))
         groups = validate(json.loads(supplied),out/'recipe.json',run_dir/'rgb.mp4',run_dir/'geometry/manifest.json',
                  entity_ids,metadata['frames'],passage_ids,wall_ids)
         from scene_baseline.passage_events import observed_events
@@ -218,7 +218,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if 'source_observations' in spatial:
         from scene_baseline.passage_views import export as export_views
         from tools.scene_data.observation_timeline import review_focus
-        events = json.loads((out/'final_events.json').read_text())['events']
+        events = json.loads((out/'final_events.json').read_text(encoding="utf-8"))['events']
         subjects, obstacles, focus, detailed = review_focus(
             spatial['source_observations'], bend_entities, groups, events)
         modeled, _, _ = load_scene(out/'fit/scene.json')
@@ -255,7 +255,7 @@ def package(recipe,out,run_dir,result):
     out=Path(out)
     if result.get('review_policy')!=POLICY:raise ValueError('Candidate is not from the agent review flow')
     decision=validate_decision(out)
-    approval=json.loads((out/'acceptance.json').read_text())
+    approval=json.loads((out/'acceptance.json').read_text(encoding="utf-8"))
     if result.get('scene')!=ref(out/'fit/scene.json') or approval['scene']!=result['scene']:raise ValueError('Reviewed scene changed')
     write(out/'conditioning_spec.json',dict(references=recipe['appearance'],prompt=decision['control_prompt'],
         duration_s=recipe.get('source_duration_s',4),review_policy=POLICY,
