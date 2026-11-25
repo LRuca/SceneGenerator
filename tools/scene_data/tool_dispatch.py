@@ -85,12 +85,13 @@ For a visible foreground terrain crest, mark its visible face only.
 finite_observations: For a nominated action requiring finite_crossing and clearance
 over a bounded physical edge/rail, return {action, obstacle, evidence,
 views:[{frame, ends:[[x,y],[x,y]], thickness, evidence}],
-stations:[{landmark, before:{frame,point:[x,y]}, after:{frame,point:[x,y]}, evidence}]}.
+stations:[{landmark OR part, before:{frame,point:[x,y]}, after:{frame,point:[x,y]}, evidence}]}.
 Identify the actual transversal edge that the subject clears, rather than the enclosing
 box, and mark the same two physical ends in the same order in several supplied views.
 If visible, thickness is apparent width measured normal to that edge, as a fraction of
 image width. Skip hidden edges and uncertain endpoints. Each station must be one of
-the corresponding spline's named landmarks. Mark its directly visible position on a
+the corresponding spline's named landmarks, or use part with an existing rigid proxy
+part ID (occupancy for a single rigid box) and its physical center. Mark its directly visible position on a
 before and after frame where you can bracket its passage. Follow source evidence for
 the crossing direction and which obstacle is cleared, and use separate windows for
 different body landmarks when supported. Do not invent a coordinate for a hidden end.
@@ -238,7 +239,7 @@ def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=
                    source_frames=frames)
     if coverage:
         context["action_evidence_gaps"] = [
-            dict(id=a["id"],subject=a["subject"],reference=a["reference"],
+            dict(id=a["id"],subject=a["subject"],reference=a["reference"],predicate_references=a.get("predicate_references",{}),
                  missing={k:v["reason"] for k,v in a["coverage"].items()
                           if v["status"]=="evidence_insufficient"}) for a in coverage]
         if previous:

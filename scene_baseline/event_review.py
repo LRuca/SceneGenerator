@@ -109,7 +109,11 @@ def review(scene_path, groups, spatial, out, width=160):
                 else:
                     position = (np.asarray(p['canonical_to_world']) @
                                 [*location.get('anchor', [0,0,0]), 1])[:3]
-                    bottom_samples.append(float(position@up))
+                    if event.get('finite_span'):
+                        vertices = part_mesh(p)[0]
+                        bottom_samples.append(float((vertices@up).min()))
+                    else:
+                        bottom_samples.append(float(position@up))
                 points.append(position)
             relative = np.asarray(points)-origin
             radius = .5*np.linalg.norm(matrix[:3,:3].T@lateral)
@@ -141,12 +145,18 @@ def review(scene_path, groups, spatial, out, width=160):
         if event.get('finite_span'):
             start = min(loc['frames'][0] for loc in event['crossings'])
             end = max(loc['frames'][1] for loc in event['crossings'])
-            meshes = [selected(t,subject,event['crossings'][0]['part']) for t in range(start,end+1)]
-            if all(items and items[0]['kind']=='cage' for items in meshes):
-                inv = np.linalg.inv(matrix)
-                samples = [np.asarray(items[0]['vertices'])@inv[:3,:3].T+inv[:3,3] for items in meshes]
-                if len({shape.shape for shape in samples}) == 1:
-                    checked['sampled_penetration'] = sampled_penetration(samples,meshes[0][0]['faces'])
+            inv = np.linalg.inv(matrix)
+            checks = []
+            for name in {loc['part'] for loc in event['crossings']}:
+                meshes = [selected(t,subject,name) for t in range(start,end+1)]
+                if not all(items for items in meshes):
+                    continue
+                geometry = [part_mesh(items[0]) for items in meshes]
+                samples = [np.asarray(verts)@inv[:3,:3].T+inv[:3,3] for verts,_,_ in geometry]
+                if len({sample.shape for sample in samples}) == 1:
+                    checks.append(sampled_penetration(samples,geometry[0][1]))
+            if checks:
+                checked['sampled_penetration'] = max(checks)
         return checked
 
     def relation_at(t, relation):
@@ -198,7 +208,7 @@ def review(scene_path, groups, spatial, out, width=160):
                         y = float(point@up)*passage['width']
                         height = passage.get('height')
                         locations.append(dict(frame=float(first+i+fraction),signed_distance=0.,
-                                              lateral_offset=x,crossing_sample=True,
+                                              lateral_offset=x,height_above_threshold=y,crossing_sample=True,
                                               within_opening=bool(abs(x)<=.5 and
                                                   (height is None or 0<=y<=height))))
                     locations.sort(key=lambda row:row['frame'])

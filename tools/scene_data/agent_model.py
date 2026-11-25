@@ -205,6 +205,10 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
             document, spatial, fitted_structure, arrays, tracks, bindings[0],
             {spec['entity']: spec for spec in member_specs}, occupied)
         write(out/'route_evidence.json', evidence_report)
+        if spatial.get('action_ledger'):
+            from tools.scene_data.action_constraints import build_ledger
+            phases = [phase for group in document['groups'] for phase in group['phases']]
+            build_ledger(spatial['action_ledger'],phases,spatial['entities'],{}, {})
         bound, mapping = bind_interactions(document, fitted_structure, arrays, tracks, bindings=bindings)
         write(out/'part_binding.json', mapping)
         if bound['groups']:

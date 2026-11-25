@@ -27,16 +27,25 @@ def normalize_actions(value, entities, references, offered):
                 or not evidence(row)):
             continue
         seen.add(identifier)
+        declared = row.get("predicate_references")
+        referents = ({key: value for key,value in declared.items() if key in predicates
+                      and (value is None or isinstance(value,str) and value in references and value!=subject)}
+                     if isinstance(declared,dict) else {})
         actions.append(dict(id=identifier, subject=subject, reference=reference,
-                            description=description.strip()[:300], frames=sorted(set(frames)),
+                            description=description.strip()[:300], frames=sorted(set(frames)), predicate_references=referents,
                             predicates=list(dict.fromkeys(k[:70] for k in predicates[:10])), evidence=evidence(row),
                             required=row.get("required") is True))
     return actions
 
 
+def reference_for(action, kind):
+    return action.get("predicate_references", {}).get(kind,action["reference"])
+
+
 def covers(action, subject, reference, frames, kind):
+    target = reference_for(action,kind)
     return (kind in action["predicates"] and subject == action["subject"]
-            and (action["reference"] is None or action["reference"] == reference)
+            and (target is None or target == reference)
             and min(frames) <= action["frames"][-1] and max(frames) >= action["frames"][0])
 
 
@@ -170,7 +179,7 @@ def verify_actions(ledger, events, finite_report):
 
 
 def refill_needed(actions):
-    return any(action["required"] and action["reference"] and
+    return any(action["required"] and reference_for(action,"finite_crossing") and
                action["coverage"].get("finite_crossing", {}).get("status") == "evidence_insufficient"
                for action in actions)
 
@@ -188,15 +197,18 @@ def finite_observations(actions, dispatch, spatial, shapes, masks, missing):
         if isinstance(identifier, str):
             grouped.setdefault(identifier, []).append(row)
     for action in actions:
-        identifier, subject, obstacle = action["id"], action["subject"], action["reference"]
+        identifier, subject, obstacle = action["id"], action["subject"], reference_for(action,"finite_crossing")
         kinds = set(action["predicates"]) & {"finite_crossing", "clearance", "order"}
         if "finite_crossing" not in kinds or not grouped.get(identifier):
             continue
         actor = by_id.get(subject, {})
         body = actor.get("axis_bend", {}).get("landmarks", {})
+        rigid_parts = {part["id"] for part in actor.get("rigid_pose", {}).get("parts", [])}
+        if actor.get("kind") == "box" and not actor.get("axis_bend") and not rigid_parts:
+            rigid_parts = {"occupancy"}
         shape = structures.get(obstacle)
         reason = "missing_supported_subject_or_obstacle"
-        if not shape or len(shape["parts"]) != 1 or not body or subject not in masks:
+        if not shape or len(shape["parts"]) != 1 or not (body or rigid_parts) or subject not in masks:
             missing[identifier] = dict.fromkeys(kinds, reason)
             continue
         views, brackets = {}, {}
@@ -215,9 +227,16 @@ def finite_observations(actions, dispatch, spatial, shapes, masks, missing):
                 views.setdefault(t, dict(frame=t, ends=points.tolist(), thickness=thickness,
                                          evidence=evidence(view) or evidence(row)))
             for sample in rows(row.get("stations"), 12):
-                name = sample.get("landmark")
-                if not isinstance(name, str) or name not in body or not evidence(sample):
+                name, part = sample.get("landmark"), sample.get("part")
+                if isinstance(name,str) and name in body and part is None:
+                    location = dict(landmark=name)
+                elif isinstance(part,str) and part in rigid_parts and not body and name is None:
+                    location = dict(part=part)
+                else:
                     continue
+                if not evidence(sample):
+                    continue
+                target = name or part
                 pair = []
                 for key in ("before", "after"):
                     mark = sample.get(key)
@@ -231,8 +250,8 @@ def finite_observations(actions, dispatch, spatial, shapes, masks, missing):
                     pair.append(dict(frame=t, point=point.tolist()))
                 if len(pair) == 2 and pair[0]["frame"] < pair[1]["frame"]:
                     key = (pair[1]["frame"]-pair[0]["frame"], pair[0]["frame"])
-                    if name not in brackets or key < brackets[name][0]:
-                        brackets[name] = key, dict(landmark=name, samples=pair, evidence=evidence(sample))
+                    if target not in brackets or key < brackets[target][0]:
+                        brackets[target] = key, dict(location,samples=pair,evidence=evidence(sample))
         if len(views) < 2 or not brackets:
             reason = "insufficient_barrier_endpoint_views" if len(views) < 2 else "no_visible_station_bracket"
             missing[identifier] = dict.fromkeys(kinds, reason)
@@ -263,7 +282,8 @@ def resolve_finite(scene, arrays, document, proposals):
         group = next((group for group in interactions["groups"]
                       if any(m["entity"] == subject and "root" in m["adjust"] for m in group["members"])), None)
         if (not actor or not original or not group or original["motion"] != "static"
-                or len(original["parts"]) != 1 or not actor.get("deformation", {}).get("landmarks")):
+                or len(original["parts"]) != 1
+                or not (actor["motion"] == "rigid" or actor.get("deformation", {}).get("landmarks"))):
             reports[identifier] = dict(status="unresolved",reason="missing_fitted_geometry")
             continue
         if obstacle in geometry:
@@ -285,9 +305,18 @@ def resolve_finite(scene, arrays, document, proposals):
         if abs(travel) < .05*report["span"]:
             reports[identifier] = dict(report,status="unresolved",reason="crossing_direction_ambiguous")
             continue
-        crossings = [dict(part="occupancy",landmark=row["landmark"],
-                          frames=[m["frame"] for m in row["samples"]])
-                     for row in proposal["stations"]]
+        names = actor.get("deformation", {}).get("landmarks", {})
+        actor_parts = {part["id"] for part in actor["parts"]}
+        crossings = []
+        for row in proposal["stations"]:
+            frames = [mark["frame"] for mark in row["samples"]]
+            if row.get("landmark") in names and "occupancy" in actor_parts:
+                crossings.append(dict(part="occupancy",landmark=row["landmark"],frames=frames))
+            elif actor["motion"]=="rigid" and row.get("part") in actor_parts:
+                crossings.append(dict(part=row["part"],anchor=[0,0,0],frames=frames))
+        if len(crossings) != len(proposal["stations"]):
+            reports[identifier] = dict(report,status="unresolved",reason="source_stations_do_not_bind_fitted_parts")
+            continue
         if any(a["frames"][0] >= b["frames"][1] for a,b in zip(crossings,crossings[1:])):
             reports[identifier] = dict(report,status="unresolved",reason="station_windows_conflict")
             continue
@@ -297,18 +326,18 @@ def resolve_finite(scene, arrays, document, proposals):
                      action_predicates=proposal["predicates"], evidence=proposal["evidence"])
         group["phases"].append(dict(frames=[first,last],evidence=event["evidence"],
                                     relations=[],passage_events=[event]))
-        tracked = list(actor["deformation"].get("track_keys", []))
-        existing = {(key["frame"],name) for key in tracked for name in key["landmarks"]}
-        for row in proposal["stations"]:
-            name = row["landmark"]
-            station = actor["deformation"]["landmarks"][name]["station"]
-            for sample in row["samples"]:
-                t = sample["frame"]
-                if (t,name) not in existing:
-                    tracked.append(dict(frame=t,landmarks=[name],stations=[station],points=[sample["point"]],
-                                        evidence=row["evidence"]))
-                    existing.add((t,name))
-        actor["deformation"]["track_keys"] = sorted(tracked,key=lambda key:key["frame"])
+        if names:
+            tracked = list(actor["deformation"].get("track_keys", []))
+            existing = {(key["frame"],name) for key in tracked for name in key["landmarks"]}
+            for row in proposal["stations"]:
+                name = row["landmark"]
+                for sample in row["samples"]:
+                    t = sample["frame"]
+                    if (t,name) not in existing:
+                        tracked.append(dict(frame=t,landmarks=[name],stations=[names[name]["station"]],
+                                            points=[sample["point"]], evidence=row["evidence"]))
+                        existing.add((t,name))
+            actor["deformation"]["track_keys"] = sorted(tracked,key=lambda key:key["frame"])
         geometry[obstacle] = rail
         report["status"] = "compiled"
         report["station_windows"] = crossings

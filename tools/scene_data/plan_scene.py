@@ -49,6 +49,7 @@ Return one JSON object:
  "actions": [{"id":"stable_lowercase_id","subject":"entity ID","reference":"another entity, structure or support ID, or null",
               "description":"free-text action to preserve","frames":[<supplied geometry_frame>],
               "predicates":["projection"|"depth_order"|"finite_crossing"|"clearance"|"contact"|"order"],
+              "predicate_references":{"predicate":"different entity, structure, support ID, or null"},
               "required":true|false,"evidence":"what the source actually shows"}],
  "tool_focus": [{"frames": [<supplied geometry_frame>], "evidence": "brief change in pose, contact, or occlusion that determines the action"}],
  "passages": [{"id": "lowercase_snake_case", "wall": "structure ID",
@@ -101,6 +102,8 @@ to the other; use clearance if the body must clear a solid. Use order when sever
 visible parts follow one another through the same crossing. Use projection for
 frame-boundary or visible-footprint requirements, contact for actual visible contact.
 Only list conditions that are central to this action and supported in the source.
+Use predicate_references if a condition uses a different reference, such as a
+landing surface for contact and a barrier for finite_crossing.
 An action description is not a tool name.
 prompt_assessment: split the original prompt into its claims and judge each one from
 the frames. Each quote must be copied verbatim from the original prompt.

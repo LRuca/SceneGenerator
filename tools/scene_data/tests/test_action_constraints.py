@@ -1,11 +1,13 @@
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import torch
 
+from scene_baseline.event_review import review
 from scene_baseline.finite_barrier import annotate_span, fit_barrier, sampled_penetration, span_terms
 from scene_baseline.passage_events import crossing_report
-from tools.scene_data.action_constraints import build_ledger, normalize_actions, verify_actions
+from tools.scene_data.action_constraints import build_ledger, normalize_actions, resolve_finite, verify_actions
 
 
 def named_action(predicates):
@@ -48,6 +50,14 @@ class ActionConstraintTests(unittest.TestCase):
         self.assertEqual(relation["action_ids"],["motion"])
         self.assertTrue(all(a["coverage"][a["predicates"][0]]["status"]=="compiled" for a in built))
 
+    def test_contact_uses_the_action_support_reference(self):
+        action = dict(named_action(["finite_crossing","contact"]),predicate_references={"contact":"floor"})
+        contact = dict(kind="supported_by",basis="observed",subject="actor",object="floor")
+        phase = dict(frames=[2,4],relations=[contact])
+        ledger = build_ledger([action],[phase],[],{}, {})
+        self.assertEqual(ledger[0]["coverage"]["contact"]["status"],"compiled")
+        self.assertEqual(ledger[0]["coverage"]["finite_crossing"]["status"],"evidence_insufficient")
+
     def test_finite_crossing_rejects_outside_rail_span_and_collision(self):
         action = named_action(["finite_crossing","clearance"])
         observation = {"motion":dict(views=[dict(frame=1),dict(frame=4)])}
@@ -77,6 +87,64 @@ class ActionConstraintTests(unittest.TestCase):
         check = dict(kind="passage",event=dict(action_ids=["motion"],action_predicates=action["predicates"]),
                      crossings=[dict(location={},hits=hits)])
         self.assertEqual(verify_actions(ledger,[check],{})[0]["status"],"failed")
+
+    def test_resolved_barrier_reaches_final_scene_audit(self):
+        n,h,w = 5,100,160
+        poses = np.repeat(np.eye(4)[None],n,axis=0)
+        poses[:,0,3] = np.linspace(-.35,.35,n)
+        K = np.repeat(np.array([[[110.,0,80],[0,110.,50],[0,0,1.]]]),n,axis=0)
+        bundle = dict(depth=np.full((n,h,w),3.),K=K,c2w=poses,times_s=np.arange(n)/12)
+        endpoints = np.array([[-.6,.1,3.],[.6,.1,3.]])
+        views = []
+        for t in range(n):
+            px = (endpoints-poses[t,:3,3])@K[t].T
+            views.append(dict(frame=t,ends=((px[:,:2]/px[:,2:]+.5)/[w,h]).tolist(),thickness=.012))
+        physical = np.repeat(np.eye(4)[None],n,axis=0)
+        physical[:,1,3] = .3
+        physical[:,2,3] = np.linspace(2.3,3.7,n)
+        controls = np.tile([[0.,0.,-.25],[0.,0.,0.],[0.,0.,.25]],(n,1,1))
+        body = dict(id="actor",motion="deformable",renderable=[True]*n,
+                    parts=[dict(id="occupancy",kind="box",canonical_to_entity=np.eye(4).tolist())],
+                    entity_to_world=physical.tolist(),
+                    deformation=dict(schema="scene_baseline.spline_box.v1",controls=controls.tolist(),
+                                     section_reference=[[0.,1.,0.]]*n,section_size=[.15,.1],
+                                     state_source=["source_key"]*n,
+                                     landmarks={"front":dict(station=.8,span=[.7,.9]),
+                                                "rear":dict(station=.2,span=[.1,.3])}))
+        root = np.eye(4)
+        root[:3,3] = [0,.1,3.]
+        rail = dict(id="barrier",motion="static",renderable=[True]*n,initialization={},
+                    entity_to_world=[root.tolist()],
+                    parts=[dict(id="body",kind="box",canonical_to_entity=np.eye(4).tolist())])
+        scene = dict(schema="scene_baseline.scene.v1",ground_normal=[0,1,0],entities=[body,rail])
+        document = dict(groups=[dict(members=[dict(entity="actor",adjust=["root"])],phases=[])])
+        action = named_action(["finite_crossing","clearance","order"])
+        stations = [dict(landmark=name,samples=[dict(frame=t,point=[.5,.5]) for t in (0,4)],evidence="visible")
+                    for name in ["front","rear"]]
+        source = {"motion":dict(subject="actor",obstacle="barrier",evidence="source",
+                                views=views,stations=stations,predicates=action["predicates"])}
+        ledger = build_ledger([action],[],[],source,{})
+        fitted, compiled, report = resolve_finite(scene,bundle,document,source)
+        self.assertEqual(report["motion"]["status"],"compiled")
+        self.assertEqual(len(fitted["entities"][0]["deformation"]["track_keys"]),4)
+        with patch("scene_baseline.event_review.load_scene",return_value=(fitted,{},bundle)), \
+             patch("scene_baseline.event_review.reference",return_value={}), \
+             patch("scene_baseline.event_review.write_json") as save:
+            review("synthetic",compiled["groups"],{},"result")
+        events = save.call_args.args[1]["events"]
+        self.assertTrue(all(r["hits"][0]["within_span"] for r in events[0]["crossings"]))
+        self.assertEqual(verify_actions(ledger,events,report)[0]["status"],"verified")
+
+        rigid = dict(body,motion="rigid",parts=[dict(id="occupancy",kind="box",
+                     canonical_to_entity=np.diag([.12,.15,.20,1.]).tolist())])
+        del rigid["deformation"]
+        rigid_station = dict(part="occupancy",samples=[dict(frame=t,point=[.5,.5]) for t in (0,4)],
+                             evidence="visible rigid center")
+        source["motion"].update(stations=[rigid_station],predicates=["finite_crossing","clearance"])
+        _, compiled, report = resolve_finite(dict(scene,entities=[rigid,rail]),bundle,document,source)
+        self.assertEqual(report["motion"]["status"],"compiled")
+        event = compiled["groups"][0]["phases"][0]["passage_events"][0]
+        self.assertEqual(event["crossings"][0]["anchor"],[0,0,0])
 
     def test_fits_same_horizontal_edge_across_views(self):
         n,h,w = 4,100,160
