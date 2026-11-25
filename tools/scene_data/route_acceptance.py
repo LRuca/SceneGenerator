@@ -1,0 +1,58 @@
+"""Evaluate independently witnessed route events on the actual rendered scene."""
+from collections import defaultdict
+
+from scene_baseline.storage import read_json
+
+
+def assessment(events):
+    required, local, timing = [], [], defaultdict(list)
+    crossings = []
+    for row in events:
+        event = row["event"]
+        if row["kind"] == "passage" and any(c["location"].get("witness_strength") for c in row["crossings"]):
+            for crossing in row["crossings"]:
+                loc = crossing["location"]
+                if not loc.get("witness_strength"):
+                    continue
+                hits = [h for h in crossing["hits"] if h["side_matches"] is True]
+                clear = [h for h in hits if h.get("clearance_radii", 0.) >= -.05]
+                frame = loc.get("witness_frame", sum(loc["frames"])//2)
+                item = dict(entity=event["subject"], obstacle=event["object"], part=event["object_part"],
+                            landmark=loc["landmark"], frame=frame, side=event["side"], frames=loc["frames"])
+                if not hits or not clear:
+                    failure = dict(item, reason="missed_crossing" if not hits else "insufficient_clearance")
+                    crossings.append(failure)
+                    if loc["witness_strength"] >= 2:
+                        required.append(failure)
+                if clear:
+                    key = event["subject"], event["object"], event["axis"], loc["landmark"]
+                    timing[key].append((row.get("gate_position", 0.), clear[0]["frame"], item, loc["witness_strength"]))
+        if row["kind"] == "occludes" and event.get("enforce_local_order"):
+            for frame in row["frames"]:
+                if frame.get("source_region_overlap", 0) == 0 or not frame.get("source_region_subject_in_front", 0):
+                    local.append(dict(entity=event["subject"], obstacle=event["object"], frame=frame["frame"]))
+    for entries in timing.values():
+        entries.sort(key=lambda row: row[0])
+        for before, after in zip(entries, entries[1:]):
+            if after[0] > before[0] and after[1] <= before[1]:
+                failure = dict(after[2], reason="out_of_order")
+                crossings.append(failure)
+                if min(before[3], after[3]) >= 2:
+                    required.append(failure)
+    return dict(status="event_failed" if required else "no_failed_required_event",
+                required_failures=required, crossing_failures=crossings, local_failures=local)
+
+
+def compare_candidates(candidates, groups, spatial):
+    """Use one common set of source events to score the two resulting geometries."""
+    from scene_baseline.event_review import review
+
+    scores = {}
+    for name, path in candidates.items():
+        audit = path.parent / "selection_events.json"
+        review(path, groups, spatial, audit)
+        result = assessment(read_json(audit)["events"])
+        scores[name] = dict(result, ranking=[len(result[key]) for key in
+                            ("required_failures", "crossing_failures", "local_failures")])
+    chosen = min(scores, key=lambda name: scores[name]["ranking"])
+    return chosen, scores

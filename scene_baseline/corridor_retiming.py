@@ -71,7 +71,7 @@ def meshes(entity, progress):
     path = torch.tensor(route['points'], dtype=torch.float64)
     arc = torch.cat((path.new_zeros(1), path.diff(dim=0).norm(dim=-1).cumsum(0)))
     centers = sweep_controls(path, arc, path.new_tensor(progress), route['length'],
-                             len(state['controls'][0]))
+                             len(state['controls'][0]), route.get('station_sign', 1))
     basis, derivative = sampling_basis(centers.shape[1])
     vertices = swept_vertices(centers, path.new_tensor(state['ground_normal']).expand(len(centers), 3),
                               path.new_tensor(section_dimensions(state)), path.new_tensor(basis),

@@ -75,6 +75,53 @@ def refine_members(entity, arrays, frames, axis=0):
     return corrected, info
 
 
+def refine_endpoints(entity, arrays, frames, mapping):
+    """Fit upright height and vertical center when the actual ends were seen."""
+    names = {p["id"]: i for i, p in enumerate(entity["parts"])}
+    samples = {}
+    for t, rows in frames.items():
+        for row in rows:
+            witness = row.get("observed_ends")
+            target = mapping.get(row["id"])
+            if witness and target in names:
+                samples.setdefault(target, {})[int(t)] = [witness["top"], witness["bottom"]]
+    result, reports = deepcopy(entity), []
+    root = np.asarray(entity["entity_to_world"][0])
+    up = root[:3, 1]
+    h, w = arrays["depth"].shape[1:]
+    for name, views in samples.items():
+        if len(views) < 3:
+            continue
+        frames = sorted(views)
+        projection = arrays["K"][frames] @ (np.linalg.inv(arrays["c2w"][frames]) @ root)[:, :3]
+        marks = np.array([views[t] for t in frames])
+        part = result["parts"][names[name]]
+        local = np.asarray(part["canonical_to_entity"])
+        direction = local[:3, 1]
+        if abs(direction[1]) < .99*np.linalg.norm(direction) or not np.isclose(np.linalg.norm(up), 1):
+            continue
+        tests = np.arange(len(frames)) % 3 == 1
+        def residual(value):
+            points = np.repeat(local[:3, 3][None], 2, axis=0)
+            points[:, 1] += value[0]*abs(direction[1])
+            points += np.array([.5, -.5])[:, None] * abs(direction)[None] * np.exp(value[1])
+            uvw = np.einsum("fij,pj->fpi", projection, np.c_[points, np.ones(2)])
+            return (uvw[..., :2]/uvw[..., 2:].clip(1e-6)+.5)/[w, h] - marks
+        initial = np.zeros(2)
+        solved = least_squares(lambda x: np.r_[residual(x)[~tests].ravel(), .003*x], initial,
+                               bounds=([-1., -1.1], [1., 1.1]), loss="soft_l1", f_scale=.015, max_nfev=35)
+        before = float(np.median(np.linalg.norm(residual(initial)[tests], axis=-1)))
+        after = float(np.median(np.linalg.norm(residual(solved.x)[tests], axis=-1)))
+        applied = after + .003 < before
+        if applied:
+            local[1, 3] += solved.x[0]*abs(direction[1])
+            local[:3, 1] *= np.exp(solved.x[1])
+            part["canonical_to_entity"] = local.tolist()
+        reports.append(dict(member=name, held_out_frames=[t for t, test in zip(frames, tests) if test],
+                            before=before, after=after, applied=applied))
+    return result, reports
+
+
 def refine_scene(path, scene, arrays, tracks, out):
     updated = dict(scene, entities=[])
     reports = []
@@ -84,9 +131,18 @@ def refine_scene(path, scene, arrays, tracks, out):
             if report:
                 reports.append(report)
         updated["entities"].append(entity)
+    ends = {}
+    if any(row.get("observed_ends") for frames in tracks.values() for rows in frames.values() for row in rows):
+        from tools.scene_data.bind_scene_parts import bind_members
+        mapping, _ = bind_members(updated, arrays, tracks)
+        for i, entity in enumerate(updated["entities"]):
+            eid = entity["id"]
+            if eid in mapping:
+                updated["entities"][i], ends[eid] = refine_endpoints(entity, arrays, tracks[eid], mapping[eid])
     folder = new_run(out)
-    write_json(folder/"report.json", dict(input_scene=reference(path), repeated_members=reports))
-    if any(row["applied"] for row in reports):
+    write_json(folder/"report.json", dict(input_scene=reference(path), repeated_members=reports,
+                                          physical_endpoints=ends))
+    if any(row["applied"] for row in reports) or any(row["applied"] for rows in ends.values() for row in rows):
         write_json(folder/"scene.json", updated)
         return folder/"scene.json", updated
     return path, scene

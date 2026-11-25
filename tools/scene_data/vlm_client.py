@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 BASE_URL = "http://v2.open.venus.oa.com/llmproxy"
-MODEL = "gpt-6.2-astra"
+MODEL = "gpt-6.2-sol"
 
 
 def image_part(image):

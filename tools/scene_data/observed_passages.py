@@ -1,6 +1,7 @@
 """Compile source-bracketed tracked crossings of repeated static structure."""
 from collections import defaultdict
 
+import cv2
 import numpy as np
 
 
@@ -22,6 +23,24 @@ def distance_to_member(t, point, member, strips):
     return relative @ normal / norm * np.sign(across @ normal)
 
 
+def source_side(point, landmark, relations):
+    """Use named local evidence, or a source patch at this particular station."""
+    matching = []
+    for t, side, name, polygon in relations:
+        if name is not None:
+            if name == landmark:
+                matching.append((t, side, 2))
+            continue
+        if polygon is None:
+            continue
+        contour = np.asarray(polygon, np.float32)
+        distance = cv2.pointPolygonTest(contour, tuple(map(float, point(t))), True)
+        # A section center can be just outside its visible fringe.
+        if distance >= -.025:
+            matching.append((t, side, 1))
+    return matching
+
+
 def observed_passages(spatial, strips, occlusions):
     """Require a named track on both sides of a member and local source depth order."""
     phases = []
@@ -38,9 +57,9 @@ def observed_passages(spatial, strips, occlusions):
         for (back, t), relations in occlusions.items():
             for rel in relations:
                 if back == eid and rel.get("subject_part"):
-                    observed[(rel["subject"], rel["subject_part"])].append((t, "far"))
+                    observed[(rel["subject"], rel["subject_part"])].append((t, "far", rel.get("object_landmark"), rel.get("polygon")))
                 elif rel["subject"] == eid and rel.get("object_part"):
-                    observed[(back, rel["object_part"])].append((t, "near"))
+                    observed[(back, rel["object_part"])].append((t, "near", rel.get("subject_landmark"), rel.get("polygon")))
         for obstacle, frames in strips.items():
             candidates = []
             for member in next(iter(frames.values()), []):
@@ -49,6 +68,7 @@ def observed_passages(spatial, strips, occlusions):
                 if not relations:
                     continue
                 for name, points in tracks.items():
+                    pixels = dict(points)
                     ordered = [(t, distance_to_member(t, uv, part, frames)) for t, uv in points if t in frames
                                and any(row["id"] == part for row in frames[t])]
                     for (lo, before), (hi, after) in zip(ordered, ordered[1:]):
@@ -58,34 +78,33 @@ def observed_passages(spatial, strips, occlusions):
                                for row in item.get("unseen_intervals", ())):
                             continue
                         crossing = (lo * abs(after) + hi * abs(before))/(abs(before) + abs(after))
-                        nearest = sorted((abs(t-crossing), side, t) for t, side in relations if lo <= t <= hi)
-                        if not nearest or nearest[0][0] > min(3, (hi-lo)/2):
+                        local = [row for row in relations if lo <= row[0] <= hi]
+                        position = lambda t: ((hi-t)*np.asarray(pixels[lo]) + (t-lo)*np.asarray(pixels[hi]))/(hi-lo)
+                        matching = source_side(position, name, local)
+                        nearest = sorted((-weight, abs(t-crossing), side, t)
+                                         for t, side, weight in matching if abs(t-crossing) <= min(3, (hi-lo)/2))
+                        if not nearest:
                             continue
-                        if any(distance <= nearest[0][0] + 1 and side != nearest[0][1]
-                               for distance, side, _ in nearest):
+                        quality, distance, side, observed_at = nearest[0]
+                        if any(q == quality and d <= distance+1 and other != side for q, d, other, _ in nearest):
                             continue
-                        _, side, observed_at = nearest[0]
-                        candidates.append((hi-lo, lo, part, name, hi, before, side, observed_at))
-            emitted = set()
-            for _, lo, part, name, hi, before, side, observed_at in sorted(candidates):
-                if part in emitted:
-                    continue
-                emitted.add(part)
-                compatible = [(lo, hi, name)]
-                for _, a, other_part, other_name, b, direction, other_side, _ in sorted(candidates):
-                    if (other_part == part and other_side == side and direction*before > 0
-                            and all(other_name != existing for _, _, existing in compatible)):
-                        compatible.append((a, b, other_name))
-                compatible.sort(key=lambda row: row[0]+row[1])
-                compatible = [row for i, row in enumerate(compatible)
-                              if i == 0 or row[1] > compatible[i-1][0]]
-                window = [min(a for a, _, _ in compatible), max(b for _, b, _ in compatible)]
-                evidence = (f"Source track {eid}/{name} crosses the projected axis of "
-                            f"{obstacle}/{part} between frames {lo} and {hi}. "
-                            f"Local source occlusion on frame {observed_at} places it on the {side} side.")
-                event = dict(subject=eid, object=obstacle, object_part=part, axis="x" if before < 0 else "-x",
-                             side=side, crossings=[dict(part="occupancy", landmark=landmark, frames=[a, b])
-                                                   for a, b, landmark in compatible],
-                             evidence=evidence)
-                phases.append(dict(frames=window, passage_events=[event], relations=[], evidence=evidence))
+                        candidates.append((quality, hi-lo, lo, hi, part, name, before, side, observed_at))
+            groups = defaultdict(list)
+            for quality, _, lo, hi, part, name, before, side, observed_at in sorted(candidates):
+                direction = "x" if before < 0 else "-x"
+                groups[part, direction, side].append((quality, lo, hi, name, observed_at))
+            for (part, direction, side), hits in sorted(groups.items()):
+                # Multiple inconsistent sides are separate source candidates.
+                crosses = {}
+                for quality, lo, hi, name, t in hits:
+                    crosses.setdefault(name, dict(part="occupancy", landmark=name, frames=[lo, hi],
+                                                   witness_frame=t, witness_strength=-quality))
+                windows = sorted(crosses.values(), key=lambda row: sum(row["frames"]))
+                windows = [r for i, r in enumerate(windows)
+                           if i == 0 or r["frames"][1] > windows[i-1]["frames"][0]]
+                phase = [min(r["frames"][0] for r in windows), max(r["frames"][1] for r in windows)]
+                evidence = f"Named source stations bracket the projected member {obstacle}/{part} with local {side} evidence."
+                event = dict(subject=eid, object=obstacle, object_part=part, axis=direction,
+                             side=side, crossings=windows, evidence=evidence, source_candidate=True)
+                phases.append(dict(frames=phase, passage_events=[event], relations=[], evidence=evidence))
     return phases

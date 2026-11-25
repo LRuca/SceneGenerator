@@ -164,15 +164,18 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if joint_bends:
         from scene_baseline.arc_box import fit_scene
         structural = fit_scene(structural, joint_bends, out/'initial_bend', initialize_only=True)
+    local_variant = None
     if interaction_hypotheses and spatial.get('repeated_member_tracks'):
-        from tools.scene_data.bind_scene_parts import bind_interactions
+        from tools.scene_data.bind_scene_parts import bind_interactions, bind_members
         from scene_baseline.passage_events import observed_events
         fitted_structure, _, arrays = load_scene(structural)
         from tools.scene_data.refit_repeated_parts import refine_scene
         structural, fitted_structure = refine_scene(
             structural, fitted_structure, arrays, spatial['repeated_member_tracks'], out/'member_refit')
         document = json.loads(saved_interactions.read_text(encoding="utf-8"))
-        bound, mapping = bind_interactions(document, fitted_structure, arrays, spatial['repeated_member_tracks'])
+        tracks = spatial['repeated_member_tracks']
+        bindings = bind_members(fitted_structure, arrays, tracks)
+        bound, mapping = bind_interactions(document, fitted_structure, arrays, tracks, bindings=bindings)
         write(out/'part_binding.json', mapping)
         if bound['groups']:
             saved_interactions = out/'bound_interaction_hypotheses.json'
@@ -180,6 +183,11 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
             groups = bound['groups']
             passage_phases = [item for group in groups for phase in group['phases'] for item in observed_events(phase)]
             has_corridor = any(event.get('corridor') for _, event in passage_phases)
+            if any(event.get('corridor') and event.get('source_candidate') for _, event in passage_phases):
+                local, _ = bind_interactions(document, fitted_structure, arrays, tracks,
+                                             use_shared_route=False, bindings=bindings)
+                local_variant = out/'local_interaction_hypotheses.json'
+                write(local_variant, local)
         else:
             groups, passage_phases, has_corridor = [], [], False
             interaction_hypotheses = None
@@ -188,14 +196,34 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         export_passage_views(structural, passage_phases, out/'passage_initial')
     if interaction_hypotheses:
         from scene_baseline.interaction_refinement import refine
+        pre_interaction_dir = fit_dir
         if has_corridor:
             fit_dir = out/'interaction_fit'
-        fitted_scene = refine(structural,saved_interactions,out/'recipe.json',run_dir/'rgb.mp4',fit_dir,steps=FIT_STEPS)
+        fitted_scene = refine(structural, saved_interactions, out/'recipe.json', run_dir/'rgb.mp4', fit_dir, steps=FIT_STEPS)
         if has_corridor:
             from scene_baseline.corridor_retiming import refine as refine_timing
-            retimed_dir = out/'fit_before_visibility' if refine_boundaries else visible_dir
-            refine_timing(fitted_scene, fit_dir/'report.json', retimed_dir)
+            retimed_dir = (out/'shared_candidate' if local_variant else
+                           out/'fit_before_visibility' if refine_boundaries else visible_dir)
+            retimed_scene = refine_timing(fitted_scene, fit_dir/'report.json', retimed_dir)
             retiming_report = retimed_dir/'report.json'
+            if local_variant:
+                from shutil import copyfile
+                from tools.scene_data.route_acceptance import compare_candidates
+                local_fit = out/'local_candidate'
+                local_scene = refine(structural, local_variant, out/'recipe.json', run_dir/'rgb.mp4', local_fit, steps=FIT_STEPS)
+                common = json.loads(local_variant.read_text(encoding="utf-8"))['groups']
+                candidates = {'shared': retimed_scene, 'local': local_scene}
+                selected_route, scores = compare_candidates(candidates, common, spatial)
+                write(out/'route_selection.json', dict(selected=selected_route, candidates=scores))
+                pre_interaction_dir.mkdir()
+                copyfile(candidates[selected_route], pre_interaction_dir/'scene.json')
+                retiming_report = None
+                fit_dir = pre_interaction_dir
+                report_dir = out/'interaction_fit' if selected_route == 'shared' else local_fit
+                copyfile(report_dir/'report.json', fit_dir/'report.json')
+                groups = common
+                passage_phases = [item for group in groups for phase in group['phases']
+                                  for item in observed_events(phase)]
         result['interaction_policy']='prompt_assessed_source_positive_group_refinement_v1'
     elif structure_hypotheses or structural != fit_dir/'scene.json':
         import shutil
@@ -234,6 +262,10 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if groups or spatial:
         from scene_baseline.event_review import review as review_events
         review_events(out/'fit/scene.json', groups, spatial, out/'final_events.json')
+        if 'repeated_member_tracks' in spatial and passage_phases:
+            from tools.scene_data.route_acceptance import assessment
+            events = json.loads((out/'final_events.json').read_text(encoding="utf-8"))['events']
+            write(out/'route_acceptance.json', dict(scene=ref(out/'fit/scene.json'), **assessment(events)))
     if 'source_observations' in spatial:
         from scene_baseline.passage_views import export as export_views
         from tools.scene_data.observation_timeline import review_focus

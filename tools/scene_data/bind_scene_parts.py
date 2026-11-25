@@ -24,6 +24,7 @@ def bind_members(scene, arrays, tracks, width=256):
         source = sorted({row["id"] for frame in frames.values() for row in frame})
         scores = np.zeros((len(source), len(names)))
         counts = np.zeros(len(source))
+        endpoint_errors = defaultdict(list)
         for t, rows in sorted((int(t), rows) for t, rows in frames.items()):
             parts = scene_parts(dict(entities=[entity]), t)
             if len(parts) != len(names):
@@ -37,24 +38,103 @@ def bind_members(scene, arrays, tracks, width=256):
                 i = source.index(row["id"])
                 counts[i] += 1
                 scores[i] += [2.*(area & p).sum()/max(area.sum()+p.sum(), 1) for p in projections]
+                source_xy = np.argwhere(area)[:, ::-1]
+                edge = np.asarray(row["polygon"])
+                axis = (edge[2:].mean(0) - edge[:2].mean(0)) * [width, height]
+                if np.linalg.norm(axis) < 2.:
+                    continue
+                axis /= np.linalg.norm(axis)
+                v = source_xy @ axis
+                for j, pixels in enumerate(projections):
+                    if not (area & pixels).any():
+                        continue
+                    projected = np.argwhere(pixels)[:, ::-1] @ axis
+                    errors = np.abs([v.min()-projected.min(), v.max()-projected.max()])/max(np.ptp(v), 1.)
+                    endpoint_errors[i, j].append(errors)
         scores /= counts[:, None].clip(1)
         ids, fitted = linear_sum_assignment(-scores)
         mapping = {}
+        vertical = {}
         for i, j in zip(ids, fitted):
             rivals = np.delete(scores[i], j)
             if scores[i, j] >= .13 and scores[i, j] >= rivals.max(initial=0.) + .025:
                 mapping[source[i]] = names[j]
+                errors = endpoint_errors[i, j]
+                if errors:
+                    median = np.median(errors, axis=0)
+                    vertical[source[i]] = dict(endpoint_residual_fraction=median.tolist(), frames=len(errors),
+                                               status="inspect" if median.max() > .2 else "aligned",
+                                               meaning="comparison with projected source strip endpoints")
         bindings[eid] = mapping
-        report[eid] = dict(mapping=mapping, unbound=sorted(set(source)-mapping.keys()),
+        report[eid] = dict(mapping=mapping, endpoint_verification=vertical, unbound=sorted(set(source)-mapping.keys()),
                            scores={name: {names[j]: round(float(value), 4) for j, value in enumerate(row)}
                                    for name, row in zip(source, scores)})
     return bindings, report
 
 
-def shared_route(scene, events):
+def station_direction(entity, forward):
+    """Compare observed world-space body orientation with the route direction."""
+    state = entity["deformation"]
+    if "controls" not in state:
+        return 1  # compatibility with externally authored sweep hypotheses
+    controls = np.asarray(state["controls"])
+    frames = state.get("fit_frames", np.flatnonzero(entity["renderable"]).tolist())
+    poses = np.asarray(entity["entity_to_world"])[frames, :3, :3]
+    ends = controls[frames, -1] - controls[frames, 0]
+    world = np.einsum("nij,nj->ni", poses, ends)
+    cosine = world @ (forward / np.linalg.norm(forward)) / np.linalg.norm(world, axis=1).clip(1e-8)
+    votes = cosine[abs(cosine) >= .25]
+    if len(votes) < 2 or abs(np.sign(votes).mean()) < .5:
+        return None
+    return 1 if np.median(votes) > 0 else -1
+
+
+def compatible_crossings(gates, stations, sign):
+    """Find a consistent subset under gate order and front-to-rear station order."""
+    ranked = []
+    for g, gate in enumerate(gates):
+        for row in gate["crossings"]:
+            name = row["landmark"]
+            if name in stations:
+                start, end = row["frames"]
+                ranked.append((-row.get("witness_strength", 1), end-start, g, name, row))
+    chosen, rejected = {}, []
+
+    def feasible(trial):
+        ordered = sorted(trial, key=lambda k: (k[0], -sign*stations[k[1]]["station"]))
+        earliest = {}
+        for gate, name in ordered:
+            start, end = trial[gate, name]["frames"]
+            prior = [value + .01 for (g, n), value in earliest.items() if n == name or g == gate]
+            earliest[gate, name] = max([start, *prior])
+            if earliest[gate, name] > end:
+                return False
+        return True
+
+    for _, _, gate, name, row in sorted(ranked, key=lambda item: item[:4]):
+        key = gate, name
+        if key in chosen:
+            continue
+        trial = dict(chosen)
+        trial[key] = row
+        if feasible(trial):
+            chosen = trial
+        else:
+            rejected.append(dict(part=gates[gate]["object_part"], landmark=name, frames=row["frames"]))
+    result = []
+    for g, gate in enumerate(gates):
+        crosses = [row for (i, _), row in chosen.items() if i == g]
+        crosses.sort(key=lambda row: -sign*stations[row["landmark"]]["station"])
+        if crosses:
+            result.append(dict(gate, crossings=crosses))
+    return result, rejected
+
+
+def shared_route(scene, events, diagnostics=None):
     """Assemble mutually compatible, source-supported crossings along one row."""
     entities = {e["id"]: e for e in scene["entities"]}
     eligible = defaultdict(list)
+    diagnostics = [] if diagnostics is None else diagnostics
     for phase, event in events:
         if event.get("corridor") or event["side"] not in ("near", "far"):
             continue
@@ -71,7 +151,9 @@ def shared_route(scene, events):
         parts = {p["id"]: p for p in entities[obstacle]["parts"]}
         valid = defaultdict(list)
         for phase, event in rows:
-            part = parts[event["object_part"]]
+            part = parts.get(event["object_part"])
+            if part is None:
+                continue
             world = np.asarray(entities[obstacle]["entity_to_world"][0]) @ np.asarray(part["canonical_to_entity"])
             up = np.asarray(scene["ground_normal"])
             upright = abs(world[:3, 1] @ up) > .99*np.linalg.norm(world[:3, 1])
@@ -91,36 +173,26 @@ def shared_route(scene, events):
         centers = np.array([root @ np.asarray(parts[name]["canonical_to_entity"])[:, 3] for name in order])
         if np.linalg.norm(forward) < 1e-6 or np.any(np.diff(centers[:, :3] @ forward) <= 1e-5):
             continue
-        if len({agreed[name][0][1]["side"] for name in order}) < 2:
+        state = entities[subject]["deformation"]
+        orientation = station_direction(entities[subject], forward)
+        if orientation is None:
+            diagnostics.append(dict(entity=subject, obstacle=obstacle, status="axis_direction_unknown"))
             continue
-        stations = entities[subject]["deformation"]["landmarks"]
-        corridor = []
-        for name in order:
-            observations = agreed[name]
-            samples = {}
-            for _, event in observations:
-                for cross in event["crossings"]:
-                    samples.setdefault(cross["landmark"], cross)
-            crosses = sorted(samples.values(), key=lambda row: sum(row["frames"]))
-            # Crossing order is timed evidence. Avoid ambiguous tied windows.
-            crosses = [row for i, row in enumerate(crosses) if i == 0 or row["frames"][1] > crosses[i-1]["frames"][0]]
-            event = observations[0][1]
-            corridor.append(dict(object_part=name, side=event["side"], evidence=event["evidence"],
-                                 crossings=crosses))
-        # Reject inconsistent timing for a repeat observation of the same point.
-        timeline = {}
-        conflict = False
-        for gate in corridor:
-            for row in gate["crossings"]:
-                landmark = row["landmark"]
-                if landmark not in stations or row["frames"][1] <= timeline.get(landmark, -1):
-                    conflict = True
-                timeline[landmark] = row["frames"][0]
-        if conflict:
+        stations = state["landmarks"]
+        corridor = [dict(object_part=name, side=agreed[name][0][1]["side"],
+                         evidence=agreed[name][0][1]["evidence"],
+                         crossings=[c for _, e in agreed[name] for c in e["crossings"]])
+                    for name in order]
+        corridor, rejected = compatible_crossings(corridor, stations, orientation)
+        diagnostics.append(dict(entity=subject, obstacle=obstacle, station_sign=orientation,
+                                status="candidate" if len(corridor) >= 2 else "insufficient_consistent_gates",
+                                rejected=rejected))
+        if len(corridor) < 2:
             continue
         anchor = corridor[-1]
         event = dict(subject=subject, object=obstacle, axis=axis, object_part=anchor["object_part"],
                      side=anchor["side"], evidence=anchor["evidence"], crossings=anchor["crossings"],
+                     station_sign=orientation, source_candidate=True,
                      corridor=[*corridor[:-1], {k: v for k, v in anchor.items() if k != "crossings"}])
         windows = [row["frames"] for gate in corridor for row in gate["crossings"]]
         phase = dict(frames=[min(w[0] for w in windows), max(w[1] for w in windows)],
@@ -132,8 +204,9 @@ def shared_route(scene, events):
     return routed, consumed
 
 
-def bind_interactions(document, scene, arrays, tracks):
-    mapping, report = bind_members(scene, arrays, tracks)
+def bind_interactions(document, scene, arrays, tracks, *, use_shared_route=True, bindings=None):
+    mapping, report = bindings if bindings is not None else bind_members(scene, arrays, tracks)
+    route_diagnostics = []
     result = deepcopy(document)
     for group in result["groups"]:
         candidates = []
@@ -159,11 +232,29 @@ def bind_interactions(document, scene, arrays, tracks):
                     event["object_part"] = part
                 candidates.append((phase, event))
             phase.pop("passage_events", None)
-        routes, consumed = shared_route(scene, candidates)
+        source_choices = defaultdict(list)
+        for phase, event in candidates:
+            key = tuple(event[k] for k in ("subject", "object", "object_part", "axis"))
+            source_choices[key].append((phase, event))
+        accepted = []
+        for key, choices in source_choices.items():
+            if len({e["side"] for _, e in choices}) < 2:
+                accepted.extend(choices)
+                continue
+            strengths = [max(c.get("witness_strength", 0) for c in e["crossings"]) for _, e in choices]
+            preferred = [choice for choice, strength in zip(choices, strengths) if strength == max(strengths)]
+            if len({e["side"] for _, e in preferred}) == 1:
+                accepted.extend(preferred)
+            route_diagnostics.append(dict(entity=key[0], obstacle=key[1], part=key[2], status="conflicting_source_sides",
+                                          choices=[e["side"] for _, e in choices],
+                                          frames=sorted({c.get("witness_frame", c["frames"][0])
+                                                         for _, e in choices for c in e["crossings"]})))
+        candidates = accepted
+        routes, consumed = shared_route(scene, candidates, route_diagnostics) if use_shared_route else ([], set())
         for phase, event in candidates:
             if id(event) not in consumed:
                 phase.setdefault("passage_events", []).append(event)
         usable = [phase for phase in group["phases"] if phase["relations"] or phase.get("passage_events")]
         group["phases"] = usable + routes
     result["groups"] = [g for g in result["groups"] if g["phases"]]
-    return result, report
+    return result, dict(report, route_diagnostics=route_diagnostics)

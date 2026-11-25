@@ -1294,6 +1294,7 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     shape_regions = {s["entity"]: s.pop("_regions") for s in shapes}
     strips = {s["entity"]: s.pop("_strips") for s in shapes}
     strips = {k: interpolate_strips(v) for k, v in strips.items() if v}
+    dispatch.bind_member_ends(strips)
     order_phases, order_report = depth_order(all_masks, bundle["depth"], walls, shape_regions, h, w, n, strips)
     report["depth_order"] = order_report
     for plane in walls:

@@ -94,6 +94,16 @@ class Dispatch:
                     or not self.near_mask(pts, mask[t]) or np.any(np.linalg.norm(np.diff(pts, axis=0), axis=1) < 1e-6)):
                 continue
             keys[t] = dict(frame=t, axis=pts.tolist(), visible_span=span.tolist(), evidence=evidence(row))
+            segment = self.points(t, sample.get("section_segment"), 2, 2)
+            if segment is not None and span[0] <= .5 <= span[1] and self.near_mask(segment, mask[t]):
+                delta = (segment[1] - segment[0]) * self.wh
+                along = (pts[-1] - pts[0]) * self.wh
+                thickness = np.linalg.norm(delta)
+                center = segment.mean(0)
+                if (2 < thickness < .35*self.wh[0]
+                        and abs(delta @ along) <= .5*thickness*np.linalg.norm(along)
+                        and np.linalg.norm((center - pts) * self.wh, axis=1).min() <= thickness*.75):
+                    keys[t]["section_width"] = float(thickness/self.wh[0])
             seen = sample.get("tracks")
             if isinstance(seen, dict):
                 track_points = {}
@@ -262,6 +272,32 @@ class Dispatch:
                                geometry_polygon=(points * self.wh - .5).tolist(), tool_region=True))
         self.report["structure_frames"] = sorted({row["geometry_frame"] for row in output})
         return output
+
+    def bind_member_ends(self, strips):
+        """Tie a source-visible physical end pair to one unambiguous source strip."""
+        for row in self.doc.get("member_ends", ()):
+            eid, t = row.get("entity"), row.get("frame")
+            if not isinstance(eid, str) or eid not in strips or type(t) is not int or not evidence(row):
+                continue
+            marks = self.points(t, [row.get("top"), row.get("bottom")], 2, 2)
+            if marks is None or not ((marks > .01) & (marks < .99)).all() or marks[1, 1]-marks[0, 1] < .05:
+                continue
+            candidates = []
+            for member in strips[eid].get(t, []):
+                polygon = np.asarray(member["polygon"], np.float32)
+                midpoint = marks.mean(0)
+                if cv2.pointPolygonTest(polygon, tuple(midpoint), False) < 0:
+                    continue
+                endpoints = np.array([polygon[2:].mean(0), polygon[:2].mean(0)])
+                vertical = endpoints[1] - endpoints[0]
+                if np.linalg.norm(vertical) < .025:
+                    continue
+                normal = np.array([-vertical[1], vertical[0]]) / np.linalg.norm(vertical)
+                if np.max(abs((marks - endpoints) @ normal)) < .025:
+                    candidates.append(member)
+            if len(candidates) == 1:
+                candidates[0]["observed_ends"] = dict(top=marks[0].tolist(), bottom=marks[1].tolist(),
+                                                        evidence=evidence(row))
 
     def support_phases(self, humans, surfaces, masks):
         phases = []

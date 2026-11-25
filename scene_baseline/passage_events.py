@@ -10,7 +10,7 @@ def observed_events(phase):
                 continue
             if gate['object_part'] == event['object_part']:
                 raise ValueError('Put the primary gate crossing windows directly on the passage')
-            evidence = {key: event[key] for key in ('subject', 'object', 'axis')}
+            evidence = {key: event[key] for key in ('subject', 'object', 'axis', 'station_sign') if key in event}
             evidence.update(gate)
             yield phase['frames'], evidence
         yield phase['frames'], event
@@ -25,6 +25,8 @@ def validate(events, start, end, members, entity_ids):
             raise ValueError('Passage needs a moving subject, modeled obstacle, axis, side and source evidence')
         if 'root' not in members[subject]:
             raise ValueError('Passage subject requires adjustable root')
+        if 'station_sign' in event and (type(event['station_sign']) is not int or event['station_sign'] not in (-1, 1)):
+            raise ValueError('Passage station direction must be +1 or -1')
         corridor = event.get('corridor', [])
         if corridor:
             parts = [gate.get('object_part') for gate in corridor]

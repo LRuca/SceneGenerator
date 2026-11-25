@@ -76,13 +76,14 @@ class ObservationTimelineTest(unittest.TestCase):
         strips = {"row": {t: [member(.3, "first"), member(.6, "second")] for t in range(5)}}
         track = [dict(frame=t, landmarks=["head"], points=[[x, .5]]) for t, x in ((0, .2), (4, .5))]
         actor = dict(id="actor", axis_bend=dict(model="spline", track_keys=track))
-        local = {("actor", 1): [dict(subject="row", subject_part="first")]}
+        local = {("actor", 1): [dict(subject="row", subject_part="first", object_landmark="head")]}
         self.assertEqual(observed_passages([actor], strips, {}), [])
         phases = observed_passages([actor], strips, local)
         self.assertEqual(len(phases), 1)
         event = phases[0]["passage_events"][0]
         self.assertEqual((event["object_part"], event["axis"], event["side"]), ("first", "x", "far"))
-        self.assertEqual(event["crossings"], [dict(part="occupancy", landmark="head", frames=[0, 4])])
+        self.assertEqual(event["crossings"], [dict(part="occupancy", landmark="head", frames=[0, 4],
+                                                  witness_frame=1, witness_strength=2)])
 
     def test_source_text_artifacts_are_utf8(self):
         with tempfile.TemporaryDirectory() as tmp:

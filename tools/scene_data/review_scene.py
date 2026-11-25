@@ -196,6 +196,19 @@ def main():
     if checks is not None and review["decision"] == "revise":
         from tools.scene_data.tool_dispatch import normalize_failure
         review["failure"] = normalize_failure(doc.get("failure"), checks["frames"], set(checks["entities"]))
+    route = packet['evidence'].get('route_acceptance')
+    if route and review['decision'] == 'accept':
+        failures = read_json(verify(route))['required_failures']
+        if failures:
+            enough = packet['repair_attempt'] < packet['max_repairs']
+            first = failures[0]
+            evidence = f"Verified route event failed at frame {first['frame']}: {first['reason']}."
+            review['decision'] = 'revise' if enough else 'skip'
+            if enough:
+                review['revision'] = evidence
+                review['failure'] = dict(stage='interaction', entity=first['entity'],
+                                         frames=first['frames'], evidence=evidence)
+            notes.append(evidence)
     recorded = record(out, review)
     write_json(folder / "review.json", dict(schema="scene_data.vlm_review.v1", decision=recorded["decision"],
                                             downgrades=notes, model=raw.get("model"), usage=usage(raw),

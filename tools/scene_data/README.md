@@ -52,7 +52,7 @@ No new training sample is accepted.
 
 After the masks stage, run `runner.py --stage annotate` with the same recipe
 and output directory. The stage sends images directly to Venus with
-`gpt-6.2-astra` using `OPENAI_API_KEY`. The geometry environment needs
+`gpt-6.2-sol` using `OPENAI_API_KEY`. The geometry environment needs
 the OpenAI Python SDK, plus network access to the Venus endpoint.
 
 For an existing source run, use `python -m tools.scene_data.annotate
@@ -71,7 +71,7 @@ geometry coordinates. These are VLM annotations for later geometric review.
 
 `python -m tools.scene_data.run_auto --source-run SOURCE_RUN --out NEW_DIR`
 runs one source clip end to end with no hand-written recipe, frame IDs or
-pixel coordinates. Each VLM call goes to Venus (`gpt-6.2-astra`) through
+pixel coordinates. Each VLM call goes to Venus (`gpt-6.2-sol`) through
 `vlm_client.py`.
 
 1. `plan_scene` (VLM①) reads sampled source frames and returns entities

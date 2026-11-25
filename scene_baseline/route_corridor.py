@@ -49,11 +49,11 @@ def polyline_distance_to_disks(polyline, disks):
     return (offset+weight.clamp(0,1)[...,None]*direction[:,None]).norm(dim=-1)
 
 
-def initial_progress(projected, projected_roots, arc, body_length, tracks, frames, seed_weight=.08):
+def initial_progress(projected, projected_roots, arc, body_length, tracks, frames, seed_weight=.08, *, station_sign=1):
     """Pick one ordered progress sequence using source observations and a weak seed."""
     cost = ((projected-projected_roots[:,None])**2).sum(-1)*seed_weight
     for frame, station, pixel in tracks:
-        query = arc+(station-.5)*body_length
+        query = arc+station_sign*(station-.5)*body_length
         uv = np.stack([np.interp(query, arc, projected[frame,:,i]) for i in range(2)],-1)
         cost[frame] += ((uv-pixel)**2).sum(-1)
     # A prefix minimum makes the discrete monotone fit O(frames * samples).
@@ -82,10 +82,10 @@ def sample_progress(raw, initial, scale):
     return initial[0]+raw[0]*scale+torch.cat((raw.new_zeros(1),increments.cumsum(0)))
 
 
-def sweep_controls(path, arc, progress, length, count):
+def sweep_controls(path, arc, progress, length, count, station_sign=1):
     """Sample the occupied portion of the same route at any source time."""
     stations = torch.linspace(-.5,.5,count,device=path.device,dtype=path.dtype)
-    return interpolate_progress(progress[...,None]+length*stations,arc,path)
+    return interpolate_progress(progress[...,None]+station_sign*length*stations,arc,path)
 
 
 def evaluate_sweep(route, time, count):
@@ -93,4 +93,4 @@ def evaluate_sweep(route, time, count):
     path = torch.as_tensor(route['points'],dtype=torch.float64)
     arc = torch.cat((path.new_zeros(1),path.diff(dim=0).norm(dim=-1).cumsum(0)))
     progress = path.new_tensor(np.interp(time,route['times_s'],route['progress']))
-    return sweep_controls(path,arc,progress,route['length'],count)
+    return sweep_controls(path,arc,progress,route['length'],count,route.get('station_sign',1))

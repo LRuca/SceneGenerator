@@ -521,8 +521,10 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         tracks = zip(state['track_frames'].tolist(),
                      (state['track_positions']/(len(state['sampling'])-1)).tolist(),
                      state['track_points'].tolist())
+        station_sign = event.get('station_sign', 1)
         initial_s = route_corridor.initial_progress(path_uv.cpu().numpy(), root_uv.cpu().numpy(),
-                                                     arc.cpu().numpy(), length, tracks, frames)
+                                                     arc.cpu().numpy(), length, tracks, frames,
+                                                     station_sign=station_sign)
         pace = torch.nn.Parameter(f(np.zeros(len(frames))))
         path_shape = torch.nn.Parameter(f(np.zeros(modes.shape[1]+extra_modes.shape[1])))
         gate_width = margins.detach()
@@ -532,7 +534,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                       if all(value is not state[key] for key in ('delta','axial_depth','log_scale'))]
         parameters.extend((pace,path_shape,lift,body_length))
         state['corridor'] = dict(origin=origin, forward=forward, lateral=lateral, x=x, y=y,
-            modes=modes, height=seed_height, initial_s=f(initial_s), frames=frames, pace=pace,
+            modes=modes, height=seed_height, initial_s=f(initial_s), frames=frames, pace=pace, station_sign=station_sign,
             shape=path_shape, lift=lift, length=body_length, radius=radius, signs=signs,
             disks=torch.stack((along,across),-1), gate_samples=torch.searchsorted(x,along),
             gate_width=gate_width, extra_modes=extra_modes, nearby_disks=nearby_disks,
@@ -571,7 +573,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         path = (route['origin'] + path2d[...,0,None]*route['forward']
                 + path2d[...,1,None]*route['lateral']
                 + (route['height']+width*route['lift'])*up)
-        controls = route_corridor.sweep_controls(path,arc,progress,length,state['controls'].shape[1])
+        controls = route_corridor.sweep_controls(path,arc,progress,length,state['controls'].shape[1],route['station_sign'])
         return controls, path2d, path, progress, length
 
     def fitted_root(state, delta, log_scale, tilt):
@@ -1463,7 +1465,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 e['deformation']['route'] = dict(
                     points=path.detach().tolist(), progress=progress.detach().tolist(),
                     times_s=np.asarray(a.get('times_s',np.arange(n)),float).tolist(),
-                    length=float(length.detach()))
+                    length=float(length.detach()), station_sign=s['corridor']['station_sign'])
                 root[:,:3,3] = world[:,world.shape[1]//2].cpu().numpy()
                 e['entity_to_world'] = root.tolist()
                 local_rotation = f(root[:,:3,:3])

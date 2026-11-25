@@ -5,7 +5,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from scene_baseline.camera_calibration import guard_local_poses
-from tools.scene_data.bind_scene_parts import shared_route
+from tools.scene_data.bind_scene_parts import compatible_crossings, shared_route, station_direction
 from tools.scene_data.compile_hypotheses import human_spatial
 from tools.scene_data.observation_timeline import compile_transitions
 
@@ -73,3 +73,77 @@ class ConstraintFitTest(unittest.TestCase):
         route = phases[0]["passage_events"][0]
         self.assertEqual([gate["side"] for gate in route["corridor"]], ["near", "far", "near"])
         self.assertEqual(phases[0]["frames"], [0, 6])
+
+
+    def test_same_side_passage_can_share_a_route(self):
+        parts = []
+        for i in range(2):
+            pose = np.eye(4)
+            pose[0, 3] = i
+            parts.append(dict(id=str(i), kind="cylinder", canonical_to_entity=pose.tolist()))
+        actor = dict(id="body", renderable=[True]*4, entity_to_world=[np.eye(4).tolist()]*4,
+                     deformation=dict(ground_normal=[0, 1, 0], reference_length=1.,
+                                      controls=[[[1, 0, 0], [0, 0, 0]]]*4,
+                                      landmarks={"tip": {"station": 0.}}))
+        scene = dict(ground_normal=[0, 1, 0], entities=[actor, dict(id="row", motion="static", parts=parts,
+                                                                   entity_to_world=[np.eye(4).tolist()])])
+        events = [(None, dict(subject="body", object="row", object_part=str(i), axis="x", side="near",
+                              evidence="source", crossings=[dict(landmark="tip", frames=[i, i+2])]))
+                  for i in range(2)]
+        phases, _ = shared_route(scene, events)
+        self.assertEqual(phases[0]["passage_events"][0]["station_sign"], -1)
+        self.assertEqual(station_direction(actor, np.array([-1., 0., 0.])), 1)
+
+    def test_conflicting_timing_drops_only_the_weak_witness(self):
+        gates = [dict(object_part="a", crossings=[dict(landmark="tip", frames=[5, 7], witness_strength=1),
+                                                 dict(landmark="end", frames=[3, 5], witness_strength=2)]),
+                 dict(object_part="b", crossings=[dict(landmark="tip", frames=[2, 4], witness_strength=2)])]
+        selected, rejected = compatible_crossings(gates, {"tip": {"station": 1}, "end": {"station": 0}}, 1)
+        self.assertEqual([g["object_part"] for g in selected], ["a", "b"])
+        self.assertEqual(rejected, [dict(part="a", landmark="tip", frames=[5, 7])])
+
+    def test_station_reversal_preserves_rendered_controls_and_named_tip(self):
+        import torch
+        from scene_baseline.route_corridor import sweep_controls, evaluate_sweep
+
+        path = torch.tensor([[0., 0., 0.], [4., 0., 0.]], dtype=torch.float64)
+        arc = torch.tensor([0., 4.], dtype=path.dtype)
+        forward = sweep_controls(path, arc, torch.tensor([2.]), 1., 5)
+        reverse = evaluate_sweep(dict(points=path.tolist(), times_s=[0., 1.], progress=[2., 3.],
+                                      length=1., station_sign=-1), 0., 5)
+        torch.testing.assert_close(forward[0], reverse.flip(0))
+        torch.testing.assert_close(forward[0, -1], reverse[0])
+
+    def test_named_occlusion_is_not_transferred_to_a_different_station(self):
+        from tools.scene_data.observed_passages import source_side
+
+        relations = [(4, "near", "rear", None), (4, "far", "front", None)]
+        self.assertEqual(source_side(lambda _: (.5, .5), "front", relations), [(4, "far", 2)])
+
+    def test_required_crossing_needs_clearance(self):
+        from tools.scene_data.route_acceptance import assessment
+
+        event = dict(subject="body", object="row", object_part="peg", side="far", axis="x")
+        location = dict(landmark="tip", frames=[1, 3], witness_frame=2, witness_strength=2)
+        key = dict(event=event, kind="passage", crossings=[dict(location=location, hits=[
+            dict(side_matches=True, frame=2., clearance_radii=-.5)])])
+        self.assertEqual(assessment([key])["required_failures"][0]["reason"], "insufficient_clearance")
+
+
+    def test_upright_member_height_corrects_without_changing_identity_or_depth(self):
+        from tools.scene_data.refit_repeated_parts import refine_endpoints
+
+        transform = np.diag([.1, .4, .1, 1.])
+        root = np.diag([1., -1., -1., 1.])
+        root[2, 3] = 5.
+        part = dict(id="post", kind="cylinder", canonical_to_entity=transform.tolist())
+        entity = dict(id="row", parts=[part], entity_to_world=[root.tolist()])
+        arrays = dict(depth=np.ones((3, 100, 100)), K=np.repeat([[[100., 0., 49.5],
+                      [0., 100., 49.5], [0., 0., 1.]]], 3, axis=0),
+                      c2w=np.repeat(np.eye(4)[None], 3, axis=0))
+        frames = {t: [dict(id="a", observed_ends=dict(top=[.5, .4], bottom=[.5, .6]))] for t in range(3)}
+        fitted, report = refine_endpoints(entity, arrays, frames, {"a": "post"})
+        self.assertTrue(report[0]["applied"])
+        result = np.asarray(fitted["parts"][0]["canonical_to_entity"])
+        self.assertAlmostEqual(result[1, 1], 1., places=1)
+        self.assertEqual(result[2, 3], 0.)

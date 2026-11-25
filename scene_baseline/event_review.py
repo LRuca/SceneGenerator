@@ -107,10 +107,16 @@ def review(scene_path, groups, spatial, out, width=160):
             radius = .5*np.linalg.norm(matrix[:3,:3].T@lateral)
             x, y = torch.as_tensor(relative@forward), torch.as_tensor(relative@lateral)
             hits = crossing_report(x, y/max(radius,1e-5), first, sign)
+            state = entities[subject].get('deformation', {})
+            width = 0.
+            if state.get('schema') == 'scene_baseline.spline_box.v1' and event['side'] in ('near', 'far'):
+                from .spline_box import section_dimensions
+                width = float(section_dimensions(state)[1])
             for hit in hits:
+                hit['clearance_radii'] = abs(hit['lateral_radii'])-1.-width/(2*max(radius,1e-5))
                 hit['time_s'] = float(np.interp(hit['frame'], np.arange(n), bundle['times_s']))
             result.append(dict(location=location, hits=hits))
-        return dict(kind='passage', event=event, crossings=result)
+        return dict(kind='passage', event=event, crossings=result, gate_position=float(origin@forward))
 
     def relation_at(t, relation):
         sample = {label: selected(t, relation[label], relation.get(label+'_part'),

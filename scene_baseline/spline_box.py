@@ -48,7 +48,8 @@ def validate(state, n):
                 or progress.shape != (n,) or not np.isfinite(progress).all() or np.any(np.diff(progress) < 0)
                 or times.shape != (n,) or not np.isfinite(times).all() or np.any(np.diff(times) <= 0)
                 or normal.shape != (3,) or not np.isclose(np.linalg.norm(normal),1.)
-                or not np.isfinite(length) or length <= 0 or not state.get('joint_sweep')):
+                or not np.isfinite(length) or length <= 0 or route.get('station_sign', 1) not in (-1, 1)
+                or not state.get('joint_sweep')):
             raise ValueError('A continuous sweep requires a valid planar route and monotone timeline')
 
 
@@ -109,7 +110,7 @@ def fit_entity(entity, spec, bundle, ground):
         clipped = u.clip(0., 1.)
         observed.append(curve(clipped) + (u-clipped)[:, None]*curve(clipped, 1))
         if 'section_width' in key:
-            station = len(pixels)//2
+            station = int(np.clip(np.searchsorted(curve.x, (.5-start)/(stop-start)), 1, len(pixels)-2))
             delta = pixels[station+1] - pixels[station-1]
             perpendicular = np.array([-delta[1], delta[0]])
             norm = np.linalg.norm(perpendicular)

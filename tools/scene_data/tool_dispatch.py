@@ -15,7 +15,7 @@ from tools.scene_data.vlm_client import chat_json, image_part, text_part, usage
 STAGES = ("observation", "landmarks", "representation", "structure", "interaction", "visibility")
 MAX_VIEWS = 16
 PROMPT = """Select existing geometry tools for a coarse white model of these source frames.
-Return one JSON object with arrays representations, occlusions, axes, wall_regions, supports.
+Return one JSON object with arrays representations, occlusions, axes, wall_regions, supports, member_ends.
 Use only supplied entity IDs, geometry frame numbers and source images. Every row
 needs an evidence string explaining what is actually visible. Positions are [x,y]
 fractions of the full source image, not a crop. Do not use guessed hidden positions.
@@ -40,6 +40,9 @@ representations rows:
   their fixed fractions (station) along the complete axis and small neighboring
   spans. Per frame, mark only visible landmark centers in tracks. A part that is
   out of frame or hidden retains its station but has no image coordinate.
+  In any frame where both sides of the middle trunk are visible, add
+  section_segment:[[x,y],[x,y]] to that sample. The two points should touch the
+  opposite silhouette edges across the middle trunk, away from appendages or occlusion.
 - {entity, representation:"assembly", evidence, proportions:[length,height,depth],
   parts:[{id,center:[x,y,z],size:[x,y,z]}], landmarks:[
   {id,local:[x,y,z]}], samples:[{frame,points:{landmark_id:[x,y]}}]} when a rigid
@@ -58,6 +61,10 @@ than guessing which repeated member crosses an object. If the back object disapp
 and reappears across a blocker, mark only directly visible blocker patches on frames
 you can connect to that bracket, and flag back_fully_hidden when the silhouette is absent.
 Where blockers hand off, mark both and avoid extrapolating boundary evidence to nearby frames.
+
+member_ends: [{entity, frame, top:[x,y], bottom:[x,y], evidence}], only for a repeated
+upright structure when both physical ends of the same particular member are visible.
+Mark the top and floor contact on its centerline. Skip cropped or hidden ends.
 
 supports: [{entity, surface, frame, point:[x,y], evidence}], for directly visible
 foot contact of an articulated person with one of the listed support surfaces.
@@ -181,8 +188,16 @@ def choose(run, plan_path, annotations_path, out, parent=None):
         if packet["evidence"]["source_video"] != reference(run / "rgb.mp4"):
             raise ValueError("Dispatch repair must reference the same source")
         decision = read_json(parent / "agent_decision.json")
-        failure = normalize_failure(decision.get("failure"), n, {e["id"] for e in entities})
+        failure = normalize_failure(decision.get("failure"), n, {e["id"] for e in entities}
+                                    | {e["id"] for e in plan.get("structures", ())})
         prior = diagnostics(parent)[:8]
+        binding = packet["evidence"].get("part_binding")
+        if binding:
+            checks = read_json(verify(binding)).get("route_diagnostics", ())
+            prior = [dict(subject=row["entity"], obstacle=row["obstacle"], reason="inconsistent_source_crossing",
+                          part=item["part"], landmark=item["landmark"],
+                          frames=[dict(frame=t) for t in item["frames"]])
+                     for row in checks for item in row.get("rejected", ())][:4] + prior
     support = [row["id"] for row in plan.get("supports", [])]
     structures = plan.get("structures", [])
     focus = (failure or {}).get("frames", [])
@@ -221,12 +236,12 @@ def choose(run, plan_path, annotations_path, out, parent=None):
     raw, reply = chat_json(PROMPT, parts)
     write_json(out / "response.json", raw)
     proposals = {key: list_of_dicts(reply.get(key), limit) for key, limit in
-                 (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24), ("supports", 24))}
+                 (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24), ("supports", 24), ("member_ends", 32))}
     if previous:
         keys = {"representations": ("entity", "representation"),
                 "occlusions": ("frame", "front", "back", "front_part", "back_part"),
                 "axes": ("frame", "entity", "from_part", "to_part"),
-                "wall_regions": ("frame", "entity"), "supports": ("frame", "entity", "surface")}
+                "wall_regions": ("frame", "entity"), "supports": ("frame", "entity", "surface"), "member_ends": ("frame", "entity", "top")}
         for name, fields in keys.items():
             present = {tuple(repr(row.get(f)) for f in fields) for row in proposals[name]}
             proposals[name] += [row for row in previous.get(name, [])
