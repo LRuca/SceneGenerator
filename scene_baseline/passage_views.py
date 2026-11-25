@@ -79,7 +79,10 @@ def export(scene_path, phases, out, comparison_scene=None, *, subjects=(), obsta
     if not vertices:
         return None
     points = np.concatenate(vertices)
-    entity_colors = {eid: ['#c185ed','#70bdff','#f9ae63'][i%3] for i,eid in enumerate(sorted(subjects))}
+    palette = ['#c185ed', '#70bdff', '#f9ae63', '#7de3b4', '#f08f98', '#ead676']
+    entity_colors = {eid: palette[i % len(palette)] for i, eid in enumerate(sorted(subjects - obstacles))}
+    entity_colors.update({eid: '#829da3' for eid in obstacles - subjects})
+    entity_colors.update({eid: '#ae9dc2' for eid in obstacles & subjects})
     views = [('Top | horizontal route', np.stack((forward,right),1), up),
              ('Side | travel and height', np.stack((forward,-up),1), right)]
     out = new_run(out)
@@ -118,24 +121,28 @@ def export(scene_path, phases, out, comparison_scene=None, *, subjects=(), obsta
                 px, py = center
                 draw.line((px-4, py, px+4, py), fill='white')
                 draw.line((px, py-4, px, py+4), fill='white')
-        if label.startswith('Top'):
-            for eid, history in tracks.items():
-                trail = [centers[-1] for i, centers in history if i <= t]
+        for eid, history in tracks.items():
+            if label.startswith('Top'):
+                trail = [centers[len(centers)//2] for i, centers in history if i <= t]
                 if len(trail) > 1:
                     trail = np.asarray(trail) @ basis * scale + shift
                     draw.line([tuple(point) for point in trail], fill='#e0b8ff',width=1)
-                for i, centers in history:
-                    if i != t:
-                        continue
-                    for name, landmark in marks[eid].items():
-                        point = centers[round(landmark['station']*(len(centers)-1))] @ basis * scale + shift
-                        px, py = point
-                        draw.ellipse((px-2,py-2,px+2,py+2),fill='white')
-                        draw.text((px+2,py+4),name,fill='white')
-        for eid, vertices, _ in frame:
-            if eid in subjects:
-                center = vertices.mean(0) @ basis * scale + shift
-                draw.text(tuple(center + [3, -13]), eid, fill=entity_colors[eid])
+            for i, centers in history:
+                if i != t:
+                    continue
+                axis = centers @ basis * scale + shift
+                draw.line([tuple(point) for point in axis], fill='#e0b8ff', width=1)
+                if not label.startswith('Top'):
+                    continue
+                for name, landmark in marks[eid].items():
+                    px, py = axis[round(landmark['station']*(len(centers)-1))]
+                    draw.ellipse((px-2,py-2,px+2,py+2),fill='white')
+                    draw.text((px+2,py+4),name,fill='white')
+        for eid in sorted(ids):
+            vertices = [v for name, v, _ in frame if name == eid]
+            if vertices:
+                center = np.concatenate(vertices).mean(0) @ basis * scale + shift
+                draw.text(tuple(center + [3, -17]), eid, fill=entity_colors.get(eid, '#829da3'))
         draw.text((9,8),label + (' | + initial' if baseline else ''),fill='white')
         return im
 
