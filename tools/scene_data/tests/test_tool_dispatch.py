@@ -84,3 +84,17 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(self.dispatch.axis_rows({"actor": mask}, {"actor": ["left", "right"]}), [])
         accepted = self.dispatch.axis_rows({"actor": mask}, {"actor": ["left", "right"]}, {"actor": {"left": .5}})
         self.assertEqual(len(accepted), 1)
+
+
+    def test_degenerate_camera_estimate_keeps_other_valid_inliers(self):
+        from unittest.mock import patch
+
+        import cv2
+
+        from scene_baseline.camera_calibration import background_inliers
+
+        points = np.zeros((16, 2))
+        expected = np.arange(16) % 2 == 0
+        with patch.object(cv2, "findHomography", return_value=(np.eye(3), expected[:, None])), \
+                patch.object(cv2, "findFundamentalMat", side_effect=cv2.error("degenerate")):
+            np.testing.assert_array_equal(background_inliers(points, points), expected)

@@ -12,6 +12,24 @@ from .storage import new_run, read_json, reference, verify, write_json
 SCHEMA = 'scene_baseline.camera_calibration.v1'
 
 
+def background_inliers(source, target):
+    """Keep support from either robust estimator if the other is degenerate."""
+    good = np.zeros(len(source), dtype=bool)
+    estimators = (
+        lambda: cv2.findHomography(source, target, cv2.USAC_MAGSAC, 2.),
+        lambda: cv2.findFundamentalMat(source, target, cv2.USAC_MAGSAC, 1.4, .999, 3000),
+    )
+    for fit in estimators:
+        try:
+            model, inliers = fit()
+        except cv2.error:
+            # USAC can throw on insufficiently distinct static tracks.
+            continue
+        if model is not None and inliers is not None:
+            good |= inliers.ravel().astype(bool)
+    return good
+
+
 def background_tracks(rgb, excluded):
     n, h, w = excluded.shape
     sift = cv2.SIFT_create(2200)
@@ -42,14 +60,9 @@ def background_tracks(rgb, excluded):
             src = np.array([m.queryIdx for m in matches])
             dst = np.array([m.trainIdx for m in matches])
             x, y = keys[i][src], keys[j][dst]
-            hom, valid = cv2.findHomography(x, y, cv2.USAC_MAGSAC, 2.)
-            # Keep epipolar inliers too, so a dominant plane cannot discard parallax.
-            _, epipolar = cv2.findFundamentalMat(x, y, cv2.USAC_MAGSAC, 1.4, .999, 3000)
-            good = np.zeros(len(x), dtype=bool)
-            if valid is not None:
-                good |= valid.ravel().astype(bool)
-            if epipolar is not None:
-                good |= epipolar.ravel().astype(bool)
+            good = background_inliers(x, y)
+            if not good.any():
+                continue
             links.extend((matches[k].distance, int(offsets[i]+src[k]), int(offsets[j]+dst[k]), i, j)
                          for k in np.flatnonzero(good))
             pairs.append((i, j, src[good], dst[good]))
