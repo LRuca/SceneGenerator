@@ -1,13 +1,27 @@
 import unittest
 
 import numpy as np
+import torch
 
 from scene_baseline.continuous_crop import crop_spans, projection_costs, validate_crop
 from scene_baseline.corridor_retiming import ordered_progress
+from scene_baseline.interaction_refinement import crop_projection_residual
 from tools.scene_data.route_acceptance import assessment
 
 
 class ContinuousCropTests(unittest.TestCase):
+    def test_interaction_crop_loss_keeps_gradients_at_either_edge(self):
+        for reverse in (False, True):
+            inside = torch.tensor([[[.1,.2],[.36,.5]]], requires_grad=True)
+            outside = torch.tensor([[[-.08,.2],[.18,.5]]])
+            if reverse:
+                inside = 1-inside
+                outside = 1-outside
+            loss = crop_projection_residual(inside, torch.tensor([.18]), 0, reverse, 100)
+            self.assertGreater(loss.item(), 0)
+            self.assertTrue(torch.isfinite(torch.autograd.grad(loss, inside)[0]).all())
+            self.assertEqual(crop_projection_residual(outside, torch.tensor([.18]), 0, reverse, 100).item(), 0)
+
     def test_detects_exit_and_entry_without_empty_masks(self):
         masks = np.zeros((9,90,120), bool)
         for i, x in enumerate((40,32,24,16,8,0,-6,-12,-18)):

@@ -255,11 +255,24 @@ def project_world_points(points, camera, intrinsics, image_wh):
     return (pixels[:,:2]/pixels[:,2:].clamp_min(1e-5)+.5)/image_wh
 
 
-def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=160, device='cuda'):
+def crop_projection_residual(uv, extent, axis, reverse, dimension):
+    """Fit the visible extent without prescribing how much geometry lies outside."""
+    coordinates = uv[..., axis].flatten(1)
+    if reverse:
+        coordinates = 1.-coordinates
+    near, far = coordinates.amin(1), coordinates.amax(1)
+    boundary_error = torch.relu(near-1/dimension)
+    extent_error = torch.relu(abs(far-extent)-torch.maximum(.04*torch.ones_like(extent), .20*extent))
+    return (boundary_error.square()*4 + extent_error.square()).mean()
+
+
+def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=160, device='cuda',
+           *, source_crops=None):
     from .scene import load_scene, load_observations, validate_scene
     from .geometry import scene_parts, render_parts
     from .joint_visibility_v20 import soft_hit
     from .ownership_evidence import source_owners
+    from .continuous_crop import EDGES, validate_crop
     from .source_visibility_constraints import ordinal_residual
     from .temporal_occupancy import visible_spans
     from . import finite_barrier, spline_box, spline_joint, terrain
@@ -283,6 +296,18 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     f = lambda value: torch.as_tensor(np.asarray(value), dtype=torch.float32, device=device)
     scale = float(np.median(a['depth']))
     entities = {e['id']: e for e in scene['entities']}
+    crop_targets = {}
+    for eid, spans in (source_crops or {}).items():
+        if eid not in entities or entities[eid]['motion'] == 'static':
+            continue
+        entity = entities[eid]
+        shown = np.asarray(entity.get('exists', entity['renderable']), bool)
+        for span in spans:
+            validate_crop(span, n, shown)
+            axis, reverse = EDGES[span['side']]
+            frames = torch.as_tensor([row['frame'] for row in span['samples']], device=device)
+            extent = f([row['inward_extent'] for row in span['samples']])
+            crop_targets.setdefault(eid, []).append((frames, extent, axis, reverse, (W,H)[axis]))
     freedoms = {m['entity']: m.get('adjust', []) for g in groups for m in g['members']}
     terrain_entities = {e['id'] for e in entities.values() if any(p['kind'] == 'terrain' for p in e['parts'])}
     terrain_supports = {
@@ -1117,13 +1142,15 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     def objective(allmat):
         zero = next(iter(allmat.values())).sum()*0
         occupancy = zero; prior = zero; smooth = zero; relation_loss = zero; visibility = zero; depth_order = zero
-        ownership_regression = zero; section_fit = zero; track_fit = zero
+        ownership_regression = zero; section_fit = zero; track_fit = zero; crop_fit = zero
         track_source_checks = []
         ray_source_checks = []
         witnessed_errors = []
         temporal = zero
         for eid in sorted(adjustable):
             uv = project(vertices(allmat[eid]))
+            for frames, extent, axis, reverse, dimension in crop_targets.get(eid, ()):
+                crop_fit = crop_fit + crop_projection_residual(uv[frames], extent, axis, reverse, dimension)
             # Preserve every projected part envelope; human silhouette lacks arms.
             lo, hi = uv.min(-2).values, uv.max(-2).values
             target = initial_uv[eid]
@@ -1301,11 +1328,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         total = (8*route + 8*bilateral + 6*clearance + 24*corridor + .02*temporal
                  + 25*occupancy + 2*visibility + 4*ownership_regression + 10*depth_order + 10*relation_loss
                  + 2*local_visibility + 10*local_order + 4*section_fit + 20*track_fit + 10*support
-                 + 10*traversal + 40*foreground_loss + .1*prior + .2*smooth)
+                 + 10*traversal + 40*foreground_loss + 35*crop_fit + .1*prior + .2*smooth)
         return total, dict(occupancy=occupancy, visible_source=visibility, depth_order=depth_order,
                            ownership_regression=ownership_regression, section_fit=section_fit, track_fit=track_fit, final_acceleration=temporal, solid_clearance=clearance, corridor=corridor, route=route, bilateral_overlap=bilateral, above=relation_loss, support=support,
                            local_visibility=local_visibility, local_depth_order=local_order,
-                           traversal=traversal, foreground=foreground_loss, prior=prior, smooth=smooth), track_source_checks + ray_source_checks, witnessed_errors
+                           traversal=traversal, foreground=foreground_loss, continuous_crop=crop_fit,
+                           prior=prior, smooth=smooth), track_source_checks + ray_source_checks, witnessed_errors
 
     # Initialize bounded root offsets from source-labelled local depth order.
     # All projection priors and adjustment limits stay bound to the input scene.

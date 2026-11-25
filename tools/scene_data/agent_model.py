@@ -230,23 +230,25 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         export_passage_views(structural, passage_phases, out/'passage_initial')
     if interaction_hypotheses:
         from scene_baseline.interaction_refinement import refine
+        crops = {spec['id']: spec['continuous_crop_spans'] for spec in spatial.get('entities', [])
+                 if spec.get('continuous_crop_spans')}
         pre_interaction_dir = fit_dir
         if has_corridor:
             fit_dir = out/'interaction_fit'
-        fitted_scene = refine(structural, saved_interactions, out/'recipe.json', run_dir/'rgb.mp4', fit_dir, steps=FIT_STEPS)
+        fitted_scene = refine(structural, saved_interactions, out/'recipe.json', run_dir/'rgb.mp4', fit_dir,
+                              steps=FIT_STEPS, source_crops=crops)
         if has_corridor:
             from scene_baseline.corridor_retiming import refine as refine_timing
             retimed_dir = (out/'shared_candidate' if local_variant else
                            out/'fit_before_visibility' if refine_boundaries else visible_dir)
-            crops = {spec['id']: spec['continuous_crop_spans'] for spec in spatial.get('entities', [])
-                     if 'continuous_crop_spans' in spec}
             retimed_scene = refine_timing(fitted_scene, fit_dir/'report.json', retimed_dir, source_crops=crops)
             retiming_report = retimed_dir/'report.json'
             if local_variant:
                 from shutil import copyfile
                 from tools.scene_data.route_acceptance import compare_candidates
                 local_fit = out/'local_candidate'
-                local_scene = refine(structural, local_variant, out/'recipe.json', run_dir/'rgb.mp4', local_fit, steps=FIT_STEPS)
+                local_scene = refine(structural, local_variant, out/'recipe.json', run_dir/'rgb.mp4', local_fit,
+                                     steps=FIT_STEPS, source_crops=crops)
                 common = json.loads(local_variant.read_text(encoding="utf-8"))['groups']
                 candidates = {'shared': retimed_scene, 'local': local_scene}
                 timing = json.loads(retiming_report.read_text(encoding="utf-8"))

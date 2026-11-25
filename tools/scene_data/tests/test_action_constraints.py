@@ -39,7 +39,7 @@ class ActionConstraintTests(unittest.TestCase):
         self.assertEqual(sampled_penetration([front+[0,1.,0],end+[0,1.,0]],faces),0.)
 
     def test_action_stays_linked_to_crop_and_wall_opening(self):
-        crop_action = dict(named_action(["projection"]), id="leaves",reference=None)
+        crop_action = dict(named_action(["projection"]), id="leaves")
         crop = dict(side="left",frames=[2,4])
         relation = dict(kind="traverses",basis="inferred",subject="actor",object="gap_id",
                         reference_structure="barrier")
@@ -49,6 +49,15 @@ class ActionConstraintTests(unittest.TestCase):
         self.assertEqual(crop["action_ids"],["leaves"])
         self.assertEqual(relation["action_ids"],["motion"])
         self.assertTrue(all(a["coverage"][a["predicates"][0]]["status"]=="compiled" for a in built))
+
+    def test_compiled_projection_is_rebound_to_final_crop(self):
+        old = build_ledger([named_action(["projection"])], [], [], {}, {})
+        crop = dict(kind="continuous_crop", entity="actor", event=dict(side="left", frames=[2,4]),
+                    frames=[dict(frame=2,matches=True),dict(frame=3,matches=False)])
+        fixed = verify_actions(old, [crop], {})[0]["coverage"]["projection"]
+        self.assertEqual((fixed["status"], fixed["checks"]), ("failed",2))
+        explicit = [dict(old[0], predicate_references={"projection":"barrier"})]
+        self.assertEqual(verify_actions(explicit,[crop],{})[0]["status"], "incomplete")
 
     def test_contact_uses_the_action_support_reference(self):
         action = dict(named_action(["finite_crossing","contact"]),predicate_references={"contact":"floor"})

@@ -39,7 +39,8 @@ def normalize_actions(value, entities, references, offered):
 
 
 def reference_for(action, kind):
-    return action.get("predicate_references", {}).get(kind,action["reference"])
+    default = None if kind == "projection" else action["reference"]
+    return action.get("predicate_references", {}).get(kind, default)
 
 
 def covers(action, subject, reference, frames, kind):
@@ -121,11 +122,19 @@ def verify_actions(ledger, events, finite_report):
         gate_order = {}
         for kind, item in action["coverage"].items():
             checks = []
+            if kind == "projection":
+                # Rebind older compilations to the source crop events that
+                # actually reached the renderer, using the predicate's reference.
+                crops = [row for row in events if row["kind"] == "continuous_crop"
+                         and covers(action, row["entity"], None, row["event"]["frames"], kind)]
+                if crops:
+                    item["constraints"] = ["crop"]*len(crops)
+                    item["source"] = [dict(frames=row["event"]["frames"], side=row["event"]["side"]) for row in crops]
+                    item.pop("reason", None)
+                    checks.extend(sample["matches"] for row in crops for sample in row["frames"])
             for row in rows_for_action:
                 event = row["event"]
-                if kind == "projection" and row["kind"] == "continuous_crop":
-                    checks.extend(sample["matches"] for sample in row["frames"])
-                elif kind == "depth_order" and row["kind"] in ("occludes", "in_front_of"):
+                if kind == "depth_order" and row["kind"] in ("occludes", "in_front_of"):
                     for f in row["frames"]:
                         overlap = f.get("source_region_overlap", f.get("projected_overlap", 0))
                         front = f.get("source_region_subject_in_front", f.get("subject_in_front", 0))
