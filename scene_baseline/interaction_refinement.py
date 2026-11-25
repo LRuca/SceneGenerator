@@ -220,7 +220,7 @@ def seed_face_support(root, part, surface, anchors, active, shown, keys):
     return root
 
 
-def seed_traversal(roots, a, passage, keys, shown):
+def seed_traversal(roots, a, passage, keys, shown, *, root_is_support_point=False):
     """Adjust depth on the same image rays, using sparse passage-relative keys."""
     frames = np.asarray([key['frame'] for key in keys])
     if not shown[frames[0]:frames[-1]+1].all():
@@ -246,6 +246,10 @@ def seed_traversal(roots, a, passage, keys, shown):
     across = (corrected[idx]-origin)@right
     influence = np.maximum(0, 1-np.abs(target)/width)
     corrected[idx] += ((np.clip(across, -.33*width, .33*width)-across)*influence)[:,None]*right
+    if root_is_support_point and passage.get('height') is not None:
+        up = np.asarray(passage['up'])
+        above = (corrected[idx]-origin)@up
+        corrected[idx] += (np.maximum(.015*width-above, 0)*influence)[:,None]*up
     return corrected, idx, target, ratio
 
 
@@ -398,11 +402,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             if static:
                 raise ValueError('A static subject cannot traverse a passage')
             passage = passages[rel['object']]
+            root_is_support_point = deformation.get('schema') == 'scene_baseline.articulated_proxy.v15'
             root[:, :3, 3], idx, target, ratio = seed_traversal(
-                root[:, :3, 3], a, passage, rel['keys'], shown)
+                root[:, :3, 3], a, passage, rel['keys'], shown, root_is_support_point=root_is_support_point)
             measured = np.asarray(e.get('observed', shown))[idx]
             scale_votes.extend(ratio[measured].tolist())
-            traversal_fit.append((eid, rel['object'], idx, target, passage))
+            traversal_fit.append((eid, rel['object'], idx, target, passage, root_is_support_point))
         # A change in lifting depth changes the inferred metric scale.
         # Use one size for the whole identity, based only on observed frames.
         size_factor = float(np.median(scale_votes)) if scale_votes else 1.
@@ -1312,10 +1317,16 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 inside = (hull[..., :2] == 0).all(-1)
                 support = support + (hull[..., 2].clamp_max(0).square()*inside).mean()
         traversal = zero
-        for eid, _, idx, target, passage in traversal_fit:
-            delta = (states[eid]['basis'] @ states[eid]['delta'] * scale)[idx]
+        for eid, _, idx, target, passage, root_is_support_point in traversal_fit:
+            state = states[eid]
+            delta = (state['basis'] @ state['delta'] * scale)[idx]
             # Keep the displacement near the source-grounded passage seed.
             traversal = traversal + (delta/passage['width']).square().mean()
+            if root_is_support_point and passage.get('height') is not None:
+                root = fitted_root(state, state['delta'], state['log_scale'], state['tilt'])[idx, :3, 3]
+                height = (root-f(passage['origin'])) @ f(passage['up']) / passage['width']
+                weight = (1.-f(abs(target)/passage['width'])).clamp_min(0.)
+                traversal = traversal + (weight*torch.relu(.015-height).square()).sum()/weight.sum().clamp_min(1.)
         foreground_loss = zero
         for rel, active, basis, side in wall_constraints:
             gap = wall_clearance(allmat, rel, basis, side)[active]/scale
@@ -1529,7 +1540,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     result['interaction_refinement'] = dict(hypotheses=reference(interaction_path), input_scene=reference(scene_path),
         scope='Source ray visibility with whole-part image priors and nearest-surface depth order', automatic_acceptance=False)
     passage_reports = []
-    for eid, name, idx, target, passage in traversal_fit:
+    for eid, name, idx, target, passage, _ in traversal_fit:
         entity = next(e for e in result['entities'] if e['id'] == eid)
         relative = (np.asarray(entity['entity_to_world'])[idx,:3,3]-passage['origin'])/passage['width']
         passage_reports.append(dict(entity=eid, passage=name, frames=idx.tolist(),

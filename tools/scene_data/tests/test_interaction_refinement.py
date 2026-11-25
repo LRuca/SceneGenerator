@@ -137,6 +137,12 @@ class InteractionTests(unittest.TestCase):
                                    (original-a['c2w'][:,:3,3])*ratio[:,None])
         with self.assertRaises(ValueError):
             seed_traversal(original,a,passage,keys,np.array([True,True,False,True,True]))
+        doorway = dict(passage, origin=[0.,-.2,4.], up=[0.,-1.,0.], height=2.)
+        supported, _, _, _ = seed_traversal(original,a,doorway,keys,np.ones(5,dtype=bool),
+                                           root_is_support_point=True)
+        self.assertGreaterEqual((supported[2]-doorway['origin']) @ doorway['up'], 0.)
+        np.testing.assert_allclose(supported[:,2]-4., target)
+        np.testing.assert_allclose(supported[0], corrected[0])
 
     def test_rotated_support_relation_keeps_anchor_on_finite_surface(self):
         from scipy.spatial.transform import Rotation
