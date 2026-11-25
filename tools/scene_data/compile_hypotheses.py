@@ -1325,11 +1325,17 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
                     continue
                 part = centers[row["id"]]
                 marks = row["observed_ends"]
-                key = keyframes.setdefault(t, dict(frame=t, corners=[], evidence=marks["evidence"]))
+                ends = []
                 for end, side in (("top", .5), ("bottom", -.5)):
                     local = list(part["center"])
                     local[1] += side * part["size"][1]
-                    key["corners"].append(dict(local=local, uv=marks[end]))
+                    if np.all(np.abs(local) <= .500001):
+                        ends.append(dict(local=local, uv=marks[end]))
+                # An extrapolated member keeps its observed ends on the strip,
+                # where dedicated part refinement can use them.
+                if ends:
+                    key = keyframes.setdefault(t, dict(frame=t, corners=[], evidence=marks["evidence"]))
+                    key["corners"].extend(ends)
         shape["keyframes"] = [keyframes[t] for t in sorted(keyframes)]
     order_phases, order_report = depth_order(all_masks, bundle["depth"], walls, shape_regions, h, w, n, strips)
     report["depth_order"] = order_report
