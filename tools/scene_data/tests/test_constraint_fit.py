@@ -147,3 +147,33 @@ class ConstraintFitTest(unittest.TestCase):
         result = np.asarray(fitted["parts"][0]["canonical_to_entity"])
         self.assertAlmostEqual(result[1, 1], 1., places=1)
         self.assertEqual(result[2, 3], 0.)
+
+    def test_single_scale_anchor_keeps_receding_members_at_different_depths(self):
+        from itertools import product
+
+        from scene_baseline.structure_refinement import fit_assembly, project
+
+        h, w, frames = 400, 640, 4
+        K = np.repeat([[[610., 0., 319.5], [0., 610., 199.5], [0., 0., 1.]]], frames, axis=0)
+        cameras = np.repeat(np.eye(4)[None], frames, axis=0)
+        cameras[:, 0, 3] = [-.05, 0., .07, .12]
+        bundle = dict(depth=np.full((frames, h, w), 3.), K=K, c2w=cameras)
+        base = np.diag([1., -1., -1.])
+        rotation = base @ Rotation.from_euler("y", 1.05).as_matrix()
+        center, dimensions = np.array([0., .12, 3.]), np.array([1.8, .7, .05])
+        local = np.array(list(product([-.5, .5], repeat=3)))
+        world = (local*dimensions) @ rotation.T + center
+        keys = []
+        for t in range(frames):
+            uv = (project(world, bundle, t)+.5)/[w, h]
+            keys.append(dict(frame=t, corners=[dict(local=x.tolist(), uv=y.tolist()) for x, y in zip(local, uv)]))
+        parts = [dict(id=f"part{i}", kind="cylinder", center=[float(x), 0, 0], size=[.02, 1, 1])
+                 for i, x in enumerate(np.linspace(-.45, .45, 5))]
+        entity = dict(id="row", motion="static", initialization={})
+        spec = dict(parts=parts, keyframes=keys, evidence="Visible repeated row.")
+        fitted, report = fit_assembly(entity, spec, bundle, base[:, 1], {},
+                                      depth_gauge=(center, np.array([0., 0., 1.])))
+        pose = np.asarray(fitted["entity_to_world"][0])
+        depths = [(pose @ np.asarray(part["canonical_to_entity"]))[2, 3] for part in fitted["parts"]]
+        self.assertLess(report["corner_rms_px"], 1.)
+        self.assertAlmostEqual(float(np.ptp(depths)), abs(.9*dimensions[0]*rotation[2, 0]), places=1)
