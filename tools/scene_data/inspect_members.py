@@ -198,10 +198,10 @@ def foreground(selection, shape):
     return occupied
 
 
-def inspect(run, compiled, out):
+def inspect(run, compiled, out, *, previous=None):
     out = new_run(out)
     report = dict(status="no_repeated_structure", usage={}, targets={}, accepted={})
-    structure_path = compiled/"structure_hypotheses.json"
+    structure_path = previous or compiled/"structure_hypotheses.json"
     spatial_path = compiled/"spatial_hypotheses.json"
     if not structure_path.is_file() or not spatial_path.is_file():
         write_json(out/"report.json", report)
@@ -252,7 +252,12 @@ def inspect(run, compiled, out):
             continue
         choices = choose_views(tracks[eid], occupied, np.array([w,h]), arrays["c2w"], referenced[eid])
         report["targets"][eid] = {name: [v["frame"] for v in views] for name, views in choices.items()}
-        frames = inventory_frames(tracks[eid], occupied, interaction_frames=interaction_frames[eid])
+        overview = inventory_frames(tracks[eid], occupied)
+        focused = inventory_frames(tracks[eid], occupied, interaction_frames=interaction_frames[eid])
+        report.setdefault("additional_inventory_views", {})[eid] = sorted(set(focused) - set(overview))
+        if previous and focused == overview:
+            continue
+        frames = focused if previous else overview
         report.setdefault("inventory_views", {})[eid] = frames
         try:
             inventory, inventory_usage = collect(spec, tracks[eid], image, occupied, out, frames=frames)
@@ -265,6 +270,8 @@ def inspect(run, compiled, out):
         if inventory:
             spec["member_inventory"] = inventory
             report.setdefault("inventory", {})[eid] = inventory
+        if previous:
+            continue
         evidence, seen = [], {}
         names = list(choices)
         for start in range(0, len(names), 2):
@@ -340,8 +347,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("source-run", "compiled", "out"):
         parser.add_argument("--"+option, required=True, type=Path)
+    parser.add_argument("--previous", type=Path, help="Test additional interaction views on a prior structure")
     args = parser.parse_args()
-    inspect(args.source_run, args.compiled, args.out)
+    inspect(args.source_run, args.compiled, args.out, previous=args.previous)
 
 
 if __name__ == "__main__":

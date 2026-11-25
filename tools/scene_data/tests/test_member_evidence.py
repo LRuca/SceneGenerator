@@ -57,6 +57,21 @@ class MemberEvidenceTests(unittest.TestCase):
         self.assertNotIn(32, focused)
         self.assertLessEqual(len(focused), len(overview)+3)
 
+    def test_interaction_inventory_candidate_preserves_verified_actions(self):
+        from tools.scene_data.run_auto import compare_member_actions
+
+        def ledger(crop, crossing, depth):
+            return dict(actions=[dict(id=name, required=True, status=value) for name, value in
+                                 zip(("crop", "crossing", "depth"), (crop, crossing, depth))])
+
+        before = ledger("verified", "failed", "failed")
+        after = ledger("failed", "verified", "verified")
+        result = compare_member_actions(before, after)
+        self.assertFalse(result["adopted"])
+        self.assertEqual(result["lost"], ["crop"])
+        self.assertTrue(compare_member_actions(before, ledger("verified", "verified", "failed"))["adopted"])
+        self.assertFalse(compare_member_actions(before, before)["adopted"])
+
     def test_recovers_perspective_and_nonuniform_spacing_with_partial_ends(self):
         entity, arrays, evidence = row_scene()
         validate_members(dict(entity, member_evidence=evidence), len(arrays["depth"]))

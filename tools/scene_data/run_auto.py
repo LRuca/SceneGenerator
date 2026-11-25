@@ -96,6 +96,56 @@ def cut_off(observe_run, entity, candidate):
     return bool((edge & shown).sum() > CUT_OFF * shown.sum())
 
 
+def compare_member_actions(baseline, candidate):
+    """Keep previously verified actions and require a newly verified action."""
+    def required(document):
+        return {a["id"]: a["status"] for a in document.get("actions", ()) if a["required"]}
+
+    before, after = required(baseline), required(candidate)
+    lost = sorted(a for a, status in before.items() if status == "verified" and after.get(a) != "verified")
+    gained = sorted(a for a, status in after.items() if status == "verified" and before.get(a) != "verified")
+    adopted = bool(before.keys() == after.keys() and gained and not lost)
+    return dict(adopted=adopted, lost=lost, gained=gained, baseline=before, candidate=after)
+
+
+def try_interaction_inventory(auto, r, model, run, recipe, compiled, paths, structure, parent):
+    baseline = model / "action_coverage.json"
+    if not baseline.is_file() or not read_json(baseline).get("required_failures"):
+        return model, None
+    stage = f"member_interaction_candidate_r{r}"
+    inspection = auto.out / stage
+    report_path = auto.out / f"{stage}_selection.json"
+    candidate = auto.out / f"model_r{r}_interaction_inventory"
+    try:
+        auto.module(stage, "inspect_members", "--source-run", run, "--compiled", compiled,
+                    "--out", inspection, "--previous", structure)
+        report = auto.count(stage, inspection / "report.json")
+        if report["status"] != "supplemented":
+            return model, dict(status=report["status"], inspection=reference(inspection / "report.json"))
+        common = ["--recipe", recipe, "--out", candidate, "--reuse-source", run, "--reuse-observations"]
+        if parent:
+            common += ["--revision-parent", parent]
+        auto.pipeline(f"{stage}_source", *common, "--until", "source")
+        arguments = dict(paths, structure=inspection / "structure_hypotheses.json")
+        if "interaction" in arguments:
+            document = read_json(arguments["interaction"])
+            document["recipe"] = reference(candidate / "recipe.json")
+            arguments["interaction"] = inspection / "candidate_interactions.json"
+            write_json(arguments["interaction"], document)
+        flags = [item for kind, path in arguments.items() for item in (f"--{kind}-hypotheses", path)]
+        auto.pipeline(f"{stage}_fit", *common, "--resume",
+                      "--candidate-selection", compiled / "candidate_selection.json", *flags)
+        coverage = candidate / "action_coverage.json"
+        comparison = compare_member_actions(read_json(baseline), read_json(coverage) if coverage.is_file() else {})
+        result = dict(status="adopted" if comparison["adopted"] else "retained_baseline",
+                      inspection=reference(inspection / "report.json"), baseline_model=str(model),
+                      candidate_model=str(candidate), **comparison)
+    except RuntimeError as exc:
+        result = dict(status="candidate_stage_failed", reason=str(exc), baseline_model=str(model))
+    write_json(report_path, result)
+    return (candidate if result["status"] == "adopted" else model), result
+
+
 def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, parent=None, reuse_annotations=None):
     out = auto.out
     annotations_path = reuse_annotations or out / f"annotate_r{r}" / "annotations.json"
@@ -208,13 +258,16 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
             report = read_json(compiled / "report.json")
     structure = None
     member_inspection = None
+    additional_inventory = False
     if "structure" in report["written"] and any(
             shape.get("depth_anchor", {}).get("mode") == "scale_only"
             for shape in read_json(compiled / report["written"]["structure"])["shapes"]):
         inspection = out / f"member_inspection_r{r}"
         auto.module(f"member_inspection_r{r}", "inspect_members", "--source-run", run,
                     "--compiled", compiled, "--out", inspection)
-        member_inspection = auto.count(f"member_inspection_r{r}", inspection / "report.json")["status"]
+        member_report = auto.count(f"member_inspection_r{r}", inspection / "report.json")
+        member_inspection = member_report["status"]
+        additional_inventory = any(member_report.get("additional_inventory_views", {}).values())
         if member_inspection == "supplemented":
             structure = inspection / "structure_hypotheses.json"
     terrain_inspection = None
@@ -229,12 +282,15 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
             terrain_inspection = auto.count(f"terrain_inspection_r{r}", inspection / "report.json")["status"]
             if terrain_inspection == "supplemented":
                 structure = inspection / "structure_hypotheses.json"
-    flags = ["--resume", "--candidate-selection", compiled / "candidate_selection.json"]
-    for kind in ("spatial", "structure", "interaction"):
-        if kind in report["written"]:
-            path = structure if kind == "structure" and structure else compiled / report["written"][kind]
-            flags += [f"--{kind}-hypotheses", path]
-    auto.pipeline(f"model_r{r}_fit", *common, *flags)
+    paths = {kind: structure if kind == "structure" and structure else compiled / report["written"][kind]
+             for kind in ("spatial", "structure", "interaction") if kind in report["written"]}
+    flags = [item for kind, path in paths.items() for item in (f"--{kind}-hypotheses", path)]
+    auto.pipeline(f"model_r{r}_fit", *common, "--resume", "--candidate-selection",
+                  compiled / "candidate_selection.json", *flags)
+    member_candidate = None
+    if additional_inventory:
+        model, member_candidate = try_interaction_inventory(
+            auto, r, model, run, recipe_dir / "recipe.json", compiled, paths, paths["structure"], parent)
     result = read_json(model / "result.json")
     checks = out / f"event_checks_r{r}.json"
     auto.run(f"event_checks_r{r}", [sys.executable, "-m", "tools.scene_data.check_dispatched_events",
@@ -249,7 +305,8 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
                 sparse_keys={e: v.get("sparse_keys") for e, v in report["entities"].items() if v.get("sparse_keys")},
                 complete_frames={e: len(v["complete_frames"]) for e, v in report["entities"].items()
                                  if "complete_frames" in v},
-                refill=refill, member_inspection=member_inspection, support_inspection=support_inspection,
+                refill=refill, member_inspection=member_inspection, member_candidate=member_candidate,
+                support_inspection=support_inspection,
                 support_extension=support_extension, terrain_inspection=terrain_inspection, compile=str(compiled),
                 skipped=report["skipped"], revision=decision.get("revision"), failure=decision.get("failure"),
                 annotations=str(annotations_path), dispatch=reference(dispatch_path), event_checks=reference(checks),
