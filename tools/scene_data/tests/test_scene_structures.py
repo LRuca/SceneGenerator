@@ -215,6 +215,32 @@ class ImageBatchTest(unittest.TestCase):
 
 
 class StructureRuleTests(unittest.TestCase):
+    def test_annotation_request_can_reduce_rejected_image_batch(self):
+        from unittest.mock import patch
+        from tools.scene_data.annotate import image_batches, request_annotations
+        from tools.scene_data.vlm_client import VLMRequestError
+
+        images = {str(i): dict(source_frame=i, geometry_frame=i, time_s=float(i), image={},
+                               image_wh=[20,20], entity_id=None, candidate_id=None) for i in range(12)}
+        self.assertEqual([len(batch) for batch in image_batches(images, limit=5)], [5,5,2])
+        packet = dict(images=images, observations=[], source_prompt="source")
+        result = dict(selections=[], observations=[])
+        calls = []
+
+        def call(system, parts, **kwargs):
+            count = len(parts[1:])//2
+            calls.append(count)
+            if count > 6:
+                raise VLMRequestError("limit", 1, 400)
+            return {}, result
+
+        with patch("tools.scene_data.annotate.verify"), patch("tools.scene_data.annotate.image_part"), patch(
+                "tools.scene_data.annotate.chat_json", side_effect=call):
+            merged, raw = request_annotations(packet, "model", "url", 10)
+        self.assertEqual(calls, [12,6,6])
+        self.assertEqual(merged, result)
+        self.assertEqual(len(raw), 2)
+
     def test_repeated_row_becomes_separate_members(self):
         doc = plan_doc()
         doc["structures"].append(dict(id="poles", label="row of poles", kind="object", proportions=[1, .6, .05],

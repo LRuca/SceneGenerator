@@ -3,6 +3,7 @@
 import argparse
 import json
 import time
+from collections import deque
 from pathlib import Path
 
 import cv2
@@ -12,7 +13,7 @@ from PIL import Image, ImageDraw
 from scene_baseline.contracts import load_bundle, validate_masks
 from scene_baseline.storage import inside, new_run, read_json, reference, verify, write_json
 from tools.scene_data.proxy_templates import VOCABULARY
-from tools.scene_data.vlm_client import BASE_URL, MODEL, chat_json, image_part, parse_json, text_part
+from tools.scene_data.vlm_client import BASE_URL, MODEL, VLMRequestError, chat_json, image_part, parse_json, text_part
 
 PROMPT = """Annotate the supplied source frames for a simplified 3D scene. The source
 description and SAM queries are context. Use visible image evidence. Confirm the SAM
@@ -242,9 +243,11 @@ def image_batches(images, limit=MAX_IMAGES):
     claimed = set().union(*batches) if batches else set()
     rest = [i for i in overview.values() if i not in claimed]
     if rest:
-        if not batches or len(batches[0]) + len(rest) > limit:
-            batches.insert(0, set())
-        batches[0] |= set(rest)
+        available = limit-len(batches[0]) if batches else 0
+        if available:
+            batches[0].update(rest[:available])
+        remainder = rest[available:]
+        batches[:0] = [set(remainder[i:i+limit]) for i in range(0,len(remainder),limit)]
     order = list(images)
     return [sorted(b, key=order.index) for b in batches]
 
@@ -287,7 +290,9 @@ def request_annotations(packet, model, base_url, timeout, plan=None, feedback=No
     several requests (endpoint image limit) and merged."""
     batches = image_batches(packet["images"])
     parsed, raws = [], []
-    for index, batch in enumerate(batches):
+    pending = deque((index, batch, 0) for index, batch in enumerate(batches))
+    while pending:
+        index, batch, splits = pending.popleft()
         entities = {packet["images"][i].get("entity_id") for i in batch} - {None}
         if not entities:  # overview-only request: keep all entities for supports/structures context
             entities = {item["entity_id"] for item in packet["observations"]}
@@ -319,7 +324,19 @@ def request_annotations(packet, model, base_url, timeout, plan=None, feedback=No
             fields = ("source_frame", "geometry_frame", "time_s", "image_wh", "entity_id", "candidate_id")
             parts.append(text_part(dict(image_id=image_id, **{k: view[k] for k in fields})))
             parts.append(image_part(verify(view["image"])))
-        raw, result = chat_json(system, parts, parse=parse_response, model=model, base_url=base_url, timeout=timeout)
+        try:
+            raw, result = chat_json(system, parts, parse=parse_response, model=model, base_url=base_url, timeout=timeout)
+        except VLMRequestError as exc:
+            if exc.status_code not in (400, 413) or len(batch) < 8 or splits >= 2:
+                raise
+            smaller = image_batches({image_id: packet["images"][image_id] for image_id in batch},
+                                    limit=max(4, len(batch)//2))
+            if any(len(piece) >= len(batch) for piece in smaller):
+                raise
+            print(f"VLM annotation request rejected with HTTP {exc.status_code}; "
+                  f"splitting {len(batch)} views into {len(smaller)} smaller requests", flush=True)
+            pending.extendleft((index, piece, splits+1) for piece in reversed(smaller))
+            continue
         raws.append(raw)
         parsed.append(result)
     return merge_results(parsed), raws
