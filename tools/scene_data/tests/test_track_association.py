@@ -7,6 +7,19 @@ from track_association import resolve_duplicate_tracks, stitch_fragments
 
 
 class DuplicateTrackTests(unittest.TestCase):
+    def test_resolved_interval_can_confirm_an_identity_for_a_later_duplicate(self):
+        early = np.zeros((14, 40, 40), bool)
+        late = np.zeros_like(early)
+        early[:5, 10:20, 10:20] = True
+        early[9:, 10:20, 20:30] = True
+        late[:] = early
+        late[6:9, 10:20, 20:30] = True
+        cleaned, report = resolve_duplicate_tracks(dict(early=early, late=late),
+                                                   dict(early={2}, late={7, 11}))
+        self.assertEqual([row['winner'] for row in report], ['early','late'])
+        np.testing.assert_array_equal(cleaned['early'][5:], False)
+        np.testing.assert_array_equal(cleaned['late'][:5], False)
+
     def test_separates_duplicate_runs_without_inventing_observations(self):
         early = np.zeros((12, 40, 40), bool)
         late = np.zeros_like(early)

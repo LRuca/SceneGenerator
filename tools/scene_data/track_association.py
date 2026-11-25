@@ -33,6 +33,25 @@ def resolve_duplicate_tracks(masks, anchors):
                     row.update(status='resolved', winner=winner, loser=loser, distinct_anchors=distinct)
             decisions.append(row)
 
+    confirmed = {}
+    for row in decisions:
+        if row['status'] == 'resolved':
+            key = tuple(row['entities']), row['winner']
+            confirmed.setdefault(key, set()).update(row['anchors'][row['winner']])
+    for row in decisions:
+        if row['status'] == 'resolved':
+            continue
+        anchored = [eid for eid, frames in row['anchors'].items() if frames]
+        if len(anchored) != 1:
+            continue
+        winner, = anchored
+        loser = next(eid for eid in row['entities'] if eid != winner)
+        # The other identity may have already been verified in a distinct
+        # interval of this same pair, even if that interval also overlapped.
+        distinct = confirmed.get((tuple(row['entities']), loser), ())
+        if distinct:
+            row.update(status='resolved', winner=winner, loser=loser, distinct_anchors=sorted(distinct))
+
     removing = {eid: np.zeros(len(counts),bool) for eid, counts in area.items()}
     for row in decisions:
         if row['status'] == 'resolved':
