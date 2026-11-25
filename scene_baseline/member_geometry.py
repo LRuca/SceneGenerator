@@ -341,28 +341,35 @@ def refine(entity, arrays, evidence, retained=()):
     initial[x_offsets:] = result.x[x_offsets:]
     before = measure(discrepancy(initial), test, members, names)
     anchors_before = measure(discrepancy(initial), ~new, members, names)
-    # Sparse new marks on one side must not pull previously witnessed ends off
-    # their source pixels. Backtrack the geometry step under the same check.
+    # Try smaller geometry steps under the same per-member checks.
+    # The optimizer only sees training frames, while this gate checks held-out
+    # members and the previously anchored ends before committing a change.
     value = result.x.copy()
-    anchors_after = {}
-    for fraction in (1., .75, .5, .25, .125, 0.):
+    steps = (1., .875, .75, .5, .25, .125)
+    failures = []
+    for fraction in steps:
         value[:x_offsets] = fraction * result.x[:x_offsets]
-        anchors_after = measure(discrepancy(value), ~new, members, names)
-        if all(anchors_after[key] <= error + max(1.5, error*.15)
-               for key,error in anchors_before.items()):
+        errors = discrepancy(value)
+        anchors_after = measure(errors, ~new, members, names)
+        after = measure(errors, test, members, names)
+        rotation, center, matrices = decode(value)
+        if any(anchors_after[key] > error + max(1.5, error*.15)
+               for key, error in anchors_before.items()):
+            reason = "prior_member_evidence_conflict"
+        elif not before or np.mean(list(after.values())) + .5 >= np.mean(list(before.values())):
+            reason = "held_out_error_did_not_improve"
+        elif any(after[key] > error + max(1.5, error*.2) for key, error in before.items()):
+            reason = "held_out_member_regressed"
+        elif np.any(np.diff(matrices[:, 0, 3]) <= .18*spacing):
+            reason = "member_order_conflict"
+        else:
             break
-    after = measure(discrepancy(value), test, members, names)
+        failures.append(dict(fraction=fraction, reason=reason))
     report.update(retained_before_px=anchors_before, retained_after_px=anchors_after,
-                  geometry_step_fraction=fraction)
-    report.update(before_px=before, after_px=after, shared_landmarks=landmarks)
-    if not before or np.mean(list(after.values())) + .5 >= np.mean(list(before.values())):
-        reason = "prior_member_evidence_conflict" if not fraction else "held_out_error_did_not_improve"
-        return entity, dict(report, reason=reason)
-    if any(after[key] > value + max(1.5, value*.2) for key, value in before.items()):
-        return entity, dict(report, reason="held_out_member_regressed")
-    rotation, center, matrices = decode(value)
-    if np.any(np.diff(matrices[:, 0, 3]) <= .18*spacing):
-        return entity, dict(report, reason="member_order_conflict")
+                  geometry_step_fraction=fraction, rejected_steps=failures,
+                  before_px=before, after_px=after, shared_landmarks=landmarks)
+    if len(failures) == len(steps):
+        return entity, dict(report, reason=failures[0]["reason"])
     replacement = deepcopy(entity)
     root = root.copy()
     root[:3, :3], root[:3, 3] = rotation, center

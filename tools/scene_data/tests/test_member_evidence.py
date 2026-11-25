@@ -65,6 +65,19 @@ class MemberEvidenceTests(unittest.TestCase):
         self.assertFalse(report["applied"])
         self.assertIn(report["reason"], ("held_out_error_did_not_improve", "held_out_member_regressed"))
 
+    def test_backtracks_when_full_update_regresses_a_held_out_member(self):
+        entity, arrays, evidence = row_scene()
+        for row in evidence:
+            if row["frame"] in (1, 4) and row["member"] == "post_2":
+                for point in (*row["axis"], row["landmark"]["point"], row.get("bottom", row.get("top"))):
+                    point[0] += .07
+        _, report = refine(entity, arrays, evidence)
+        self.assertTrue(report["applied"], report)
+        self.assertLess(report["geometry_step_fraction"], 1.)
+        self.assertEqual(report["rejected_steps"][0]["reason"], "held_out_member_regressed")
+        for name, before in report["before_px"].items():
+            self.assertLessEqual(report["after_px"][name], before + max(1.5, .20*before))
+
     def test_shared_fit_preserves_previously_observed_ends(self):
         entity, arrays, evidence = row_scene()
         root = np.asarray(entity["entity_to_world"][0])
