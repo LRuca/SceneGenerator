@@ -4,7 +4,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from mask_coordinates import map_native_masks
 from sam_protocol import propagate,propagation_requests
-from observation_evidence import ObservationEvidenceError,unique_parent_manifest,query_attempt_schedule,needs_more_query_evidence,attempt_identity_agreement
+from observation_evidence import ObservationEvidenceError,unique_parent_manifest,query_attempt_schedule,needs_more_query_evidence,attempt_identity_agreement,seed_membership
 import numpy as np
 from PIL import Image,ImageDraw
 
@@ -87,6 +87,7 @@ def main():
                         base_complete = False
                         extra_masks, extra_ids = [], []
                         previous = None
+                        identity_repair = False
                         recovery = {seed['frame']: seed for seed in ent['recovery_seeds']}
                         if ent['previous_observation']:
                             prior_path = verify(ent['previous_observation'])
@@ -95,6 +96,8 @@ def main():
                             if prior_path not in admissible:
                                 raise ValueError('Point recovery requires the first observation from this automatic run')
                             previous = read_json(prior_path)
+                            identity_repair = bool(recovery) and (
+                                previous.get('evidence_issue', {}).get('issue') == 'unresolved_cross_query_identity')
                             if previous['geometry_manifest'] != reference(run/'geometry/manifest.json'):
                                 raise ValueError('Point recovery changed source geometry')
                             with np.load(verify(previous['data']), allow_pickle=False) as original:
@@ -149,7 +152,10 @@ def main():
                             evidence=dict(query=query,native_data=reference(attempt/'native_masks.npz'),coordinate_mapping=reference(p/'coordinate_mapping.json'),propagation_requests=[{k:v for k,v in req.items() if k!='session_id'} for req in propagation_requests('',query_frame,len(z['depth']))],query_frame_selection=attempt_frame_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(attempt/'masks.npz'),policy='canonical fallback after absent or unique sparse evidence; cross-query identity agreement required')
                             evidence.update(prompt_mode=mode, prompt=prompt)
                             if mode == 'image_points':
-                                evidence['visual_evidence'] = recovery[query_frame]['evidence']
+                                seed = recovery[query_frame]
+                                evidence['visual_evidence'] = seed['evidence']
+                                honors_seed = seed_membership(native_masks[:, query_frame], seed['points'], seed['point_labels'])
+                                evidence['honors_points'] = [cid for cid, keep in zip(ids, honors_seed) if keep]
                             if len(ids)==1 and not additional:
                                 current_agreements=[attempt_identity_agreement(old,masks[0]) for old in previous_tracks]
                                 agreements.extend(current_agreements)
@@ -160,6 +166,8 @@ def main():
                             attempts.append(reference(attempt/'manifest.json'))
                             if additional:
                                 covered = masks[:, query_frame].any(axis=(1, 2))
+                                if mode == 'image_points' and identity_repair:
+                                    covered &= honors_seed
                                 extra_masks.append(masks[covered])
                                 extra_ids.extend(candidate for candidate, keep in zip(ids, covered) if keep)
                             else:
@@ -168,15 +176,25 @@ def main():
                                 base_complete = identity_unresolved or not needs_more_query_evidence(ids, evidence['visible_frames'])
                         # Separate identities survive as candidates for visual review. The re-query
                         # cannot replace a track or independently certify any mask.
-                        masks = np.concatenate([base_masks, *extra_masks], axis=0)
-                        ids = base_ids + extra_ids
+                        resolved_identity = identity_repair and bool(extra_ids)
+                        if resolved_identity:
+                            # Expose only independently grounded fresh tracks after an
+                            # identity conflict. Raw ambiguous masks stay in prior evidence.
+                            masks = np.concatenate(extra_masks, axis=0)
+                            ids = extra_ids
+                        else:
+                            masks = np.concatenate([base_masks, *extra_masks], axis=0)
+                            ids = base_ids + extra_ids
                         np.savez_compressed(dest/'masks.npz',masks=masks,ids=np.array(ids,dtype='U100'))
                         report=dict(entity=ent['id'],query=base_query,primary_query=ent['segmentation_prompt'],query_attempts=attempts,selected_attempt=base_attempt,query_frame_selection=base_selection,candidate_ids=ids,visible_frames=masks.any((2,3)).sum(1).tolist(),geometry_manifest=reference(run/'geometry/manifest.json'),data=reference(dest/'masks.npz'),status='pending_current_chat_visual_identity_review')
                         report['cross_attempt_identity'] = previous.get('cross_attempt_identity', []) if previous else agreements
                         if previous:
                             report['previous_observation'] = ent['previous_observation']
                             if previous.get('status') == 'blocked_observation_evidence':
-                                report.update(status=previous['status'], evidence_issue=previous['evidence_issue'])
+                                if resolved_identity:
+                                    report['identity_resolution'] = 'fresh_source_points_with_visual_candidate_review'
+                                else:
+                                    report.update(status=previous['status'], evidence_issue=previous['evidence_issue'])
 
                         if identity_unresolved:
                             report.update(status='blocked_observation_evidence',evidence_issue={'issue':'unresolved_cross_query_identity','attempts':attempts})

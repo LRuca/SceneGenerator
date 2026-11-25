@@ -33,16 +33,19 @@ def observation_targets(plan, run):
         row = checks[eid]
         if row["geometry_manifest"] != geometry:
             raise ValueError("Mask recovery requires the current automatic run's geometry")
-        if row.get("status") == "blocked_observation_evidence":
+        issue = row.get("evidence_issue", {}).get("issue")
+        if row.get("status") == "blocked_observation_evidence" and issue != "unresolved_cross_query_identity":
             continue
         with np.load(verify(row["data"]), allow_pickle=False) as archive:
             masks = archive["masks"]
             covered = (masks.sum(axis=(2, 3)) >= MIN_AREA).any(axis=0)
         expected = [entity["query_frame"], *entity.get("additional_visible_frames", ())]
-        missing = [t for t in dict.fromkeys(expected) if not covered[t]]
+        missing = [t for t in dict.fromkeys(expected)
+                   if issue == "unresolved_cross_query_identity" or not covered[t]]
         if missing:
             targets[eid] = dict(label=entity["label"], missing=missing,
-                                frames_with_mask=np.flatnonzero(covered).tolist())
+                                frames_with_mask=np.flatnonzero(covered).tolist(),
+                                identity_conflict=issue == "unresolved_cross_query_identity")
     return targets
 
 

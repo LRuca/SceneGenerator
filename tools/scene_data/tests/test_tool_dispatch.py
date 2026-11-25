@@ -98,3 +98,13 @@ class DispatchTests(unittest.TestCase):
         with patch.object(cv2, "findHomography", return_value=(np.eye(3), expected[:, None])), \
                 patch.object(cv2, "findFundamentalMat", side_effect=cv2.error("degenerate")):
             np.testing.assert_array_equal(background_inliers(points, points), expected)
+
+
+    def test_identity_recovery_verifies_both_positive_and_negative_points(self):
+        from tools.scene_data.observation_evidence import seed_membership
+
+        candidates = np.zeros((3, 12, 12), bool)
+        candidates[0, 4, 4] = True
+        candidates[1, 4, 4] = candidates[1, 8, 8] = True
+        np.testing.assert_array_equal(seed_membership(candidates, [[.36, .36], [.72, .72]], [1, 0]),
+                                      [True, False, False])

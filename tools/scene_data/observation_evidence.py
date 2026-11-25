@@ -67,3 +67,13 @@ def attempt_identity_agreement(previous,current,min_overlap=2,min_iou=.5):
     return {'passed':len(frames)>=min_overlap and min(ious,default=0)>=min_iou,
             'shared_frames':frames.tolist(),'per_frame_iou':ious,
             'policy':'all nonempty unique attempts need overlapping identity agreement; never best-score picking'}
+
+
+def seed_membership(masks, points, labels):
+    """A fresh point track must contain every positive and exclude every negative."""
+    import numpy as np
+
+    h, w = masks.shape[1:]
+    index = np.floor(np.asarray(points) * [w, h]).astype(int)
+    x, y = np.clip(index, [0, 0], [w - 1, h - 1]).T
+    return np.all(masks[:, y, x] == np.asarray(labels, dtype=bool), axis=1)
