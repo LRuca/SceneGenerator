@@ -129,6 +129,12 @@ def validate(doc, geometry, source_video, shape, entity_ids):
             from .member_geometry import validate_members
             validate_members(spec, n)
             validate_members(spec, n, 'retained_member_evidence')
+            if "member_inventory" in spec:
+                inventory = spec["member_inventory"]
+                if not isinstance(inventory, list):
+                    raise ValueError("Member inventory must contain source tracks")
+                validate_members(dict(member_evidence=inventory,
+                                      parts=[dict(id=row["member"]) for row in inventory]), n)
         for ratio in spec.get('dimension_ratios', []):
             axes=ratio.get('axes', [])
             if len(axes)!=2 or any(type(v) is not int or v not in (0,1,2) for v in axes) or axes[0]==axes[1] or not np.isfinite(ratio.get('ratio',0)) or ratio.get('ratio',0)<=0 or not ratio.get('evidence'):

@@ -4,7 +4,7 @@ from copy import deepcopy
 import numpy as np
 from scipy.optimize import least_squares
 
-from scene_baseline.member_geometry import consistent_axes
+from scene_baseline.member_geometry import consistent_axes, match_inventory
 from scene_baseline.storage import new_run, reference, write_json
 
 
@@ -197,22 +197,36 @@ def refine_scene(path, scene, arrays, tracks, out, member_specs=()):
                     bound[name] = name
             def remap(rows):
                 return [dict(row, member=bound[row["member"]]) for row in rows if row["member"] in bound]
-            evidence = consistent_axes(entity, arrays, remap(spec["member_evidence"]))
+            guided = spec.get("member_evidence", [])
+            independent, inventory_report = match_inventory(entity, arrays, spec.get("member_inventory", []))
+            independent = consistent_axes(entity, arrays, independent)
+            witnessed = {row["member"] for row in independent}
+            evidence = [*independent, *consistent_axes(
+                entity, arrays, [row for row in remap(guided) if row["member"] not in witnessed])]
             retained = consistent_axes(entity, arrays, remap(spec.get("retained_member_evidence", [])))
             source_ids = {target: source for source, target in bound.items()}
             checked_specs[eid] = dict(spec, member_evidence=[
-                dict(row, member=source_ids[row["member"]]) for row in evidence])
+                dict(row, member=source_ids.get(row["member"], row["member"])) for row in evidence])
             if not evidence:
-                evidence_reports[eid] = dict(applied=False, reason="new_evidence_for_unbound_members")
+                evidence_reports[eid] = dict(applied=False, reason="new_evidence_for_unbound_members",
+                                             inventory=inventory_report)
                 continue
             candidate, diagnostic = fit_member_geometry(
                 entity, arrays, evidence, retained)
             evidence_reports[eid] = diagnostic
-            diagnostic["rejected_evidence_count"] = len(spec["member_evidence"])-len(evidence)
+            diagnostic["inventory"] = inventory_report
+            diagnostic["independent_axis_count"] = len(independent)
+            diagnostic["rejected_evidence_count"] = len(guided) - (len(evidence) - len(independent))
             if not diagnostic["applied"]:
                 continue
             rebound, _ = bind_members(dict(entities=[candidate]), arrays, scope)
             changes = changed_bindings(baseline[eid], rebound[eid])
+            # A held-out physical observation takes precedence over a generated strip.
+            superseded = {source: part for source, part in changes.items()
+                          if part in witnessed and part in diagnostic["after_px"]}
+            if superseded:
+                diagnostic["superseded_strip_bindings"] = superseded
+                changes = {source: part for source, part in changes.items() if source not in superseded}
             if changes:
                 diagnostic.update(applied=False, reason="source_member_bindings_regressed",
                                   affected_bindings=changes)

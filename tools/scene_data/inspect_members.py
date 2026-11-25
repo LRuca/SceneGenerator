@@ -239,6 +239,8 @@ def inspect(run, compiled, out):
                     for side in ("subject", "object"):
                         if relation.get(side+"_part"):
                             referenced[relation[side]].add(relation[side+"_part"])
+    from tools.scene_data.member_inventory import collect
+
     report["status"] = "no_missing_members"
     for spec in structure["shapes"]:
         eid = spec["entity"]
@@ -246,6 +248,17 @@ def inspect(run, compiled, out):
             continue
         choices = choose_views(tracks[eid], occupied, np.array([w,h]), arrays["c2w"], referenced[eid])
         report["targets"][eid] = {name: [v["frame"] for v in views] for name, views in choices.items()}
+        try:
+            inventory, inventory_usage = collect(spec, tracks[eid], image, occupied, out)
+        except (VLMRequestError, ValueError) as exc:
+            inventory, inventory_usage = [], {}
+            report.setdefault("failed_requests", []).append(
+                dict(entity=eid, request="member_inventory", reason=type(exc).__name__))
+        for key, value in inventory_usage.items():
+            report["usage"][key] = report["usage"].get(key, 0) + value
+        if inventory:
+            spec["member_inventory"] = inventory
+            report.setdefault("inventory", {})[eid] = inventory
         evidence, seen = [], {}
         names = list(choices)
         for start in range(0, len(names), 2):
@@ -308,7 +321,7 @@ def inspect(run, compiled, out):
             validate_members(spec, n)
             validate_members(spec, n, "retained_member_evidence")
             report["accepted"][eid] = [{k: v for k,v in row.items() if k != "evidence"} for row in evidence]
-    if report["accepted"]:
+    if report["accepted"] or report.get("inventory"):
         report["status"] = "supplemented"
         write_json(out/"structure_hypotheses.json", structure)
     elif any(report["targets"].values()):

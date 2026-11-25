@@ -184,7 +184,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
             interaction_hypotheses = None
     local_variant = None
     tracks = spatial.get('repeated_member_tracks', {})
-    member_specs = [spec for spec in structure.get('shapes', []) if spec.get('member_evidence')] if structure_hypotheses else []
+    member_specs = [spec for spec in structure.get('shapes', []) if spec.get('member_evidence') or spec.get('member_inventory')] if structure_hypotheses else []
     if tracks and (interaction_hypotheses or member_specs):
         from tools.scene_data.refit_repeated_parts import refine_scene
         fitted_structure, _, arrays = load_scene(structural)

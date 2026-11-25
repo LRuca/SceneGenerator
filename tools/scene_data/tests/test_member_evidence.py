@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from scene_baseline.member_geometry import consistent_axes, refine, validate_members
+from scene_baseline.member_geometry import consistent_axes, match_inventory, refine, validate_members
 from tools.scene_data.inspect_members import choose_views, normalize
 from tools.scene_data.refit_repeated_parts import changed_bindings
 
@@ -108,6 +108,33 @@ class MemberEvidenceTests(unittest.TestCase):
         duplicate = [dict(row, member="post_0") for row in near]
         kept = consistent_axes(entity, arrays, [*duplicate, *near])
         self.assertEqual({row["member"] for row in kept}, {"post_1"})
+
+    def test_inventory_matches_across_cameras_without_using_track_names(self):
+        entity, arrays, rows = row_scene()
+        root = np.asarray(entity["entity_to_world"][0])
+        h, w = arrays["depth"].shape[1:]
+        tracks = []
+        for i in (1, 2):
+            part = np.asarray(entity["parts"][i]["canonical_to_entity"])
+            for frame in (0, 2, 5):
+                camera = arrays["K"][frame] @ (np.linalg.inv(arrays["c2w"][frame]) @ root @ part)[:3]
+                points = np.array([[0, .5, 0, 1], [0, -.5, 0, 1]]) @ camera.T
+                axis = (points[:, :2] / points[:, 2:] + .5) / [w, h]
+                tracks.append(dict(member=f"independent_{i}", frame=frame, axis=axis.tolist()))
+        accepted, report = match_inventory(entity, arrays, tracks)
+        self.assertEqual(len(accepted), 6)
+        self.assertEqual({row["member"] for row in accepted}, {"post_1", "post_2"})
+        self.assertEqual(report["independent_1"]["member"], "post_1")
+
+        switched = tracks[:2] + [dict(tracks[-1], member="independent_1")] + tracks[3:]
+        accepted, report = match_inventory(entity, arrays, switched)
+        self.assertEqual({row["member"] for row in accepted}, {"post_2"})
+        self.assertEqual(report["independent_1"]["status"], "assignment_ambiguous")
+
+        duplicate = [dict(row, member="duplicate") for row in tracks[:3]]
+        accepted, report = match_inventory(entity, arrays, tracks + duplicate)
+        self.assertEqual({row["member"] for row in accepted}, {"post_2"})
+        self.assertEqual(report["duplicate"]["status"], "competing_visible_tracks")
 
     def test_view_choice_favors_unanchored_member(self):
         frames = {}

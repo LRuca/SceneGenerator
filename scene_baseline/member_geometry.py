@@ -125,6 +125,61 @@ def consistent_axes(entity, arrays, rows):
     return [row for row, accepted in zip(rows, keep) if accepted]
 
 
+
+def match_inventory(entity, arrays, rows):
+    """Associate independently named tracks to distinct, projected members."""
+    if not rows:
+        return [], {}
+    h, w = arrays["depth"].shape[1:]
+    frames = np.array([row["frame"] for row in rows])
+    names = [part["id"] for part in entity["parts"]]
+    root = np.asarray(entity["entity_to_world"][0])
+    parts = root @ np.asarray([part["canonical_to_entity"] for part in entity["parts"]])
+    ends = parts[:, None, :3, 3] + np.array([.5, -.5])[None, :, None] * parts[:, None, :3, 1]
+    camera = arrays["K"][frames] @ np.linalg.inv(arrays["c2w"][frames])[:, :3]
+    points = np.einsum("nij,pej->npei", camera, np.concatenate(
+        (ends, np.ones((*ends.shape[:-1], 1))), axis=-1))
+    projected = points[..., :2] / np.maximum(points[..., 2:], 1e-6)
+    start, end = projected[:, :, 0], projected[:, :, 1]
+    delta = end - start
+    axes = np.asarray([row["axis"] for row in rows]) * [w, h] - .5
+    slope = np.divide(delta[:, :, 0], delta[:, :, 1], out=np.zeros_like(delta[:, :, 0]),
+                      where=abs(delta[:, :, 1]) > 1.)
+    at_y = start[:, :, None, 0] + slope[:, :, None] * (axes[:, None, :, 1] - start[:, :, None, 1])
+    distances = abs(at_y - axes[:, None, :, 0]).mean(axis=-1)
+    visible = (points[..., 2] > 0).all(axis=-1) & (delta[:, :, 1] > 1.)
+    distances[~visible] = np.inf
+
+    groups = {}
+    for index, row in enumerate(rows):
+        groups.setdefault(row["member"], []).append(index)
+    report, provisional = {}, {}
+    claimed = Counter()
+    for source, indices in groups.items():
+        residual = distances[indices]
+        closest = np.argmin(residual, axis=1)
+        best = int(closest[0])
+        status = "assignment_ambiguous"
+        if len(indices) >= 2 and np.all(closest == best):
+            error = residual[:, best]
+            runner_up = np.delete(residual, best, axis=1).min(axis=1, initial=np.inf)
+            tolerance = np.minimum(.035*w, .75*runner_up)
+            if np.all(error <= tolerance) and np.all(runner_up >= error + max(2., .003*w)):
+                provisional[source] = best
+                claimed[best] += 1
+                status = "matched"
+        report[source] = dict(status=status, frames=[int(frames[i]) for i in indices])
+
+    accepted = []
+    for source, part in provisional.items():
+        if claimed[part] > 1:
+            report[source]["status"] = "competing_visible_tracks"
+            continue
+        report[source]["member"] = names[part]
+        accepted.extend(dict(rows[index], member=names[part]) for index in groups[source])
+    return accepted, report
+
+
 def refine(entity, arrays, evidence, retained=()):
     names = [part["id"] for part in entity["parts"]]
 
