@@ -158,11 +158,13 @@ def complete_row_mapping(rows, axes, projected, visible, names, width, height):
             order = mapping
         if order is not None:
             orders.append(order)
-    if len(orders) < 3 or any(order != orders[0] for order in orders[1:]):
+    if len(orders) < 2 or any(order != orders[0] for order in orders[1:]):
         return {}
     # The group labels must also be compatible with the order in the
     # partially visible views, where an identity swap can otherwise hide.
     order = orders[0]
+    partial_support = Counter()
+    partial_frames = 0
     for indices in groups.values():
         source = axes[indices]
         if len(indices) < 2:
@@ -173,6 +175,16 @@ def complete_row_mapping(rows, axes, projected, visible, names, width, height):
         ranks = [names.index(order[rows[indices[i]]["member"]]) for i in np.argsort(xs)]
         if not (np.all(np.diff(ranks) > 0) or np.all(np.diff(ranks) < 0)):
             return {}
+        if len(orders) == 2 and (len(names)+1)//2 <= len(indices) < len(names):
+            # Incomplete views can confirm the assignment by the order of
+            # the visible subset, independent of the current lateral offsets.
+            expected = scanline(projected[indices[0]], y)[ranks]
+            if np.any(np.diff(expected) < 1.) or not visible[indices[0], ranks].all():
+                return {}
+            partial_frames += 1
+            partial_support.update(ranks)
+    if len(orders) == 2 and (partial_frames < 2 or len(partial_support) != len(names)):
+        return {}
     return order
 
 def match_inventory(entity, arrays, rows):

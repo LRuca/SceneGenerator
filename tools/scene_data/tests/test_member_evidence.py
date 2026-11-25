@@ -164,6 +164,20 @@ class MemberEvidenceTests(unittest.TestCase):
         _, report = match_inventory(entity, arrays, tracks)
         self.assertTrue(all(item["status"] != "matched_by_complete_view_order" for item in report.values()))
 
+    def test_aligned_partial_views_can_confirm_two_complete_inventories(self):
+        entity, arrays, rows = row_scene()
+        entity["entity_to_world"][0][0][3] += .7
+        tracks = [dict(row, member=row["member"].replace("post", "visible")) for row in rows
+                  if row["frame"] in (0, 2, 4, 5)
+                  and (row["frame"], row["member"]) not in {(0, "post_1"), (2, "post_2")}]
+        accepted, report = match_inventory(entity, arrays, tracks)
+        self.assertEqual(len(accepted), len(tracks))
+        self.assertEqual(report["visible_0"]["status"], "matched_by_complete_view_order")
+        inconsistent = [dict(r, member={"visible_0": "visible_3", "visible_3": "visible_0"}.get(r["member"], r["member"]))
+                        if r["frame"] == 0 else r for r in tracks]
+        _, report = match_inventory(entity, arrays, inconsistent)
+        self.assertTrue(all(row["status"] != "matched_by_complete_view_order" for row in report.values()))
+
     def test_view_choice_favors_unanchored_member(self):
         frames = {}
         for t in range(5):
