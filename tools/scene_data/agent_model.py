@@ -164,6 +164,22 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if joint_bends:
         from scene_baseline.arc_box import fit_scene
         structural = fit_scene(structural, joint_bends, out/'initial_bend', initialize_only=True)
+    if interaction_hypotheses and spatial.get('repeated_member_tracks'):
+        from tools.scene_data.bind_scene_parts import bind_interactions
+        from scene_baseline.passage_events import observed_events
+        fitted_structure, _, arrays = load_scene(structural)
+        document = json.loads(saved_interactions.read_text(encoding="utf-8"))
+        bound, mapping = bind_interactions(document, fitted_structure, arrays, spatial['repeated_member_tracks'])
+        write(out/'part_binding.json', mapping)
+        if bound['groups']:
+            saved_interactions = out/'bound_interaction_hypotheses.json'
+            write(saved_interactions, bound)
+            groups = bound['groups']
+            passage_phases = [item for group in groups for phase in group['phases'] for item in observed_events(phase)]
+            has_corridor = any(event.get('corridor') for _, event in passage_phases)
+        else:
+            groups, passage_phases, has_corridor = [], [], False
+            interaction_hypotheses = None
     if passage_phases:
         from scene_baseline.passage_views import export as export_passage_views
         export_passage_views(structural, passage_phases, out/'passage_initial')
@@ -178,7 +194,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
             refine_timing(fitted_scene, fit_dir/'report.json', retimed_dir)
             retiming_report = retimed_dir/'report.json'
         result['interaction_policy']='prompt_assessed_source_positive_group_refinement_v1'
-    elif structure_hypotheses:
+    elif structure_hypotheses or structural != fit_dir/'scene.json':
         import shutil
         fit_dir.mkdir(exist_ok=True)
         shutil.copyfile(structural,fit_dir/'scene.json')

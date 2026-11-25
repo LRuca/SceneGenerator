@@ -84,6 +84,8 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'source_action_diagnostics':out/'source_action_quality.json',
         'spatial_hypotheses':out/'spatial_hypotheses.json',
         'interaction_hypotheses':out/'interaction_hypotheses.json',
+        'bound_interaction_hypotheses':out/'bound_interaction_hypotheses.json',
+        'part_binding':out/'part_binding.json',
         'structure_hypotheses':out/'structure_hypotheses.json',
         'candidate_selection':out/'candidate_selection.json',
         'fit_checkpoints':out/'fit_checkpoints.json',

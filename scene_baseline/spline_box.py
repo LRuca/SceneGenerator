@@ -160,9 +160,19 @@ def fit_entity(entity, spec, bundle, ground):
     if spec.get('length_mode') == 'fixed':
         complete = [curve for curve, key in zip(observed, spec['keys'])
                     if list(key.get('visible_span', [0, 1])) == [0, 1]]
-        if not complete:
-            raise ValueError('Fixed length requires at least one full source trace')
-        lengths = np.linalg.norm(np.diff(complete, axis=1), axis=2).sum(1)
+        if complete:
+            lengths = np.linalg.norm(np.diff(complete, axis=1), axis=2).sum(1)
+        elif spec.get('length_source') == 'partial_axis_tracks':
+            lengths = []
+            for curve, key in zip(observed, spec['keys']):
+                start, end = key.get('visible_span', [0., 1.])
+                if end-start >= .55:
+                    trace = fit_curve(curve)(np.linspace(start, end, 30))
+                    lengths.append(np.linalg.norm(np.diff(trace, axis=0), axis=1).sum()/(end-start))
+            if len(lengths) < 3:
+                raise ValueError('Shared length requires three long partial traces')
+        else:
+            raise ValueError('Fixed length requires complete or corroborated partial source traces')
         entity['deformation']['reference_length'] = float(np.median(lengths))
     if spec.get('landmarks'):
         entity['deformation']['landmarks'] = spec['landmarks']

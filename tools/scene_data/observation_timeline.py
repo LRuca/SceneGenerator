@@ -97,3 +97,67 @@ def review_focus(observations, bends, interactions, events):
     bracket = max(gaps, default=(0, []))[1]
     focus = list(dict.fromkeys(bracket + priorities[:3] + transitions + priorities[3:]))[:6]
     return subjects, obstacles, focus, detailed or bool(priorities)
+
+
+def compile_transitions(item, masks, occlusions, static_regions):
+    """Convert positive silhouettes bracketing a gap into two fit windows."""
+    import cv2
+
+    from tools.scene_data.compile_hypotheses import edges_box, polygon_mask
+
+    eid = item["id"]
+    mask = masks[eid]
+    n, h, w = mask.shape
+    for gap in item.get("unseen_intervals", ()):
+        start, end = gap["frames"]
+        if gap["basis"] != "unresolved_path" or start == 0 or end == n - 1:
+            continue
+        generated = {}
+        for name, boundary, sign in (("disappearance", start, -1), ("reappearance", end, 1)):
+            frame = boundary + sign
+            if mask[frame].sum() < 12:
+                break
+            target = edges_box(mask[frame], h, w)
+            candidates = {r["subject"]: r for t in (frame, boundary)
+                          for r in occlusions.get((eid, t), ())}
+            bands = cv2.dilate(mask[frame].astype("uint8"), np.ones((9, 9), np.uint8)).astype(bool)
+            # Nearby source scene regions can participate in the union when they
+            # have already been observed occluding this subject at this boundary.
+            for t in (frame + sign, frame + 2*sign, frame + 3*sign):
+                for rel in occlusions.get((eid, t), ()):
+                    front = rel["subject"]
+                    if front in static_regions and frame in static_regions[front]:
+                        area = polygon_mask(static_regions[front][frame], h, w)
+                        if (bands & area).any():
+                            candidates.setdefault(front, rel)
+            foreground = {}
+            for front, relation in candidates.items():
+                if front in masks:
+                    area = masks[front][frame]
+                elif "polygon" in relation:
+                    area = polygon_mask(relation["polygon"], h, w)
+                else:
+                    continue
+                score = np.count_nonzero(bands & area)
+                if score:
+                    foreground[front] = (score, edges_box(area, h, w))
+            if not foreground:
+                break
+            primary = max(foreground, key=lambda front: foreground[front][0])
+            _, front = foreground[primary]
+            # The visible target is next to one of the blocker silhouette's edges.
+            edges = [abs(target[2]-front[0]), abs(target[3]-front[1]),
+                     abs(target[0]-front[2]), abs(target[1]-front[3])]
+            side = ("left", "top", "right", "bottom")[int(np.argmin(edges))]
+            samples = [dict(frame=boundary, visible_box=None, partial=False)]
+            for delta in (1, 2, 3):
+                t = boundary + sign*delta
+                if not 0 <= t < n or mask[t].sum() < 12:
+                    break
+                samples.append(dict(frame=t, visible_box=edges_box(mask[t], h, w), partial=delta == 1))
+            generated[name] = dict(cause="occluder", side=side, occluder=primary,
+                                   occluders=sorted(foreground), samples=sorted(samples, key=lambda r: r["frame"]),
+                                   evidence=f"Source silhouette and foreground boundary bracket {name} at frame {boundary}.")
+        if len(generated) == 2:
+            gap.update(generated, basis="occluded",
+                       evidence="Source silhouette disappearance and reappearance have foreground witnesses.")

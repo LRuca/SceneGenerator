@@ -118,10 +118,18 @@ class Dispatch:
             review = min((key for key in ordered if key != review),
                          key=lambda key: (key in (ordered[0], ordered[-1]), abs(key["frame"] - review["frame"])))
         plane = "ground" if row.get("plane") == "ground" else "view"
+        coherent = [key for key in ordered if key != review and np.diff(key["visible_span"])[0] >= .55
+                    and key["frame"] in tracks and len(tracks[key["frame"]]["landmarks"]) >= 2]
+        section_ratio = vector(row.get("section_ratio"), 2, .25, 4.)
+        section_evidence = row.get("section_evidence")
+        section = (dict(section_ratio=section_ratio.tolist(), section_evidence=section_evidence[:500])
+                   if section_ratio is not None and isinstance(section_evidence, str) and section_evidence.strip() else {})
         return dict(model="spline", plane=plane, section_width=float(width[0]), keys=[k for k in ordered if k != review],
                     review_keys=[review], landmarks=landmarks,
                     track_keys=[tracks[t] for t in sorted(tracks) if t != review["frame"]],
-                    length_mode="fixed" if complete else "variable", evidence=evidence(row),
+                    length_mode="fixed" if complete or len(coherent) >= 3 else "variable",
+                    length_source="partial_axis_tracks" if not complete and len(coherent) >= 3 else None,
+                    evidence=evidence(row), **section,
                     select_plane=True, off_plane_evidence=str(row.get("off_plane_evidence") or "")[:600],
                     expected_change="The body follows its observed curved centerline.")
 

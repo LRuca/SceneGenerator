@@ -469,9 +469,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             raise ValueError('A ground sweep corridor needs upright cylindrical obstacles')
         axes = transforms[:, :3, :3]
         sizes = axes.norm(dim=1)
-        if (not torch.allclose(sizes[:,0], sizes[:,2], rtol=.03, atol=1e-6)
-                or (torch.abs((axes[:,:,1] / sizes[:,1,None]) @ up) < .99).any()):
-            raise ValueError('Ground corridor cylinders must be upright and circular')
+        if (torch.abs((axes[:,:,1] / sizes[:,1,None]) @ up) < .99).any():
+            raise ValueError('Ground corridor cylinders must be upright')
         forward, lateral = route_corridor.obstacle_axes(obstacle['root'][0,:3,:3],event['axis'],up)
         origin = transforms[0,:3,3]
         centers = transforms[:,:3,3]-origin
@@ -483,7 +482,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         if sign == 0:
             raise ValueError('Camera side of the corridor is ambiguous')
         signs = f([sign if gate['side']=='near' else -sign for gate in gates])
-        radius = sizes[:,0]/2
+        # The larger transverse radius conservatively bounds elliptical cylinders.
+        radius = sizes[:,[0,2]].amax(1)/2
         length = state['reference_length']
         pad = max(2.5*length, float(along[-1]-along[0])*.3)
         route_start, route_end = float(along[0])-pad, float(along[-1])+pad
@@ -498,9 +498,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         extra_axes = extra[:, :3, :3]
         extra_sizes = extra_axes.norm(dim=1)
         upright = ((extra_axes[:,:,1]/extra_sizes[:,1,None])@up).abs() > .99
-        round_section = torch.isclose(extra_sizes[:,0],extra_sizes[:,2],rtol=.03)
-        extra = extra[upright & round_section]
-        extra_sizes = extra_sizes[upright & round_section]
+        extra = extra[upright]
+        extra_sizes = extra_sizes[upright]
         relative = extra[:,:3,3]-origin
         nearby_disks = torch.stack((relative@forward,relative@lateral),-1)
         # Unknown sides stay free. Give neighboring solids a smooth local
@@ -537,8 +536,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             shape=path_shape, lift=lift, length=body_length, radius=radius, signs=signs,
             disks=torch.stack((along,across),-1), gate_samples=torch.searchsorted(x,along),
             gate_width=gate_width, extra_modes=extra_modes, nearby_disks=nearby_disks,
-            nearby_radii=extra_sizes[:,0]/2, nearby_ids=[names[i] for i, keep in
-                zip(extras, (upright & round_section).tolist()) if keep])
+            nearby_radii=extra_sizes[:,[0,2]].amax(1)/2, nearby_ids=[names[i] for i, keep in
+                zip(extras, upright.tolist()) if keep])
     if not parameters:
         if not protected_terrain_subjects:
             raise ValueError('No adjustable interaction variables')

@@ -71,11 +71,21 @@ def observed_passages(spatial, strips, occlusions):
                 if part in emitted:
                     continue
                 emitted.add(part)
+                compatible = [(lo, hi, name)]
+                for _, a, other_part, other_name, b, direction, other_side, _ in sorted(candidates):
+                    if (other_part == part and other_side == side and direction*before > 0
+                            and all(other_name != existing for _, _, existing in compatible)):
+                        compatible.append((a, b, other_name))
+                compatible.sort(key=lambda row: row[0]+row[1])
+                compatible = [row for i, row in enumerate(compatible)
+                              if i == 0 or row[1] > compatible[i-1][0]]
+                window = [min(a for a, _, _ in compatible), max(b for _, b, _ in compatible)]
                 evidence = (f"Source track {eid}/{name} crosses the projected axis of "
                             f"{obstacle}/{part} between frames {lo} and {hi}. "
                             f"Local source occlusion on frame {observed_at} places it on the {side} side.")
                 event = dict(subject=eid, object=obstacle, object_part=part, axis="x" if before < 0 else "-x",
-                             side=side, crossings=[dict(part="occupancy", landmark=name, frames=[lo, hi])],
+                             side=side, crossings=[dict(part="occupancy", landmark=landmark, frames=[a, b])
+                                                   for a, b, landmark in compatible],
                              evidence=evidence)
-                phases.append(dict(frames=[lo, hi], passage_events=[event], relations=[], evidence=evidence))
+                phases.append(dict(frames=window, passage_events=[event], relations=[], evidence=evidence))
     return phases

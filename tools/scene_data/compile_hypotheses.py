@@ -395,7 +395,7 @@ def mark_human_occlusions(item, frames, h, w):
                 if cv2.pointPolygonTest(polygon, (x, y), True) >= -2 / min(h, w):
                     hidden.add(name)
         if hidden:
-            key["unobserved"] = sorted(hidden)
+            key["unobserved"] = sorted(hidden | set(key.get("unobserved", ())))
 
 
 def mask_extremes(mask, h, w):
@@ -409,6 +409,18 @@ def mask_extremes(mask, h, w):
 def human_spatial(entity, rows, masks, seen, shown, h, w, report):
     """two_hinge_human keys: VLM head/waist/knee/ankle points, missing ones from the mask column."""
     marked, facing, dropped = defaultdict(dict), defaultdict(list), []
+    amodal = {}
+    for row in rows:
+        t = row["geometry_frame"]
+        if (row["kind"] != "extent" or row.get("visibility") != "partial"
+                or not seen[t] or not shown[t] or "geometry_box_xyxy" not in row):
+            continue
+        x0, y0, x1, y1 = row["geometry_box_xyxy"]
+        box = center_uv((x0, y0), h, w) + center_uv((x1, y1), h, w)
+        visible = edges_box(masks[t], h, w)
+        if (all(np.isfinite(box)) and box[0] < visible[2] and box[2] > visible[0]
+                and abs(box[1]-visible[1]) < .15 and box[3] > visible[3] + .03):
+            amodal[t] = box
     for row in rows:
         t = row["geometry_frame"]
         if not seen[t] or not shown[t] or "geometry_point" not in row:
@@ -421,7 +433,7 @@ def human_spatial(entity, rows, masks, seen, shown, h, w, report):
                 marked[t][row["part_id"]] = uv
             else:
                 dropped.append(dict(frame=int(t), part_id=row["part_id"], reason="outside mask box or image"))
-    frames = set(t for t in marked if marked[t])
+    frames = {t for t in marked if marked[t]} | set(amodal)
     # Every visible span gets keys at most HUMAN_KEY_GAP apart; mask-only keys are fully inferred.
     for start, end in spans(shown):
         inside = sorted(t for t in frames if start <= t <= end)
@@ -441,7 +453,9 @@ def human_spatial(entity, rows, masks, seen, shown, h, w, report):
         given = {k: np.asarray(v) for k, v in marked[t].items()}
         head, foot = mask_extremes(masks[t], h, w)
         top = given.get("head", head)
-        bottom = given.get("ankle", foot)
+        bottom = given.get("ankle", foot).copy()
+        if t in amodal and "ankle" not in given:
+            bottom[1] = amodal[t][3]
         points, inferred = {}, []
         for name in HUMAN_LANDMARKS:
             if name in given:
@@ -456,6 +470,11 @@ def human_spatial(entity, rows, masks, seen, shown, h, w, report):
                          evidence=(f"VLM {', '.join(seen_names)} on geometry frame {t}" if seen_names else
                                    f"Confirmed {entity} mask on geometry frame {t}")
                                   + "; missing body points from the mask top, bottom and body proportions."))
+        if t in amodal:
+            key = keys[-1]
+            key["amodal_box"] = amodal[t]
+            key["unobserved"] = sorted(set(key["inferred"]) - {"head"})
+            key["evidence"] += " Separate VLM partial-visibility whole-body extent provides a soft prior."
     item = dict(id=entity, kind="two_hinge_human", keyframes=keys)
     directions = [dict(frame=int(t), offset_deg=round(float(np.degrees(np.angle(np.mean(np.exp(1j*np.radians(v)))))), 1))
                   for t, v in sorted(facing.items())]
@@ -1298,18 +1317,26 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     solid = {p["id"] for p in layout + walls if p.get("mode") != "perspective"} | {s["entity"] for s in shapes}
     order_phases = [*order_phases, *dispatch.occlusion_phases(active_masks, solid, part_ids, order_phases, strips)]
     order_phases = [phase for phase in order_phases if phase["relations"]]
-    from tools.scene_data.observation_timeline import frame_observations, relation_timeline
+    from tools.scene_data.observation_timeline import compile_transitions, frame_observations, relation_timeline
     order_phases, occlusions = relation_timeline(order_phases, n)
     observations = {}
+    static_regions = dict(shape_regions)
+    for plane in walls:
+        if plane.get("mode") != "perspective":
+            static_regions[plane["id"]] = {row["frame"]: row["polygon"] for row in plane["regions"]}
     for item in spatial:
         eid = item["id"]
         seen, intervals = source_visibility[eid]
+        compile_transitions(item, active_masks, occlusions, static_regions)
         frames = frame_observations(eid, all_masks[eid], seen, intervals, occlusions)
         observations[eid] = frames
+        for key in item["keyframes"]:
+            if "amodal_box" in key and frames[key["frame"]]["state"] == "visible":
+                frames[key["frame"]]["state"] = "partially_visible"
         if item["kind"] == "two_hinge_human":
             mark_human_occlusions(item, frames, h, w)
     spatial_doc = dict(schema="scene_baseline.spatial_hypotheses.v1", source_video_sha256=sha256(video),
-                       entities=spatial, source_observations=observations, **common)
+                       entities=spatial, source_observations=observations, repeated_member_tracks=strips, **common)
     from scene_baseline.temporal_occupancy import validate as validate_spatial
     validate_spatial(spatial_doc, geometry, (n, h, w), modeled)
     write_json(out / "spatial_hypotheses.json", spatial_doc)

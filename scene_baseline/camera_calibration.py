@@ -309,10 +309,11 @@ def expand_calibration(bundle, frames, candidate):
     return np.repeat(K[:1], len(times), axis=0), output
 
 
-def evaluate(a, calibration, tracks, *, rotation_only=False):
+def evaluate(a, calibration, tracks, *, rotation_only=False, by_frame=False):
     """Predict an unused middle observation of each entirely held-out track."""
     K, c2w = calibration
     errors = []
+    frame_errors = [[] for _ in c2w]
     for frames, xy in tracks:
         test = len(frames)//2
         keep = np.arange(len(frames)) != test
@@ -328,10 +329,73 @@ def evaluate(a, calibration, tracks, *, rotation_only=False):
         xyz = cam[test, :3, :3].T@direction
         q = K[frames[test]]@xyz
         error = np.linalg.norm(q[:2]/q[2]-xy[test]) if q[2] > 1e-8 else np.inf
-        errors.append(min(float(error), float(max(a['depth'].shape[1:]))))
+        error = min(float(error), float(max(a['depth'].shape[1:])))
+        errors.append(error)
+        frame_errors[frames[test]].append(error)
+    if by_frame:
+        return frame_errors
     if not errors:
         return None
     return dict(tracks=len(errors), p50_px=float(np.median(errors)), p90_px=float(np.percentile(errors, 90)))
+
+
+def guard_local_poses(bundle, candidate, coverage, tracks, *, rotation_only=False):
+    """Repair a locally unsupported pose excursion before world geometry is fitted."""
+    K, poses = candidate
+    raw = bundle['c2w']
+    times = bundle['times_s']
+    errors = evaluate(bundle, candidate, tracks, rotation_only=rotation_only, by_frame=True)
+    angle = lambda p: Rotation.from_matrix(p[:-1, :3, :3].transpose(0, 2, 1) @ p[1:, :3, :3]).magnitude()
+    travel = lambda p: np.linalg.norm(np.diff(p[:, :3, 3], axis=0), axis=1)
+    radians, distance = angle(poses), travel(poses)
+    depth = np.median(bundle['depth'])
+    raw_rotation = np.zeros_like(radians) if poses is raw else angle(raw)
+    raw_travel = np.zeros_like(distance) if poses is raw else travel(raw)
+    bad = ((radians > np.maximum.reduce([3*raw_rotation, np.full(len(radians), np.deg2rad(12)),
+                                        np.full(len(radians), 6*np.median(radians))]))
+           | (distance > np.maximum.reduce([4*raw_travel, np.full(len(distance), .05*depth),
+                                            np.full(len(distance), 8*np.median(distance))])))
+    suspicious = np.flatnonzero(bad[:-1] & bad[1:]) + 1
+    report = dict(frames=[dict(frame=t, coverage=int(coverage[t]),
+                              holdout_tracks=len(values), holdout_median_px=float(np.median(values)) if values else None,
+                              step_rotation_deg=float(np.degrees(radians[t-1])) if t else 0.,
+                              step_translation=float(distance[t-1]) if t else 0.)
+                          for t, values in enumerate(errors)], repairs=[])
+    if not len(suspicious):
+        return candidate, report
+    output = poses.copy()
+    for span in np.split(suspicious, np.flatnonzero(np.diff(suspicious) > 1) + 1):
+        first, last = span[0]-1, span[-1]+1
+        endpoints = [first, last]
+        if min(coverage[endpoints]) < 8:
+            report['repairs'].append(dict(frames=span.tolist(), selected='uncertain_endpoints'))
+            continue
+        modes = {}
+        for mode in ('absolute', 'aligned_vggt'):
+            proposed = output.copy()
+            if mode == 'absolute':
+                proposed[span, :3, :3] = Slerp(times[endpoints], Rotation.from_matrix(poses[endpoints, :3, :3]))(times[span]).as_matrix()
+                for j in range(3):
+                    proposed[span, j, 3] = np.interp(times[span], times[endpoints], poses[endpoints, j, 3])
+            else:
+                anchor_raw = dict(bundle, c2w=raw)
+                proposed[span] = expand_calibration(anchor_raw, np.asarray(endpoints), (K[endpoints], poses[endpoints]))[1][span]
+                if rotation_only:
+                    proposed[span, :3, 3] = poses[first, :3, 3]
+            values = evaluate(bundle, (K, proposed), tracks, rotation_only=rotation_only, by_frame=True)
+            local = [v for t in span for v in values[t]]
+            motion = angle(proposed)[first:last].max() + travel(proposed)[first:last].max()/max(depth, 1e-6)
+            modes[mode] = (float(np.median(local)) if local else 0., float(motion), proposed)
+        best = min(modes, key=lambda mode: modes[mode][:2])
+        old = [v for t in span for v in errors[t]]
+        # A true fast pan supported by several independent held-out tracks stays.
+        if len(old) >= 4 and np.median(old) <= modes[best][0] + 1.:
+            status = 'preserved_by_background'
+        else:
+            output[span] = modes[best][2][span]
+            status = best
+        report['repairs'].append(dict(frames=span.tolist(), selected=status))
+    return (K, output), report
 
 
 def calibrate(a, excluded):
@@ -362,11 +426,16 @@ def calibrate(a, excluded):
         return None, dict(diagnostics, reason='insufficient_rotation_evidence', seconds=time.monotonic()-started)
     pan = expand_calibration(a, frames, roi)
     pan[1][:, :3, 3] = roi[1][0, :3, 3]
+    pan, rotation_local = guard_local_poses(a, pan, coverage, test, rotation_only=True)
+    diagnostics['local_validation'] = dict(rotation=rotation_local)
     original = (a['K'], a['c2w'])
+    original, vggt_local = guard_local_poses(a, original, coverage, test)
+    diagnostics['local_validation']['vggt'] = vggt_local
     baseline = evaluate(a, original, test)
     rotation = evaluate(a, pan, test, rotation_only=True)
     scores = dict(vggt=baseline, rotation=rotation)
-    selection = None
+    selection = original if any(row['selected'] in ('absolute', 'aligned_vggt')
+                                for row in vggt_local['repairs']) else None
     if rotation['p50_px'] < baseline['p50_px']*.9 and rotation['p90_px'] < baseline['p90_px']:
         selection = pan
         diagnostics['selected'] = 'rotation'
@@ -377,6 +446,8 @@ def calibrate(a, excluded):
         full = None
     if full is not None:
         shifted = expand_calibration(a, frames, full[:2])
+        shifted, translation_local = guard_local_poses(a, shifted, coverage, test)
+        diagnostics['local_validation']['translation'] = translation_local
         full_score = evaluate(a, shifted, test)
         scores['translation'] = full_score
         current = rotation if selection is not None else baseline

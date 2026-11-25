@@ -70,6 +70,9 @@ def validate_event(event, name, boundary, n, entity_id):
         raise ValueError('A visibility transition needs a boundary, side and source evidence')
     if cause == 'occluder' and (not event.get('occluder') or event['occluder'] == entity_id):
         raise ValueError('An occlusion transition needs a distinct foreground entity')
+    if 'occluders' in event and (event['occluder'] not in event['occluders'] or
+            any(not isinstance(eid, str) or eid == entity_id for eid in event['occluders'])):
+        raise ValueError('Invalid source occluder union')
     samples = event.get('samples', [])
     frames = [sample.get('frame') for sample in samples]
     if (len(frames) < 2 or any(type(t) is not int or not 0 <= t < n for t in frames)
@@ -239,7 +242,8 @@ def fit_boundary(scene, entity, event, name, a, intrinsics, h, w, *, reserved_fr
     extended[:, :2, 2] += pad
     crop = np.s_[pad:pad+h, pad:pad+w]
     edge = event['cause'] == 'frame_edge'
-    blockers = [item for item in scene['entities'] if item['id'] == event.get('occluder')]
+    foreground = event.get('occluders', [event.get('occluder')])
+    blockers = [item for item in scene['entities'] if item['id'] in foreground]
     if not edge and not blockers:
         return dict(status='missing_occluder_geometry')
 
@@ -378,11 +382,18 @@ def bridge_source_timeline(scene, entity, gap, observations, a, intrinsics, h, w
 
     start, end = gap['frames']
     first, last = start - 1, end + 1
-    if (gap['basis'] != 'unresolved_path' or first < 0 or last >= len(observations)
+    if (gap['basis'] not in ('unresolved_path', 'occluded') or first < 0 or last >= len(observations)
             or entity['motion'] != 'rigid' or 'continuous_motion' in entity
             or not observations[first]['visible_pixels'] or not observations[last]['visible_pixels']):
         return 'unresolved_path'
     frame_blockers = [{r['subject'] for r in row['occluders']} for row in observations]
+    transition = 'occluders' in gap.get('disappearance', {}) and 'occluders' in gap.get('reappearance', {})
+    if transition:
+        first, last = start, end
+        if not entity['renderable'][first] or not entity['renderable'][last] or first == last:
+            return 'unresolved_endpoints'
+        frame_blockers[first].update(gap['disappearance']['occluders'])
+        frame_blockers[last].update(gap['reappearance']['occluders'])
     # A single isolated report must not turn a long mask gap into rendered occupancy.
     anchored = [t for t in range(first, last + 1) if frame_blockers[t]]
     if not anchored or anchored[0] > start or anchored[-1] < end:
@@ -401,7 +412,12 @@ def bridge_source_timeline(scene, entity, gap, observations, a, intrinsics, h, w
     accepted = []
     for t in range(start, end + 1):
         adjacent = [index for index in anchored if abs(t-index) <= 1]
-        names = set().union(*(frame_blockers[index] for index in adjacent)) & blockers.keys()
+        names = set().union(*(frame_blockers[index] for index in adjacent))
+        if transition:
+            before = max(i for i in anchored if i <= t)
+            after = min(i for i in anchored if i >= t)
+            names |= frame_blockers[before] | frame_blockers[after]
+        names &= blockers.keys()
         if not names:
             return 'no_local_source_occlusion'
         camera = a['c2w'][t]
@@ -444,13 +460,14 @@ def refine(scene_path, hypotheses, out, width=256, *, scan_masks=False):
                            fit_boundary(scene, entity, event, name, a, intrinsics, height, width))
                 reports.append(dict(entity=entity['id'], transition=name, cause=event['cause'],
                                     side=event['side'], occluder=event.get('occluder'), **outcome))
-            if entity['motion'] != 'static' and ('disappearance' in invisible or 'reappearance' in invisible):
+            if (entity['motion'] != 'static' and ('disappearance' in invisible or 'reappearance' in invisible)
+                    and 'occluders' not in invisible.get('disappearance', {})):
                 status = bridge_occlusion(scene, entity, invisible, a, intrinsics, height, width)
                 gaps.append(dict(entity=entity['id'], frames=invisible['frames'], status=status))
     source_observations = hypotheses.get('source_observations', {})
     for eid, observations in source_observations.items():
         for gap in specs[eid].get('unseen_intervals', []):
-            if gap.get('disappearance') or gap.get('reappearance'):
+            if (gap.get('disappearance') or gap.get('reappearance')) and 'occluders' not in gap.get('disappearance', {}):
                 continue
             outcome = bridge_source_timeline(scene, entities[eid], gap, observations, a, intrinsics, height, width)
             gaps.append(dict(entity=eid, frames=gap['frames'],

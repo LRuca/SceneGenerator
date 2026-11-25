@@ -26,7 +26,10 @@ representations rows:
   landmarks:[{id,station,span:[start,end]}], plane:"ground"|"view"} when the object's lengthwise
   body bends and the bend matters to the event. Trace 4–8 distinct ordered points
   along its visible centerline, consistently from the same physical end. Give a
-  visible cross-section width as a fraction of image width. Use plane ground
+  visible cross-section width as a fraction of image width, measured across the torso
+  perpendicular to the axis. When both dimensions have visible support, include
+  section_ratio:[vertical thickness,horizontal thickness] (relative, max 4) and
+  section_evidence explaining the source views and the distinct dimensions. Use plane ground
   when the main body follows a planar support. Trace the main body axis; keep
   independently moving ends and appendages out of the axis trace (use visible_span
   to mark the untraced portion). If plane is view, add off_plane_evidence explaining

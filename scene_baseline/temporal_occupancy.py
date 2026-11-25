@@ -102,6 +102,10 @@ def validate(document, geometry, shape, entity_ids):
                     raise ValueError('Unknown inferred body landmark')
                 if not set(key.get('unobserved', [])) <= set(key.get('inferred', [])):
                     raise ValueError('Occluded body points must be among inferred landmarks')
+                if 'amodal_box' in key:
+                    box = np.asarray(key['amodal_box'], float)
+                    if box.shape != (4,) or not np.isfinite(box).all() or np.any(box[2:] <= box[:2]):
+                        raise ValueError('Amodal human prior needs a finite ordered box')
     return {e['id']: e for e in entities}
 
 
@@ -408,7 +412,17 @@ def lift_human(points, spec, a, mask, rotation, landmark_weights=None, depth=Non
     shin = np.linalg.norm(points[:, 2]-points[:, 3], axis=1)
     sizes = shin*depth/a['K'][:, 1, 1]/.26
     keys = spec['keyframes']
-    if any(key.get('unobserved') for key in keys):
+    prior = np.full(n, np.nan)
+    for key in keys:
+        if 'amodal_box' in key:
+            t = key['frame']
+            prior[t] = key['amodal_box'][3]*h-.5
+    has_prior = np.isfinite(prior)
+    if has_prior.any():
+        t = np.flatnonzero(has_prior)
+        extent = np.maximum(prior[t] - points[t, 0, 1], 1.)
+        sizes = extent*depth[t]/a['K'][t, 1, 1]/.90
+    elif any(key.get('unobserved') for key in keys):
         available = np.zeros((n, 4), dtype=bool)
         for key in keys:
             hidden = set(key.get('unobserved', ()))
@@ -462,17 +476,20 @@ def lift_human(points, spec, a, mask, rotation, landmark_weights=None, depth=Non
         anchor_error[missing] *= .25
         error = np.c_[((uv-points)*weights/max(h, w)).reshape(n, -1),
                       anchor_error*.08, (state[:, 3:]-angles0)*.025]
+        if has_prior.any():
+            foot_prior = np.where(has_prior, (uv[:, 3, 1]-prior)/h, 0.)
+            error = np.c_[error, .18*foot_prior]
         delta = np.diff(state, n=2, axis=0)/np.array([scale, scale, scale, 1., 1.])
         return np.r_[(error*shown[:, None]).ravel(), (value[0]-np.log(height0))*.1, (delta*smooth[:, None]).ravel()*.2]
     # Broad representation bounds; not a semantic quality test.
     lower = np.r_[np.log(height0*.5), np.tile([-np.inf]*3+[0., -2.9], n)]
     upper = np.r_[np.log(height0*2), np.tile([np.inf]*3+[2.4, 1.], n)]
     fit = least_squares(residual, initial, bounds=(lower, upper),
-        jac_sparsity=_sparsity(n, 1, 5, 13, 1), max_nfev=80, loss='soft_l1', f_scale=.025)
+        jac_sparsity=_sparsity(n, 1, 5, 13 + int(has_prior.any()), 1), max_nfev=80, loss='soft_l1', f_scale=.025)
     state = fit.x[1:].reshape(n, 5);height = float(np.exp(fit.x[0]))
     world = np.einsum('nij,npj->npi', rotations, body_landmarks(height, state[:, 3:]))+state[:, None, :3]
     uv = project(world, a)
     return state[:, :3], height, state[:, 3:], dict(lift='joint coarse body reprojection with shared segment lengths and weak depth/pose priors',
-        evaluations=fit.nfev, projected_landmarks_uv=uv.tolist(),
+        evaluations=fit.nfev, projected_landmarks_uv=uv.tolist(), amodal_prior_frames=np.flatnonzero(has_prior).tolist(),
         reprojection_rms=float(np.sqrt(np.mean(((uv[shown]-points[shown])/max(h, w))**2))),
         hidden_pose_status='agent coarse hypothesis refined by visible tracks; not recovered anatomy')
