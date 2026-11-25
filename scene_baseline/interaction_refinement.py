@@ -310,6 +310,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     scale = float(np.median(a['depth']))
     entities = {e['id']: e for e in scene['entities']}
     crop_targets = {}
+    uncropped_targets = {}
     for eid, spans in (source_crops or {}).items():
         if eid not in entities or entities[eid]['motion'] == 'static':
             continue
@@ -321,6 +322,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             frames = torch.as_tensor([row['frame'] for row in span['samples']], device=device)
             extent = f([row['inward_extent'] for row in span['samples']])
             crop_targets.setdefault(eid, []).append((frames, extent, axis, reverse, (W,H)[axis]))
+            context = span.get('visible_context', ())
+            if context:
+                cue_frames = torch.as_tensor([row['frame'] for row in context], device=device)
+                safe_gap = f([min(row['inward_gap']*.5, .02) for row in context])
+                uncropped_targets.setdefault(eid, []).append((cue_frames, safe_gap, axis, reverse))
+
     freedoms = {m['entity']: m.get('adjust', []) for g in groups for m in g['members']}
     terrain_entities = {e['id'] for e in entities.values() if any(p['kind'] == 'terrain' for p in e['parts'])}
     terrain_supports = {
@@ -1192,6 +1199,11 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             uv = project(vertices(allmat[eid]))
             for frames, extent, axis, reverse, dimension in crop_targets.get(eid, ()):
                 crop_fit = crop_fit + crop_projection_residual(uv[frames], extent, axis, reverse, dimension)
+            for frames, gap, axis, reverse in uncropped_targets.get(eid, ()):
+                coords = uv[frames, ..., axis].flatten(1)
+                inward = 1.-coords if reverse else coords
+                crop_fit = crop_fit + 4*torch.relu(gap-inward.amin(1)).square().mean()
+
             # Preserve every projected part envelope; human silhouette lacks arms.
             lo, hi = uv.min(-2).values, uv.max(-2).values
             target = initial_uv[eid]

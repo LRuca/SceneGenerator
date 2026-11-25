@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 import torch
 
-from scene_baseline.continuous_crop import crop_spans, projection_costs, validate_crop
+from scene_baseline.continuous_crop import adjacent_visibility, crop_spans, projection_costs, validate_crop
 from scene_baseline.corridor_retiming import ordered_progress
 from scene_baseline.interaction_refinement import crop_projection_residual
 from tools.scene_data.route_acceptance import assessment
@@ -33,6 +33,26 @@ class ContinuousCropTests(unittest.TestCase):
             self.assertEqual(len(span["samples"]), 4)
             validate_crop(span, len(sequence), np.ones(len(sequence),bool))
         self.assertEqual(crop_spans(np.repeat(masks[5,None],9,axis=0)), [])
+
+    def test_crop_checks_visible_approach_but_ignores_occluded_edge_gaps(self):
+        masks = np.zeros((9, 60, 100), bool)
+        for frame, x in enumerate((25, 20, 15, 10, 5, 0, -5, -10, -15)):
+            masks[frame, 15:45, max(x, 0):x+24] = True
+        span, = crop_spans(masks)
+        blockers = np.zeros_like(masks)
+        blockers[3, 15:45, :10] = True
+        span["visible_context"] = adjacent_visibility(masks, span, blockers)
+        self.assertEqual([row["frame"] for row in span["visible_context"]], [1, 2, 4])
+        validate_crop(span, len(masks), np.ones(len(masks), bool))
+        intrinsics = np.array([[100, 0, -.5], [0, 60, -.5], [0, 0, 1.]])
+        bundle = dict(c2w=np.repeat(np.eye(4)[None], len(masks), axis=0),
+                      K=np.repeat(intrinsics[None], len(masks), axis=0), depth=masks)
+        candidates = np.array([[[.06,.2,1.], [.3,.7,1.]], [[-.04,.2,1.], [.2,.7,1.]]])
+        costs, allowed, _ = projection_costs(bundle, candidates, [span])
+        self.assertEqual(allowed[4].tolist(), [True, False])
+        self.assertEqual(allowed[5].tolist(), [False, True])
+        self.assertTrue(allowed[3].all())
+        self.assertGreater(costs[4, 1], costs[4, 0])
 
     def test_partial_crop_projects_beyond_edge_and_keeps_inside_extent(self):
         width, height = 100,60

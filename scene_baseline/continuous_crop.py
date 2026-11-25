@@ -56,6 +56,34 @@ def crop_spans(masks):
     return spans
 
 
+def adjacent_visibility(mask, span, blocked=None):
+    """Find visible adjacent frames with a clear gap to the same image edge."""
+    start, end = span['frames']
+    axis, reverse = EDGES[span['side']]
+    dimension = mask.shape[2-axis]
+    candidates = (range(start-1, max(-1, start-5), -1) if span['direction'] == 'exit'
+                  else range(end+1, min(len(mask), end+5)))
+    context = []
+    for t in candidates:
+        pixels = np.argwhere(mask[t])[:, ::-1]
+        if len(pixels) < 12:
+            break
+        coords = pixels[:, axis]
+        inward = dimension-1-coords if reverse else coords
+        gap = int(inward.min())
+        if gap < max(3, .015 * dimension):
+            continue
+        if blocked is not None:
+            foreground = blocked[t] if axis == 0 else blocked[t].T
+            if reverse:
+                foreground = foreground[:, ::-1]
+            rows = np.unique(pixels[:, 1-axis])
+            if np.count_nonzero(foreground[rows, :gap].any(axis=1)) > .1 * len(rows):
+                continue
+        context.append(dict(frame=t, inward_gap=(gap+.5)/dimension))
+    return sorted(context, key=lambda row: row['frame'])
+
+
 def validate_crop(span, n, shown):
     start, end = span['frames']
     samples = span['samples']
@@ -65,6 +93,15 @@ def validate_crop(span, n, shown):
             or [row['frame'] for row in samples] != list(range(start,end+1))
             or any(not 0 < row['inward_extent'] <= 1 for row in samples)):
         raise ValueError('Continuous crop needs contiguous visible source samples at an image edge')
+    context = span.get('visible_context', [])
+    indices = [row['frame'] for row in context]
+    if (indices != sorted(set(indices)) or any(
+            type(t) is not int or not 0 <= t < n or not shown[t] or
+            (span['direction'] == 'exit' and t >= start) or
+            (span['direction'] == 'entry' and t <= end) for t in indices)
+            or any(not 0. < row['inward_gap'] <= 1. for row in context)):
+        raise ValueError('A crop context needs observed visible samples outside the clipped span')
+
 
 
 def project_points(bundle, vertices, frame):
@@ -110,6 +147,13 @@ def projection_costs(bundle, vertices, spans):
         axis, _ = EDGES[side]
         height,width = bundle['depth'].shape[1:]
         tolerance = 2/(width,height)[axis]
+        for row in span.get('visible_context', []):
+            t = row['frame']
+            near, _, in_front = projected_edges(bundle, vertices, t, side)
+            erosion = np.minimum(row['inward_gap']*.5, .02)
+            penalties[t] += 8*np.maximum(erosion-near, 0)
+            allowed[t] &= (near > 0) & in_front
+            frames.add(t)
         for sample in span['samples']:
             t = sample['frame']
             source_extent = sample['inward_extent']

@@ -238,6 +238,29 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         from scene_baseline.interaction_refinement import refine
         crops = {spec['id']: spec['continuous_crop_spans'] for spec in spatial.get('entities', [])
                  if spec.get('continuous_crop_spans')}
+        if crops:
+            import numpy as np
+            from scene_baseline.continuous_crop import adjacent_visibility
+            from scene_baseline.storage import read_json
+            from scene_baseline.structure_refinement import polygon_mask
+
+            fitted, _, _ = load_scene(structural)
+            data = read_json(verify(fitted['masks_manifest']))['data']
+            with np.load(verify(data), allow_pickle=False) as archive:
+                masks, mask_ids = archive['masks'], archive['ids'].tolist()
+            for eid, spans in crops.items():
+                if eid not in mask_ids:
+                    continue
+                index = mask_ids.index(eid)
+                blocked = np.delete(masks, index, axis=0).any(axis=0)
+                for group in groups:
+                    for phase in group['phases']:
+                        for rel in phase.get('relations', ()):
+                            if rel['kind'] == 'occludes' and rel['object'] == eid and rel['basis'] == 'observed':
+                                for row in rel.get('source_regions', ()):
+                                    blocked[row['frame']] |= polygon_mask(row['polygon'], *blocked.shape[1:])
+                for span in spans:
+                    span['visible_context'] = adjacent_visibility(masks[index], span, blocked)
         pre_interaction_dir = fit_dir
         if has_corridor:
             fit_dir = out/'interaction_fit'

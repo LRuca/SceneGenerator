@@ -253,6 +253,18 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
             side = crop['side']
             dimension = shape[::-1][EDGES[side][0]]
             samples = []
+            for row in crop.get('visible_context', []):
+                t = row['frame']
+                items = parts(t, eid)
+                near = None
+                if items:
+                    vertices = np.concatenate([part_mesh(part)[0] for part in items])
+                    value, _, valid = projected_edges(bundle, vertices[None], t, side)
+                    near = float(value[0]) if valid[0] else None
+                found = visible(t)[eid]
+                samples.append(dict(frame=t, status='visible_clear_of_edge', visible_pixels=int(found.sum()),
+                                    projected_edge=near, source_inward_gap=row['inward_gap'],
+                                    matches=bool(found.any() and near is not None and near > 0)))
             for row in crop['samples']:
                 t = row['frame']
                 parts_at_frame = parts(t, eid)
@@ -273,7 +285,8 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
                 samples.append(dict(frame=t, visible_pixels=len(inward), projected_edge=near,
                                     source_inward_extent=row['inward_extent'], visible_inward_extent=extent,
                                     matches=bool(clipped and touching and extent_matches)))
-            rows.append(dict(kind='continuous_crop', entity=eid, event=crop, frames=samples))
+            rows.append(dict(kind='continuous_crop', entity=eid, event=crop,
+                             frames=sorted(samples, key=lambda row: row['frame'])))
         for crop in spec.get('crop_spans', []):
             samples = []
             names = [crop['visible_part'], *crop.get('hidden_parts', [])]
