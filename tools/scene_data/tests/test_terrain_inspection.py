@@ -78,3 +78,17 @@ class TerrainInspectionTests(unittest.TestCase):
         self.assertTrue(set(gaps["floor"]) <= set(offered))
         self.assertFalse(any(t < 12 for t in offered))
         self.assertLessEqual(len(offered), 9)
+
+
+    def test_detailed_outline_is_retained_over_a_smaller_same_patch_proposal(self):
+        size = 84
+        intrinsics = np.array([[50., 0, 41.5], [0, 50., 41.5], [0, 0, 1.]])
+        arrays = dict(K=np.repeat(intrinsics[None], 2, axis=0), c2w=np.repeat(np.eye(4)[None], 2, axis=0),
+                      depth=np.ones((2, size, size)))
+        angles = np.linspace(0., 2*np.pi, 36, endpoint=False)
+        full = (np.c_[np.cos(angles), np.sin(angles)]*.3 + .5).tolist()
+        small = [[.45, .45], [.55, .45], [.55, .55], [.45, .55]]
+        rows = [dict(frame=t, patch="surface", polygon=poly, evidence="Visible source outline")
+                for t in (0,1) for poly in (small, full)]
+        verified = validated_regions(rows, {0,1}, arrays, np.zeros((2, size, size), bool))
+        self.assertEqual([len(row["polygon"]) for row in verified], [36,36])

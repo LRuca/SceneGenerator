@@ -89,7 +89,7 @@ def validated_regions(rows, frames, arrays, excluded, support=None, *, scale=Non
             poly = np.asarray(row["polygon"], dtype=float)
         except (KeyError, TypeError, ValueError):
             continue
-        if (poly.ndim != 2 or poly.shape[1] != 2 or not 3 <= len(poly) <= 24
+        if (poly.ndim != 2 or poly.shape[1] != 2 or not 3 <= len(poly) <= 96
                 or not np.isfinite(poly).all() or np.any((poly < 0) | (poly > 1))
                 or abs(cv2.contourArea(poly.astype(np.float32))) < .0007):
             continue
@@ -102,15 +102,18 @@ def validated_regions(rows, frames, arrays, excluded, support=None, *, scale=Non
             heights = (points-center)@up
             if max(np.ptp(np.quantile(heights, [.1, .9])), abs(np.median(heights))) < .012*scale:
                 continue
-        grouped[region["patch"]].setdefault(t, (region, points))
+        group = grouped[region["patch"]]
+        area = abs(cv2.contourArea(poly.astype(np.float32)))
+        if t not in group or area > group[t][2]:
+            group[t] = (region, points, area)
     valid = []
     for group in grouped.values():
         views = list(group.values())
-        trees = [cKDTree(pts) for _, pts in views]
-        for index, (region, points) in enumerate(views):
+        trees = [cKDTree(pts) for _, pts, _ in views]
+        for index, (region, points, _) in enumerate(views):
             if any(np.mean(tree.query(points)[0] <= .045*scale) >= .20
                    and np.mean(trees[index].query(other)[0] <= .045*scale) >= .20
-                   for j, (tree, (_, other)) in enumerate(zip(trees, views)) if j != index):
+                   for j, (tree, (_, other, _)) in enumerate(zip(trees, views)) if j != index):
                 valid.append(region)
     return sorted(valid, key=lambda row: (row["frame"],row["patch"]))
 
@@ -179,9 +182,11 @@ def support_request_frames(n, witnessed, gap=None):
     if gap:
         wanted = np.array(gap)[np.linspace(0, len(gap)-1, min(len(gap), 4)).round().astype(int)]
         neighbor = max(1, round(.045*n))
-        before, after = max(0, wanted[0]-neighbor), min(n-1, wanted[-1]+neighbor)
-        frames = sorted({*map(int, wanted), before, after, *[max(0, t-neighbor) for t in wanted[1:-1]]})
-        return list(map(int, frames))
+        frames = set(wanted)
+        for t in wanted:
+            helper = t + neighbor if t + neighbor < n else max(0, t - neighbor)
+            frames.add(helper)
+        return sorted(map(int, frames))
     base = set(np.linspace(0, n-1, min(n, 7)).round().astype(int).tolist())
     extra = sorted(set(witnessed)-base)
     if len(extra) > 2:
