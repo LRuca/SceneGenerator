@@ -305,6 +305,9 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if refine_boundaries:
         from scene_baseline.visibility_transition import refine as refine_visibility
         visibility_input = retiming_report.with_name('scene.json') if retiming_report else fit_dir/'scene.json'
+        if has_corridor:
+            from scene_baseline.terminal_sweep import refine as refine_terminal
+            visibility_input = refine_terminal(visibility_input, groups, spatial, out/'terminal_sweep')
         refine_visibility(visibility_input, spatial, visible_dir, scan_masks=True)
         result['visibility_policy'] = 'source_bound_local_geometry_transitions'
     if has_bend:

@@ -88,6 +88,7 @@ def prepare(out,recipe,result,source_dir,revision_parent=None):
         'part_binding':out/'part_binding.json',
         'member_refit':out/'member_refit/report.json',
         'route_retiming':out/'shared_candidate/report.json',
+        'terminal_sweep':out/'terminal_sweep/report.json',
         'route_evidence':out/'route_evidence.json',
         'route_selection':out/'route_selection.json',
         'action_coverage':out/'action_coverage.json',

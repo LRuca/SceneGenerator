@@ -51,6 +51,16 @@ def validate(state, n):
                 or not np.isfinite(length) or length <= 0 or route.get('station_sign', 1) not in (-1, 1)
                 or not state.get('joint_sweep')):
             raise ValueError('A continuous sweep requires a valid planar route and monotone timeline')
+        profile = route.get('terminal_profile')
+        if profile is not None:
+            offsets = np.asarray(profile['offsets'], float)
+            taper = np.asarray(profile['taper'], float)
+            if (offsets.shape != (n, 3) or not np.isfinite(offsets).all()
+                    or np.any(np.linalg.norm(offsets, axis=1) > length + 1e-6)
+                    or taper.shape != (n,) or not np.isfinite(taper).all()
+                    or np.any((taper <= 0) | (taper > 1))):
+                raise ValueError('A terminal sweep profile needs bounded offsets and positive taper per frame')
+
 
 
 

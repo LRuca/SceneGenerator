@@ -13,9 +13,21 @@ def sampling_basis(count):
     return spline(sample), spline(sample, 1)
 
 
-def swept_vertices(controls, reference, section, basis, derivative):
+def swept_vertices(controls, reference, section, basis, derivative, terminal=None):
     centers = basis @ controls
-    tangent = torch.nn.functional.normalize(derivative @ controls, dim=-1)
+    velocity = derivative @ controls
+    if terminal is not None:
+        offset, taper, direction = terminal
+        station = torch.linspace(0., 1., len(basis), device=basis.device, dtype=basis.dtype)
+        # The trailing half can flex. At its junction, displacement and slope are zero.
+        u = ((station if direction < 0 else 1.-station)*2.-1.).clamp_min(0.)
+        weight = u.square()
+        centers = centers + weight[None, :, None]*offset[:, None]
+        velocity = velocity - 4.*direction*u[None, :, None]*offset[:, None]
+        factor = 1.-weight[None] * (1.-taper[:, None])
+    else:
+        factor = 1.
+    tangent = torch.nn.functional.normalize(velocity, dim=-1)
     # A rotation-minimizing frame from a fixed reference is exact for the
     # planar seed. Use two candidates to avoid the pole of this frame.
     normal = reference[:, None] - (reference[:, None]*tangent).sum(-1, keepdim=True)*tangent
@@ -26,9 +38,11 @@ def swept_vertices(controls, reference, section, basis, derivative):
     across = torch.linalg.cross(tangent, normal)
     signs = controls.new_tensor([[-1,1],[1,1],[1,-1],[-1,-1]])
     normal_size, across_size = section.unbind()
-    ring = centers[:, :, None] + (
-        signs[:, 0, None]*normal[:, :, None]*normal_size/2
-        + signs[:, 1, None]*across[:, :, None]*across_size/2)
+    edges = (signs[:, 0, None]*normal[:, :, None]*normal_size/2
+             + signs[:, 1, None]*across[:, :, None]*across_size/2)
+    if terminal is not None:
+        edges = edges * factor[:, :, None, None]
+    ring = centers[:, :, None] + edges
     return ring.flatten(1, 2)
 
 
@@ -81,6 +95,13 @@ def mesh_at_time(entity, time):
     control_count = len(state['controls'][0])
     points = evaluate_sweep(state['route'],time,control_count)
     basis, derivative = sampling_basis(control_count)
+    profile = state['route'].get('terminal_profile')
+    terminal = None
+    if profile:
+        times = state['route']['times_s']
+        offset = [np.interp(time, times, values) for values in np.asarray(profile['offsets']).T]
+        taper = np.interp(time, times, profile['taper'])
+        terminal = points.new_tensor([offset]), points.new_tensor([taper]), state['route'].get('station_sign', 1)
     vertices = swept_vertices(*(torch.as_tensor(value,dtype=torch.float64) for value in
-        (points[None], [state['ground_normal']], section_dimensions(state), basis, derivative)))
+        (points[None], [state['ground_normal']], section_dimensions(state), basis, derivative)), terminal=terminal)
     return vertices[0].numpy(), mesh_faces(len(basis))
