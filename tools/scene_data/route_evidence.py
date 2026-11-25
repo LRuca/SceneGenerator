@@ -58,6 +58,8 @@ def verify_axis(rgb, excluded, axis, gate, width, hints=()):
 
 def verified_routes(document, tracks, bindings, specs):
     """Build source axes under distinct aliases for physically verified members."""
+    if not any(spec.get("verified_inventory") for spec in specs.values()):
+        return document, tracks, bindings, specs, {}
     document = deepcopy(document)
     route_tracks = deepcopy(tracks)
     route_bindings = deepcopy(bindings)
@@ -68,9 +70,15 @@ def verified_routes(document, tracks, bindings, specs):
         rows = spec.get("verified_inventory", ())
         if not rows or eid not in route_bindings:
             continue
-        names = {row["member"] for row in rows}
+        names = sorted({row["member"] for row in rows})
         mapping = route_bindings[eid]
         stale = {key for key, part in mapping.items() if part in names}
+        # A complete independent inventory invalidates old strip identities
+        # even when a displaced strip had no final geometry correspondence.
+        if spec.get("inventory_complete"):
+            stale.update(mapping)
+            stale.update(part["id"] for part in spec.get("parts", ()))
+            stale.update(row["id"] for frame in route_tracks[eid].values() for row in frame)
         replaced[eid] = stale
         verified = {part: f"verified:{part}" for part in names}
         aliases[eid] = {name: part for part, name in verified.items()}
@@ -93,7 +101,8 @@ def verified_routes(document, tracks, bindings, specs):
     for group in document["groups"]:
         for phase in group["phases"]:
             for relation in phase["relations"]:
-                if relation["kind"] != "occludes" or not relation.get("source_regions"):
+                if (relation["kind"] != "occludes" or not relation.get("enforce_local_order")
+                        or not relation.get("source_regions")):
                     continue
                 for role in ("subject", "object"):
                     if relation.get(f"{role}_part") in replaced.get(relation[role], ()):

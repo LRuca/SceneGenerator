@@ -7,7 +7,7 @@ import numpy as np
 from scene_baseline.corridor_retiming import enforce_crossing_windows, ordered_progress
 from tools.scene_data.observed_passages import observed_passages
 from tools.scene_data.route_acceptance import assessment, compare_candidates
-from tools.scene_data.route_evidence import identify_member, verify_axis
+from tools.scene_data.route_evidence import identify_member, verified_routes, verify_axis
 
 
 def quad(x, w=.012):
@@ -15,6 +15,30 @@ def quad(x, w=.012):
 
 
 class RouteEvidenceRecovery(unittest.TestCase):
+    def test_complete_inventory_recovers_unbound_source_identity(self):
+        tracks = {"row": {"3": [dict(id="old", polygon=quad(.3))]}}
+        bindings = {"row": {"old": "post"}}
+        relation = dict(kind="occludes", subject="actor", object="row", object_part="unbound",
+                        enforce_local_order=True, source_regions=[dict(frame=3, polygon=quad(.2))])
+        passage = dict(object="row", object_part="unbound", source_candidate=True)
+        document = dict(groups=[dict(phases=[dict(relations=[relation], passage_events=[passage])])])
+        mark = dict(member="post", frame=3, axis=[[.2, .05], [.2, .94]])
+        spec = dict(verified_inventory=[mark], member_evidence=[], parts=[{"id": "unbound"}])
+        corrected, _, _, _, _ = verified_routes(document, tracks, bindings, {"row": spec})
+        self.assertEqual(corrected["groups"][0]["phases"][0]["relations"][0]["object_part"], "unbound")
+
+        spec["inventory_complete"] = True
+        corrected, frames, mapping, evidence, aliases = verified_routes(document, tracks, bindings, {"row": spec})
+        self.assertEqual(mapping["row"], {"verified:post": "post"})
+        self.assertEqual(aliases["row"], mapping["row"])
+        self.assertEqual(frames["row"]["3"][0]["id"], "verified:post")
+        self.assertEqual(evidence["row"]["member_evidence"][0]["member"], "verified:post")
+        phase = corrected["groups"][0]["phases"][0]
+        self.assertNotIn("object_part", phase["relations"][0])
+        self.assertEqual(phase["relations"][0]["source_regions"], relation["source_regions"])
+        self.assertEqual(phase["passage_events"], [])
+        self.assertEqual(relation["object_part"], "unbound")
+
     def test_failed_routes_prefer_visual_diagnostic_without_overruling_events(self):
         candidates = {"shared": Path("shared/scene.json"), "local": Path("local/scene.json")}
         failure = dict(kind="continuous_crop", entity="actor", event=dict(side="left"),
