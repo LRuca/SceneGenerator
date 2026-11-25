@@ -583,6 +583,8 @@ def background_structures(rows, plan, taken, h, w, occupied=None, image=None):
         # Image hulls of the corner points stand in for the missing mask in the depth-order test.
         # A repeated row is mostly gaps, so its hull is not its silhouette: no hull ordering.
         # Image strips are clipped to the frame anyway, so border points still bound them.
+        if repeat:
+            shape["depth_anchor"]["mode"] = "scale_only"
         if repeat and image is not None:
             # The planner's even spacing and the VLM row ends are rough: snap the members to the
             # thin ridges actually seen along the row, then share their median row fractions.
@@ -1295,6 +1297,22 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     strips = {s["entity"]: s.pop("_strips") for s in shapes}
     strips = {k: interpolate_strips(v) for k, v in strips.items() if v}
     dispatch.bind_member_ends(strips)
+    for shape in shapes:
+        member_tracks = strips.get(shape["entity"], {})
+        centers = {part["id"]: part for part in shape["parts"]}
+        keyframes = {key["frame"]: key for key in shape["keyframes"]}
+        for t, rows in member_tracks.items():
+            for row in rows:
+                if "observed_ends" not in row:
+                    continue
+                part = centers[row["id"]]
+                marks = row["observed_ends"]
+                key = keyframes.setdefault(t, dict(frame=t, corners=[], evidence=marks["evidence"]))
+                for end, side in (("top", .5), ("bottom", -.5)):
+                    local = list(part["center"])
+                    local[1] += side * part["size"][1]
+                    key["corners"].append(dict(local=local, uv=marks[end]))
+        shape["keyframes"] = [keyframes[t] for t in sorted(keyframes)]
     order_phases, order_report = depth_order(all_masks, bundle["depth"], walls, shape_regions, h, w, n, strips)
     report["depth_order"] = order_report
     for plane in walls:

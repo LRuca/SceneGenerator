@@ -112,6 +112,7 @@ def validate(doc, geometry, source_video, shape, entity_ids):
             anchor = spec['depth_anchor']
             uv = np.asarray(anchor['uv'], float)
             if (spec['entity'] not in background_ids or spec.get('attachment')
+                    or anchor.get('mode', 'plane') not in ('plane', 'scale_only')
                     or type(anchor['frame']) is not int or not 0 <= anchor['frame'] < n
                     or uv.shape != (2,) or not np.isfinite(uv).all()
                     or np.any((uv < 0) | (uv > 1))):
@@ -505,7 +506,7 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
     return entity, normal, report
 
 
-def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=None, plane_seed=None):
+def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=None, plane_seed=None, depth_gauge=None):
     n, h, w = a['depth'].shape
     if entity['motion'] != 'static':
         raise ValueError('Shared structural fitting currently needs a static entity; use root motion for dynamic occupancy')
@@ -571,6 +572,13 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
         for t in np.unique(frames):
             gate=frames==t;predicted[gate]=project(world[gate],a,t)
         error = predicted-pixels
+        if depth_gauge is not None:
+            # An off-image corner establishes a crop inequality. Its extrapolated
+            # image coordinates do not describe a visible endpoint.
+            lower = pixels < -.5
+            upper = pixels > np.array([w, h])-.5
+            error = np.where(lower, np.maximum(predicted+.5, 0), error)
+            error = np.where(upper, np.minimum(predicted-(np.array([w, h])-.5), 0), error)
         signed = (error[line_indices]*line_normals).sum(1)
         error[line_indices] = signed[:, None] * line_normals
         terms=[(error/max(h,w)).ravel(),
@@ -582,7 +590,10 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
             observed = (pixels[line_indices].reshape(-1, 2, 2)*line_tangents[:, None]).sum(2)
             shortfall = np.c_[fitted.min(1)-observed[:, 0], observed[:, 1]-fitted.max(1)]
             terms.append(np.maximum(shortfall, 0).ravel()/max(h,w))
-        if surface_points is None:
+        if depth_gauge is not None:
+            gauge_point, gauge_normal = depth_gauge
+            terms.append(np.atleast_1d(.15*((c-gauge_point)@gauge_normal)/scale))
+        elif surface_points is None:
             terms.append(((world-points)/scale*(.5 if depth_plane is not None else .035)).ravel())
         else:
             # Region samples come only from source-positive background pixels.
@@ -591,13 +602,21 @@ def fit_assembly(entity, spec, a, up, binding, surface_points=None, depth_plane=
             signed=(surface_points-c)@R[:,2]/scale
             terms.append(signed*.5/np.sqrt(len(signed)/len(points)))
         for ratio in ratios:
-            i,j=ratio['axes'];terms.append(np.atleast_1d((value[4+i]-value[4+j]-np.log(ratio['ratio']))*.1))
+            i,j=ratio['axes']
+            weight = .025 if depth_gauge is not None else .1
+            terms.append(np.atleast_1d((value[4+i]-value[4+j]-np.log(ratio['ratio']))*weight))
         if plane_seed is not None:
             depths = ((world - a['c2w'][frames, :3, 3]) * a['c2w'][frames, :3, 2]).sum(1)
             terms.append(np.minimum(depths/scale-.03, 0))
         return np.concatenate(terms)
     initial=np.r_[center/scale,yaw,np.log(initial_size/scale)]
-    if plane_seed is None:
+    if depth_gauge is not None:
+        low = np.r_[initial[:3]-1.5, yaw-np.pi*.49, initial[4:]-2.]
+        high = np.r_[initial[:3]+1.5, yaw+np.pi*.49, initial[4:]+2.]
+        seeds = [initial + np.r_[np.zeros(3), offset, np.zeros(3)] for offset in (0., -.9, .9)]
+        solved = min((least_squares(residual, seed, bounds=(low, high), max_nfev=150,
+                                    loss='soft_l1', f_scale=.01) for seed in seeds), key=lambda result: result.cost)
+    elif plane_seed is None:
         solved=least_squares(residual,initial,max_nfev=150,loss='soft_l1',f_scale=.01)
     else:
         # Boundary landmarks often lie on occlusion edges or outside the crop.
@@ -737,6 +756,7 @@ def refine(scene_path, hypothesis_path, source_video, out):
     replacements={};shape_reports=[];entities={e['id']:e for e in scene['entities']}
     for spec in doc.get('shapes',[]):
         depth_plane=None
+        depth_gauge=None
         if spec.get('attachment'):
             support=next(e for e in layouts if e['id']==spec['attachment']['layout'])
             if support['parts'][0]['kind'] == 'terrain':
@@ -752,16 +772,22 @@ def refine(scene_path, hypothesis_path, source_video, out):
             frame = anchor['frame']
             uv = np.asarray([anchor['uv']])*[w,h]-.5
             point = lift(uv, sample_depth(uv,a,frame), a, frame)[0]
-            depth_plane = (point, a['c2w'][frame,:3,2])
+            anchor_direction = a['c2w'][frame,:3,2]
+            if anchor.get('mode') == 'scale_only':
+                depth_gauge = (point, anchor_direction)
+            else:
+                depth_plane = (point, anchor_direction)
         eid = spec['entity']
         entity = entities.get(eid)
         if entity is None:
             entity = dict(id=eid, label=spec.get('label', eid), motion='static',
                           observed=[False]*n, renderable=[True]*n, initialization={},
                           semantic_style=dict(role='background', material=spec.get('material','neutral')))
-        fitted, report = fit_assembly(entity, spec, a, up, binding, depth_plane=depth_plane)
+        fitted, report = fit_assembly(entity, spec, a, up, binding, depth_plane=depth_plane,
+                                      depth_gauge=depth_gauge)
         if 'depth_anchor' in spec:
-            report['depth_anchor'] = dict(kind='source_point_camera_depth', **spec['depth_anchor'])
+            report['depth_anchor'] = dict(kind='shared_scale_depth' if depth_gauge else 'source_point_camera_depth',
+                                          **spec['depth_anchor'])
         replacements[eid] = fitted
         shape_reports.append(report)
     scene['entities']=[replacements.pop(e['id'],e) for e in scene['entities']]+layouts+list(replacements.values())
