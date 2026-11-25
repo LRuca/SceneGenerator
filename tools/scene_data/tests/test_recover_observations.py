@@ -16,3 +16,16 @@ class ObservationRecoveryTests(unittest.TestCase):
         self.assertEqual(set(choices), {"prop"})
         self.assertEqual([choice["frame"] for choice in choices["prop"]], [3, 5])
         self.assertEqual(choices["prop"][0]["point_labels"], [1, 0])
+
+
+    def test_package_preserves_second_round_review_policy(self):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from tools.scene_data import run_auto
+
+        model = Path("/automatic/model_r1")
+        parent = str(model.with_name("model_r0"))
+        with patch.object(run_auto, "read_json", return_value={"policy": "agent", "revision_parent": parent}):
+            command = run_auto.package_command(model)
+        self.assertEqual(command[-2:], ["--revision-parent", parent])

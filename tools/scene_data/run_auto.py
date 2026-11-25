@@ -150,6 +150,16 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
                 control_prompt=decision.get("control_prompt"), analysis=decision.get("analysis"))
 
 
+def package_command(model):
+    policy = read_json(model / "review_policy.json")
+    snapshot = model / "code_snapshot"
+    command = [sys.executable, snapshot / "tools/scene_data/runner.py", "--recipe", model / "recipe.json",
+               "--out", model, "--stage", "package", "--review-policy", policy["policy"]]
+    if policy["revision_parent"]:
+        command.extend(["--revision-parent", policy["revision_parent"]])
+    return command
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-run", required=True, type=Path, help="Existing source run with run.json/rgb.npy/rgb.mp4")
@@ -204,9 +214,7 @@ def main():
             env = {k: v for k, v in snapshot_environment(snapshot).items() if k not in PRIVATE}
             begin = time.perf_counter()
             with (auto.logs / "package.log").open("x") as log:
-                done = subprocess.run([sys.executable, snapshot / "tools/scene_data/runner.py", "--recipe",
-                                       model / "recipe.json", "--out", model, "--stage", "package",
-                                       "--review-policy", "agent"], cwd=snapshot, env=env, stdout=log,
+                done = subprocess.run(package_command(model), cwd=snapshot, env=env, stdout=log,
                                       stderr=subprocess.STDOUT)
             auto.stages.append(dict(stage="package", seconds=round(time.perf_counter() - begin, 2),
                                     returncode=done.returncode))
