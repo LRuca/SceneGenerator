@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 from .continuous_crop import EDGES, edge_coordinates, projected_edges
-from .finite_barrier import annotate_span
+from .finite_barrier import annotate_span, sampled_penetration
 from .geometry import part_mesh, render_parts, scene_parts
 from .passage_events import crossing_report, observed_events
 from .physical_audit import bound, box_overlap
@@ -137,7 +137,17 @@ def review(scene_path, groups, spatial, out, width=160):
                 at_witness = float(y[-1])
                 row['side_at_witness'] = (bool(at_witness*sign > 0) if np.isfinite(at_witness) else None)
             result.append(row)
-        return dict(kind='passage', event=event, crossings=result, gate_position=float(origin@forward))
+        checked = dict(kind='passage',event=event,crossings=result,gate_position=float(origin@forward))
+        if event.get('finite_span'):
+            start = min(loc['frames'][0] for loc in event['crossings'])
+            end = max(loc['frames'][1] for loc in event['crossings'])
+            meshes = [selected(t,subject,event['crossings'][0]['part']) for t in range(start,end+1)]
+            if all(items and items[0]['kind']=='cage' for items in meshes):
+                inv = np.linalg.inv(matrix)
+                samples = [np.asarray(items[0]['vertices'])@inv[:3,:3].T+inv[:3,3] for items in meshes]
+                if len({shape.shape for shape in samples}) == 1:
+                    checked['sampled_penetration'] = sampled_penetration(samples,meshes[0][0]['faces'])
+        return checked
 
     def relation_at(t, relation):
         sample = {label: selected(t, relation[label], relation.get(label+'_part'),

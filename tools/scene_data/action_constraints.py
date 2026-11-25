@@ -22,14 +22,14 @@ def normalize_actions(value, entities, references, offered):
                 or reference == subject or not isinstance(description, str) or not description.strip()
                 or not isinstance(frames, list) or not frames
                 or any(type(t) is not int or t not in offered for t in frames)
-                or not isinstance(predicates, list) or not predicates
-                or any(not isinstance(k, str) or k not in PREDICATES for k in predicates)
+                or not isinstance(predicates, list)
+                or any(not isinstance(k, str) or not k.strip() for k in predicates)
                 or not evidence(row)):
             continue
         seen.add(identifier)
         actions.append(dict(id=identifier, subject=subject, reference=reference,
                             description=description.strip()[:300], frames=sorted(set(frames)),
-                            predicates=list(dict.fromkeys(predicates)), evidence=evidence(row),
+                            predicates=list(dict.fromkeys(k[:70] for k in predicates[:10])), evidence=evidence(row),
                             required=row.get("required") is True))
     return actions
 
@@ -87,11 +87,15 @@ def build_ledger(actions, phases, spatial, finite, missing):
                     frames=[row["frame"] for row in finite[identifier]["views"]],
                     kind="source_boundary_endpoints"))
         coverage = {}
-        for kind in action["predicates"]:
+        for kind in action["predicates"] or ["geometry_unspecified"]:
             reason = missing.get(identifier, {}).get(kind, "no_source_bound_constraint")
             bindings = items.get(kind, [])
             status = ("awaiting_geometry" if "pending_geometry" in bindings else
                       "compiled" if bindings else "evidence_insufficient")
+            if kind not in PREDICATES:
+                status = "unsupported"
+                reason = ("no_geometry_predicates_nominated" if kind == "geometry_unspecified"
+                          else "geometry_predicate_not_registered")
             coverage[kind] = dict(status=status, constraints=bindings, source=observed.get(kind, []))
             if not bindings:
                 coverage[kind]["reason"] = reason
@@ -105,6 +109,7 @@ def verify_actions(ledger, events, finite_report):
         identifier = action["id"]
         rows_for_action = [row for row in events if identifier in row["event"].get("action_ids", [])]
         resolved = finite_report.get(identifier, {})
+        gate_order = {}
         for kind, item in action["coverage"].items():
             checks = []
             for row in rows_for_action:
@@ -133,9 +138,23 @@ def verify_actions(ledger, events, finite_report):
                     elif kind == "clearance":
                         checks.extend(any(h.get("clearance_radii", 0) >= -.05 for h in group)
                                       for group in hits)
-                    elif kind == "order" and len(hits) >= 2:
-                        checks.append(all(hits) and all(a[0]["frame"] < b[0]["frame"]
-                                                       for a, b in zip(hits, hits[1:])))
+                        if "sampled_penetration" in row:
+                            checks.append(row["sampled_penetration"] <= .025)
+                    elif kind == "order":
+                        if len(hits) >= 2:
+                            checks.append(all(hits) and all(a[0]["frame"] < b[0]["frame"]
+                                                           for a, b in zip(hits, hits[1:])))
+                        for crossing, found in zip(crossings,hits):
+                            name = crossing["location"].get("landmark")
+                            if name and "gate_position" in row:
+                                key = (event["object"],event["axis"],name)
+                                gate_order.setdefault(key, {})[row["gate_position"]] = found
+            if kind == "order":
+                for gates in gate_order.values():
+                    ordered = [hits for _,hits in sorted(gates.items())]
+                    if len(ordered) >= 2:
+                        checks.append(all(ordered) and all(a[0]["frame"] < b[0]["frame"]
+                                                           for a,b in zip(ordered,ordered[1:])))
             if resolved and "pending_geometry" in item["constraints"]:
                 item["geometry"] = resolved
             if resolved.get("status") == "unresolved" and "pending_geometry" in item["constraints"]:
@@ -278,6 +297,18 @@ def resolve_finite(scene, arrays, document, proposals):
                      action_predicates=proposal["predicates"], evidence=proposal["evidence"])
         group["phases"].append(dict(frames=[first,last],evidence=event["evidence"],
                                     relations=[],passage_events=[event]))
+        tracked = list(actor["deformation"].get("track_keys", []))
+        existing = {(key["frame"],name) for key in tracked for name in key["landmarks"]}
+        for row in proposal["stations"]:
+            name = row["landmark"]
+            station = actor["deformation"]["landmarks"][name]["station"]
+            for sample in row["samples"]:
+                t = sample["frame"]
+                if (t,name) not in existing:
+                    tracked.append(dict(frame=t,landmarks=[name],stations=[station],points=[sample["point"]],
+                                        evidence=row["evidence"]))
+                    existing.add((t,name))
+        actor["deformation"]["track_keys"] = sorted(tracked,key=lambda key:key["frame"])
         geometry[obstacle] = rail
         report["status"] = "compiled"
         report["station_windows"] = crossings

@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 import torch
 
-from scene_baseline.finite_barrier import annotate_span, fit_barrier, span_terms
+from scene_baseline.finite_barrier import annotate_span, fit_barrier, sampled_penetration, span_terms
 from scene_baseline.passage_events import crossing_report
 from tools.scene_data.action_constraints import build_ledger, normalize_actions, verify_actions
 
@@ -22,6 +22,19 @@ class ActionConstraintTests(unittest.TestCase):
         ledger = build_ledger(normalized,[],[],{}, {})
         self.assertEqual(ledger[0]["coverage"]["finite_crossing"]["status"],"evidence_insufficient")
         self.assertEqual(verify_actions(ledger,[],{})[0]["status"],"incomplete")
+
+    def test_an_unregistered_predicate_does_not_drop_the_action(self):
+        action = named_action(["novel_relation"])
+        normalized = normalize_actions([action],{"actor"},{"barrier"},[1,4])
+        ledger = build_ledger(normalized,[],[],{}, {})
+        self.assertEqual(ledger[0]["coverage"]["novel_relation"]["status"],"unsupported")
+
+    def test_higher_clearance_avoids_continuous_barrier_penetration(self):
+        front = np.array([[-.9,0,-.1],[-.9,0,.1],[-.9,.2,0]])
+        end = front + [1.8,0,0]
+        faces = [[0,1,2]]
+        self.assertGreater(sampled_penetration([front,end],faces),0.)
+        self.assertEqual(sampled_penetration([front+[0,1.,0],end+[0,1.,0]],faces),0.)
 
     def test_action_stays_linked_to_crop_and_wall_opening(self):
         crop_action = dict(named_action(["projection"]), id="leaves",reference=None)
