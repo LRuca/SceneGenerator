@@ -64,6 +64,25 @@ class TerrainTest(unittest.TestCase):
         self.assertEqual(report['used'], 1)
         self.assertLess(report['median_abs_height_gap_after'], .004)
 
+    def test_event_contact_checks_the_mesh_height_and_the_finite_footprint(self):
+        import torch
+        from scene_baseline.event_review import surface_contact_check
+        from scene_baseline.terrain import contact_triangles
+
+        vertices = torch.tensor([[0.,0.,0.], [1.,0.,0.], [0.,1.,0.]], dtype=torch.float64)
+        triangles = contact_triangles(vertices, torch.tensor([[0,1,2]]))
+        surface = dict(kind="cage",canonical_to_world=np.eye(4))
+        transform = np.eye(4)
+        transform[:3, 3] = [.2, .2, .01]
+        actor = dict(kind="box", canonical_to_world=transform)
+        self.assertTrue(surface_contact_check(actor,surface,[[0,0,0]],triangles=triangles)["matches"])
+        transform[2,3] = .25
+        self.assertFalse(surface_contact_check(actor,surface,[[0,0,0]],triangles=triangles)["matches"])
+        transform[:3,3] = [2.,2.,0.]
+        result = surface_contact_check(actor,surface,[[0,0,0]],triangles=triangles)
+        self.assertFalse(result["matches"])
+        self.assertGreater(result["surface_overflow_relative"][0], .5)
+
     def test_object_sfm_pose_contributes_observed_contacts_only(self):
         from scene_baseline.terrain import observed_supports
 

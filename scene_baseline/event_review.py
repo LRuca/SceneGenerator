@@ -31,6 +31,45 @@ def visible_box_match(mask, source_box):
     return bool(np.all(abs(np.array([lo,hi])-source) <= tolerance))
 
 
+def surface_contact_check(actor, surface, anchors, *, layout_plane=False, spline=False, triangles=None):
+    """Audit the same physical anchor and finite surface used during fitting."""
+    anchors = np.asarray(anchors)
+    if actor['kind'] == 'cage' and spline:
+        rings = np.asarray(actor['vertices']).reshape(-1,4,3)
+        indices = np.rint((anchors[:,0]+.5)*(len(rings)-1)).astype(int)
+        sections = rings[indices]
+        vertical = sections[:,1]-sections[:,0]
+        across = sections[:,0]-sections[:,3]
+        points = sections.mean(1)+anchors[:,1,None]*vertical+anchors[:,2,None]*across
+        unit = np.median(np.linalg.norm(vertical,axis=1))
+    elif actor['kind'] not in ('cage', 'terrain'):
+        matrix = np.asarray(actor['canonical_to_world'])
+        points = anchors@matrix[:3,:3].T+matrix[:3,3]
+        unit = np.linalg.norm(matrix[:3,1])
+    else:
+        return dict(matches=False, reason='unsupported_contact_anchor')
+    if unit <= 1e-8:
+        return dict(matches=False, reason='degenerate_contact_anchor')
+    matrix = np.asarray(surface['canonical_to_world'])
+    axes = matrix[:3,:3]
+    if triangles is not None:
+        from .terrain import surface_contact
+        local = (points-matrix[:3,3])@axes
+        gap, overflow = [value.numpy() for value in surface_contact(torch.as_tensor(local), triangles)]
+    elif surface['kind'] in ('box','plane'):
+        sizes = np.linalg.norm(axes,axis=0)
+        local = (points-matrix[:3,3])@(axes/sizes)
+        normal = 2 if layout_plane else 1
+        tangent = [i for i in (0,1,2) if i != normal]
+        gap = local[:,normal]-sizes[normal]/2
+        overflow = np.maximum(abs(local[:,tangent])-sizes[tangent]/2,0).max(1)
+    else:
+        return dict(matches=False, reason='unsupported_contact_surface')
+    gap, overflow = gap/unit, overflow/unit
+    return dict(matches=bool(np.all(abs(gap)<=.08) and np.all(overflow<=.03)),
+                normal_gap_relative=gap.tolist(), surface_overflow_relative=overflow.tolist())
+
+
 def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False):
     scene, _, bundle = load_scene(scene_path)
     entities = {entity['id']: entity for entity in scene['entities']}
@@ -72,6 +111,16 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
 
     def depth(t, items):
         return render_parts(items, K[t], bundle['c2w'][t], *shape)[0]
+
+    @lru_cache(maxsize=16)
+    def terrain_triangles(eid, part_name):
+        from .terrain import contact_triangles
+        part = next((p for p in entities[eid]['parts'] if p['id'] == part_name), None)
+        if part is None or part['kind'] != 'terrain':
+            return None
+        return contact_triangles(torch.as_tensor(part['vertices'], dtype=torch.float64),
+                                 torch.as_tensor(part['faces'], dtype=torch.long))
+
 
     @lru_cache(maxsize=32)
     def visible(t):
@@ -234,18 +283,18 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
                     for t in relation['evidence_frames']:
                         a = selected(t,relation['subject'],relation['subject_part'])
                         b = selected(t,relation['object'],relation['object_part'])
-                        matches = False
-                        if a and b and a[0]['kind'] not in ('terrain','cage') and b[0]['kind'] in ('box','plane'):
-                            actor = np.asarray(a[0]['canonical_to_world'])
-                            support = np.asarray(b[0]['canonical_to_world'])
-                            anchors = np.asarray(relation.get('subject_anchors',[relation.get('subject_anchor')]))
-                            points = anchors@actor[:3,:3].T+actor[:3,3]
-                            spans = np.linalg.norm(support[:3,:3],axis=0)
-                            local = (points-support[:3,3])@(support[:3,:3]/spans)
-                            unit = np.linalg.norm(actor[:3,1])
-                            matches = bool((np.abs(local[:,2]-spans[2]/2)<=.08*unit).all()
-                                           and (np.abs(local[:,:2])<=spans[:2]/2+.03*unit).all())
-                        samples.append(dict(frame=t,matches=matches))
+                        if not a or not b:
+                            samples.append(dict(frame=t, matches=False, reason='absent_modeled_contact_part'))
+                            continue
+                        surface = entities[relation['object']]
+                        triangles = terrain_triangles(relation['object'], relation['object_part'])
+                        anchors = relation.get('subject_anchors', [relation.get('subject_anchor')])
+                        layout_plane = (b[0]['kind'] == 'plane' and
+                                        surface['initialization'].get('representation') == 'layout_surface')
+                        spline = (entities[relation['subject']].get('deformation', {}).get('schema') ==
+                                  'scene_baseline.spline_box.v1')
+                        samples.append(dict(frame=t, **surface_contact_check(
+                            a[0], b[0], anchors, layout_plane=layout_plane, spline=spline, triangles=triangles)))
                     rows.append(dict(kind=kind,event=relation,frames=samples))
                     continue
                 if kind not in ('occludes', 'in_front_of', 'above'):
