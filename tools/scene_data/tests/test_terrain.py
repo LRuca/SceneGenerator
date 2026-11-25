@@ -118,3 +118,57 @@ class SourceContactTest(unittest.TestCase):
         result = surface_contact_check(actor, floor, anchor, source=wrong)
         self.assertIs(result["matches"], False)
         self.assertAlmostEqual(result["source_contact_error_px"], 20.)
+
+
+class TerrainPoseTest(unittest.TestCase):
+    def run_candidate(self, consistent):
+        from copy import deepcopy
+        from scene_baseline.geometry import box_matrix
+        from scene_baseline.terrain_pose import project, refine_terrain_poses
+
+        camera = np.eye(4)
+        K = np.array([[160., 0., 79.5], [0., 160., 49.5], [0., 0., 1.]])
+        root = box_matrix([0, .7, 4], [1, 1, 1])
+        correct = root.copy()
+        correct[1, 3] = .5
+        reference = correct if consistent else root
+        ground = np.eye(4)
+        ground[:3, :3] = [[1, 0, 0], [0, 0, 1], [0, -1, 0]]
+        subject = dict(id='actor', motion='rigid', renderable=[True],
+                       entity_to_world=[root.tolist()],
+                       initialization=dict(rigid_pose_source='object_sfm'),
+                       parts=[dict(id='body', kind='box', canonical_to_entity=np.eye(4).tolist())])
+        terrain = dict(id='terrain', motion='static', renderable=[True], entity_to_world=[ground.tolist()],
+                       parts=[dict(id='surface', kind='terrain', vertices=[[-3, -7, 0], [3, -7, 0],
+                                   [-3, -1, 0], [3, -1, 0]], faces=[[0, 1, 2], [1, 3, 2]])])
+        scene = dict(entities=[subject, terrain])
+        observed = deepcopy(scene)
+        observed['entities'][0]['entity_to_world'] = [reference.tolist()]
+        _, labels = render_parts(scene_parts(observed, 0), K, camera, 100, 160)
+        masks = {'actor': (labels == 0)[None]}
+        local = [[-.5, -.5, -.5], [.5, -.5, -.5], [0, .5, -.5]]
+        dims = np.array([160, 100])
+        pixels = project(np.asarray(local) + reference[:3, 3], camera, K) / dims
+        spec = dict(entities=[dict(id='actor', rigid_pose=dict(keys=[dict(
+            frame=0, points=[dict(local=p, uv=q) for p, q in zip(local, pixels)])]))])
+        uv = project(np.array([[0., 0., 4.]]), camera, K)[0] / dims
+        relation = dict(kind='supported_by', basis='observed', subject='actor', object='terrain',
+                        subject_part='body', object_part='surface', subject_anchor=[0, -.5, 0],
+                        source_contacts=[dict(frame=0, uv=uv)])
+        groups = [dict(phases=[dict(relations=[relation])])]
+        report, = refine_terrain_poses(scene, dict(c2w=camera[None], K=K[None]), groups, spec, masks)
+        self.assertEqual(report['baseline_matching_contacts'], 0)
+        fitted = np.asarray(subject['entity_to_world'][0])
+        np.testing.assert_array_equal(fitted[:3, :3], root[:3, :3])
+        return report, fitted, root
+
+    def test_contact_and_landmarks_agree(self):
+        report, fitted, root = self.run_candidate(consistent=True)
+        self.assertEqual(report['status'], 'adjusted')
+        self.assertEqual(report['matching_contacts'], 1)
+        self.assertLess(fitted[1, 3], root[1, 3])
+
+    def test_contact_cannot_overrule_source_pose(self):
+        report, fitted, root = self.run_candidate(consistent=False)
+        self.assertEqual(report['status'], 'protected')
+        np.testing.assert_array_equal(fitted, root)

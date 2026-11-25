@@ -342,7 +342,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
     if terrain_refitted:
         from shutil import copyfile
         from scene_baseline.terrain import refine_support_surfaces
-        refine_support_surfaces(pose_dir/'scene.json', groups, out/'fit')
+        refine_support_surfaces(pose_dir/'scene.json', groups, out/'fit', spatial=spatial)
         visibility_report = visible_dir/'visibility_report.json'
         if visibility_report.is_file():
             copyfile(visibility_report, out/'fit/visibility_report.json')

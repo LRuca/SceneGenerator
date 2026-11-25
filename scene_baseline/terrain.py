@@ -221,9 +221,9 @@ def observed_supports(scene, groups):
     return contacts
 
 
-def refine_support_surfaces(scene_path, groups, out):
+def refine_support_surfaces(scene_path, groups, out, *, spatial=None):
     from .scene import load_scene, validate_scene
-    from .storage import new_run, reference, write_json
+    from .storage import new_run, reference, verify, write_json
 
     scene, _, bundle = load_scene(scene_path)
     contacts = observed_supports(scene, groups)
@@ -239,8 +239,15 @@ def refine_support_surfaces(scene_path, groups, out):
                                                smooth_radius=part.get('support_radius'))
             part['vertices'] = fitted.tolist()
             report.append(dict(entity=entity['id'], part=part['id'], **stats))
+    pose_trials = []
+    if report and spatial and scene.get('source_masks'):
+        from .terrain_pose import refine_terrain_poses
+
+        with np.load(verify(scene['source_masks']), allow_pickle=False) as archive:
+            masks = dict(zip(archive['ids'].tolist(), archive['masks']))
+        pose_trials = refine_terrain_poses(scene, bundle, groups, spatial, masks)
     validate_scene(scene, len(bundle['depth']))
     output = new_run(out)
     write_json(output/'scene.json', scene)
-    write_json(output/'support_surface_report.json', dict(input_scene=reference(scene_path), surfaces=report))
+    write_json(output/'support_surface_report.json', dict(input_scene=reference(scene_path), surfaces=report, pose_trials=pose_trials))
     return output/'scene.json'
