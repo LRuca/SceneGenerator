@@ -92,11 +92,26 @@ class ActionConstraintTests(unittest.TestCase):
 
     def test_contact_uses_the_action_support_reference(self):
         action = dict(named_action(["finite_crossing","contact"]),predicate_references={"contact":"floor"})
-        contact = dict(kind="supported_by",basis="observed",subject="actor",object="floor")
+        contact = dict(kind="supported_by",basis="observed",subject="actor",object="floor",evidence_frames=[3])
         phase = dict(frames=[2,4],relations=[contact])
         ledger = build_ledger([action],[phase],[],{}, {})
         self.assertEqual(ledger[0]["coverage"]["contact"]["status"],"compiled")
         self.assertEqual(ledger[0]["coverage"]["finite_crossing"]["status"],"evidence_insufficient")
+
+    def test_contact_uses_only_witnesses_in_the_action_window(self):
+        action = dict(named_action(["contact"]), reference="floor", frames=[3, 5])
+        before = dict(kind="supported_by", basis="observed", subject="actor", object="floor",
+                      evidence_frames=[1, 2, 6])
+        during = dict(before, evidence_frames=[2, 4, 6])
+        phase = dict(frames=[1, 6], relations=[before, during])
+        ledger = build_ledger([action], [phase], [], {}, {})
+        self.assertNotIn("action_ids", before)
+        self.assertEqual(during["action_ids"], ["motion"])
+        self.assertEqual(ledger[0]["coverage"]["contact"]["source"][0]["frames"], [4])
+        samples = [dict(frame=t, matches=(t == 4)) for t in during["evidence_frames"]]
+        event = dict(kind="supported_by", event=during, frames=samples)
+        verified = verify_actions(ledger, [event], {})[0]["coverage"]["contact"]
+        self.assertEqual((verified["status"], verified["checks"]), ("verified", 1))
 
     def test_finite_crossing_rejects_outside_rail_span_and_collision(self):
         action = named_action(["finite_crossing","clearance"])

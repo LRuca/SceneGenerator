@@ -70,10 +70,14 @@ def build_ledger(actions, phases, spatial, finite, missing):
                 pairs = [(rel["subject"], rel.get("reference_structure",rel["object"]))]
                 if rel["kind"] == "occludes":
                     pairs.append(pairs[0][::-1])
-                if any(covers(action, a, b, phase["frames"], kind) for a, b in pairs):
+                frames = phase["frames"]
+                if kind == "contact":
+                    frames = [t for t in rel.get("evidence_frames", ())
+                              if action["frames"][0] <= t <= action["frames"][-1]]
+                if frames and any(covers(action, a, b, frames, kind) for a, b in pairs):
                     if identifier not in rel.get("action_ids", []):
                         rel.setdefault("action_ids", []).append(identifier)
-                    record(kind, "relation", dict(frames=phase["frames"], kind=rel["kind"]))
+                    record(kind, "relation", dict(frames=frames, kind=rel["kind"]))
             for event in phase.get("passage_events", []):
                 # An unbracketed side observation is evidence of order at a frame.
                 tags = ["depth_order"] if all(c.get("side_only") for c in event["crossings"]) else [
@@ -168,7 +172,8 @@ def verify_actions(ledger, events, finite_report):
                         front = f.get("source_region_subject_in_front", f.get("subject_in_front", 0))
                         checks.append(overlap > 0 and front * 2 >= overlap)
                 elif kind == "contact" and row["kind"] == "supported_by":
-                    checks.extend(f["matches"] for f in row["frames"])
+                    checks.extend(f["matches"] for f in row["frames"]
+                                  if action["frames"][0] <= f["frame"] <= action["frames"][-1])
                 elif kind == "finite_crossing" and row["kind"] == "traverses":
                     distances = [frame["signed_distance"] for frame in row["frames"]]
                     checks.append(bool(distances and distances[0] < 0 < distances[-1] and
