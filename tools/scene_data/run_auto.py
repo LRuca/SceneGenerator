@@ -141,6 +141,19 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
                     annotations_path, "--plan", plan_dir / "plan.json", "--dispatch", dispatch_path,
                     "--recipe", model / "recipe.json", "--out", compiled, *inherit)
         report = read_json(compiled / "report.json")
+    from tools.scene_data.action_constraints import refill_needed
+    if refill_needed(report.get("action_coverage", [])):
+        dispatch_dir = out / f"dispatch_r{r}_action_refill"
+        auto.module(f"dispatch_r{r}_action_refill", "tool_dispatch", "--source-run", observe_run,
+                    "--plan", plan_dir / "plan.json", "--annotations", annotations_path, "--out", dispatch_dir,
+                    "--action-refill", compiled / "report.json", "--previous-dispatch", dispatch_path, *parent_option)
+        dispatch_path = dispatch_dir / "dispatch.json"
+        auto.count(f"dispatch_r{r}_action_refill", dispatch_path)
+        compiled = out / f"compile_r{r}_action_refill"
+        auto.module(f"compile_r{r}_action_refill", "compile_hypotheses", "--source-run", run,
+                    "--annotations", annotations_path, "--plan", plan_dir / "plan.json", "--dispatch", dispatch_path,
+                    "--recipe", model / "recipe.json", "--out", compiled, *inherit)
+        report = read_json(compiled / "report.json")
     structure = None
     member_inspection = None
     if "structure" in report["written"] and any(

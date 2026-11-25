@@ -165,7 +165,7 @@ def frame_budget(n, focus, pose_frames):
     return sorted(list(dict.fromkeys(focus + adjacent[:4] + overview + pose_frames))[:MAX_VIEWS])
 
 
-def choose(run, plan_path, annotations_path, out, parent=None):
+def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=None, previous_dispatch=None):
     geometry = reference(run / "geometry/manifest.json")
     manifest, bundle = load_bundle(geometry["path"])
     rgb = np.load(verify(manifest["source_rgb"]), mmap_mode="r")
@@ -176,14 +176,13 @@ def choose(run, plan_path, annotations_path, out, parent=None):
         raise ValueError("Dispatch annotations and video must belong to this automatic run")
     n = len(bundle["frame_indices"])
     previous = None
-    if parent:
-        prior_path = out.parent / "dispatch_r0" / "dispatch.json"
-        if prior_path.is_file():
-            previous = read_json(prior_path)
-            prior_packet = read_json(verify(previous["input"]))
-            if prior_packet["geometry"] != geometry:
-                raise ValueError("Dispatch reuse must bind the same automatic geometry")
-            verify(previous["response"])
+    prior_path = previous_dispatch or (out.parent/"dispatch_r0/dispatch.json" if parent else None)
+    if prior_path and prior_path.is_file():
+        previous = read_json(prior_path)
+        prior_packet = read_json(verify(previous["input"]))
+        if prior_packet["geometry"] != geometry:
+            raise ValueError("Dispatch reuse must bind the same automatic geometry")
+        verify(previous["response"])
     failure = None
     prior = []
     from tools.scene_data.proxy_templates import template_for
@@ -217,6 +216,15 @@ def choose(run, plan_path, annotations_path, out, parent=None):
         frames = Counter(row["frame"] for event in prior for row in event["frames"])
         focus = [t for t, _ in frames.most_common(4)]
     focus = list(focus)
+    coverage = []
+    if action_refill:
+        previous_compile = read_json(action_refill)
+        if previous_compile["inputs"]["plan"] != reference(plan_path):
+            raise ValueError("Action refill must bind the active source plan")
+        coverage = [action for action in previous_compile.get("action_coverage", [])
+                    if action["required"] and any(row["status"]=="evidence_insufficient"
+                                                  for row in action["coverage"].values())][:3]
+        focus = [t for action in coverage for t in action["frames"]][:10] + focus
     action_frames = [t for action in plan.get("actions", []) if "finite_crossing" in action["predicates"]
                      for t in action["frames"]]
     focus += action_frames[:8]
@@ -228,6 +236,13 @@ def choose(run, plan_path, annotations_path, out, parent=None):
                    actions=plan.get("actions", []), scene_analysis=plan.get("analysis"),
                    failed_render_checks=prior, reviewer_failure=failure,
                    source_frames=frames)
+    if coverage:
+        context["action_evidence_gaps"] = [
+            dict(id=a["id"],subject=a["subject"],reference=a["reference"],
+                 missing={k:v["reason"] for k,v in a["coverage"].items()
+                          if v["status"]=="evidence_insufficient"}) for a in coverage]
+        if previous:
+            context["previous_finite_observations"] = previous.get("finite_observations", [])
     if parent:
         context["reviewer_note"] = decision.get("revision")
         scene_path = parent / "fit/scene.json"
@@ -249,7 +264,10 @@ def choose(run, plan_path, annotations_path, out, parent=None):
     record = dict(source=manifest["source_rgb"], geometry=geometry, plan=reference(plan_path),
                   annotations=reference(annotations_path), images=refs, context=context)
     write_json(out / "request.json", record)
-    raw, reply = chat_json(PROMPT, parts)
+    instruction = PROMPT
+    if coverage:
+        instruction += "\nLook for the listed missing evidence in these source views. Leave ambiguous rows empty."
+    raw, reply = chat_json(instruction, parts)
     write_json(out / "response.json", raw)
     proposals = {key: list_of_dicts(reply.get(key), limit) for key, limit in
                  (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24), ("supports", 24), ("member_ends", 32), ("finite_observations", 12))}
@@ -258,7 +276,7 @@ def choose(run, plan_path, annotations_path, out, parent=None):
                 "occlusions": ("frame", "front", "back", "front_part", "back_part"),
                 "axes": ("frame", "entity", "from_part", "to_part"),
                 "wall_regions": ("frame", "entity"), "supports": ("frame", "entity", "surface"), "member_ends": ("frame", "entity", "top"),
-                "finite_observations": ("action", "obstacle")}
+                "finite_observations": ("action", "obstacle", "views", "stations")}
         for name, fields in keys.items():
             present = {tuple(repr(row.get(f)) for f in fields) for row in proposals[name]}
             proposals[name] += [row for row in previous.get(name, [])
@@ -276,10 +294,14 @@ def main():
     for name in ("source-run", "plan", "annotations", "out"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--parent", type=Path)
+    parser.add_argument("--action-refill", type=Path)
+    parser.add_argument("--previous-dispatch", type=Path)
     args = parser.parse_args()
     out = new_run(args.out)
     result = choose(inside(args.source_run), inside(args.plan), inside(args.annotations), out,
-                    inside(args.parent) if args.parent else None)
+                    inside(args.parent) if args.parent else None,
+                    action_refill=inside(args.action_refill) if args.action_refill else None,
+                    previous_dispatch=inside(args.previous_dispatch) if args.previous_dispatch else None)
     write_json(out / "dispatch.json", result)
 
 

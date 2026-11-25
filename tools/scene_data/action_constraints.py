@@ -150,6 +150,12 @@ def verify_actions(ledger, events, finite_report):
     return result
 
 
+def refill_needed(actions):
+    return any(action["required"] and action["reference"] and
+               action["coverage"].get("finite_crossing", {}).get("status") == "evidence_insufficient"
+               for action in actions)
+
+
 def finite_observations(actions, dispatch, spatial, shapes, masks, missing):
     """Bind barrier endpoints and independently visible body stations to source frames."""
     import numpy as np
