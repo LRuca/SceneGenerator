@@ -54,7 +54,7 @@ def frame_observations(entity, masks, seen, intervals, occlusions):
 
 def review_focus(observations, bends, interactions, events):
     """Transitions, locations of measured relations, and failed fitted projections."""
-    priorities, transitions, subjects, obstacles = [], [], set(bends), set()
+    priorities, transitions, gaps, subjects, obstacles = [], [], [], set(bends), set()
     detailed = bool(bends)
     for row in events:
         event = row.get("event", {})
@@ -67,6 +67,13 @@ def review_focus(observations, bends, interactions, events):
                 subjects.add(event["object"])
                 obstacles.add(event["subject"])
     for eid, frames in observations.items():
+        missing = np.flatnonzero([row.get("absence_hypothesis") == "unresolved_path" for row in frames])
+        for gap in np.split(missing, np.flatnonzero(np.diff(missing) > 1) + 1):
+            if len(gap) and gap[0] > 0 and gap[-1] + 1 < len(frames):
+                if frames[gap[0]-1]["visible_pixels"] and frames[gap[-1]+1]["visible_pixels"]:
+                    gaps.append((len(gap), [int(gap[0]-1), int(gap[len(gap)//2]), int(gap[-1]+1)]))
+                    subjects.add(eid)
+                    detailed = True
         previous = None
         for row in frames:
             blockers = {r["subject"] for r in row["occluders"]}
@@ -87,5 +94,6 @@ def review_focus(observations, bends, interactions, events):
                     obstacles.add(relation["object"])
     for spec in bends.values():
         transitions.extend(key["frame"] for key in spec["axis_bend"]["review_keys"])
-    focus = list(dict.fromkeys(priorities[:3] + transitions + priorities[3:]))[:6]
+    bracket = max(gaps, default=(0, []))[1]
+    focus = list(dict.fromkeys(bracket + priorities[:3] + transitions + priorities[3:]))[:6]
     return subjects, obstacles, focus, detailed or bool(priorities)

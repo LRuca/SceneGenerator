@@ -31,6 +31,16 @@ class ObservationTimelineTest(unittest.TestCase):
         self.assertEqual((subjects, obstacles, video), ({"actor"}, {"wall", "person"}, True))
         self.assertIn(2, focus)
 
+    def test_focus_keeps_both_edges_and_middle_of_a_bracketed_missing_span(self):
+        frames = [dict(frame=t, state="unknown" if 4 <= t <= 7 else "visible",
+                       visible_pixels=0 if 4 <= t <= 7 else 10, occluders=[],
+                       absence_hypothesis="unresolved_path" if 4 <= t <= 7 else None)
+                  for t in range(12)]
+        subjects, _, focus, detailed = review_focus({"actor": frames}, {}, [], [])
+        self.assertEqual(subjects, {"actor"})
+        self.assertEqual(focus[:3], [3, 6, 8])
+        self.assertTrue(detailed)
+
     def test_cutoff_is_excluded_from_human_landmark_evidence(self):
         key = dict(frame=0, landmarks=dict(head=[.4, .2], ankle=[.4, .54]), inferred=["ankle"])
         item = dict(keyframes=[key])

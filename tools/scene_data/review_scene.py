@@ -111,13 +111,16 @@ def build_parts(packet, folder, focus=(), *, diagnostic_views=False):
             inspected.append(VIDEO)
     if diagnostic_views:
         frames = [key for key in evidence if key.startswith('scene_views/frame_')]
+        manifest = evidence.get('scene_views/manifest.json')
+        preferred = read_json(verify(manifest)).get('review_frames', []) if manifest else []
+        preferred += list(focus)
         selected = list(dict.fromkeys(
-            [f'scene_views/frame_{t:04d}.jpg' for t in focus if f'scene_views/frame_{t:04d}.jpg' in evidence]
+            [f'scene_views/frame_{t:04d}.jpg' for t in preferred if f'scene_views/frame_{t:04d}.jpg' in evidence]
             + frames))[:4]
         if selected:
             parts.append(text_part("Top and side panels are virtual diagnostics of the candidate. "
                                    "Ground source claims in the source-camera images."))
-        for key in selected:
+        for key in sorted(selected):
             parts += [text_part(key), image_part(verify(evidence[key]))]
             inspected.append(key)
     return parts, inspected

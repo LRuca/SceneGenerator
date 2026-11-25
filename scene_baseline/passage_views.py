@@ -91,6 +91,7 @@ def export(scene_path, phases, out, comparison_scene=None, *, subjects=(), obsta
     focus_frames = list(dict.fromkeys(t for t in [*focus, *events] if 0 <= t < len(frames)))[:6]
     if not focus_frames:
         focus_frames = np.linspace(0, len(frames) - 1, min(len(frames), 3)).round().astype(int).tolist()
+    review_frames = focus_frames.copy()
     focus_frames.sort()
     layout = []
     for label, basis, depth in views:
@@ -180,6 +181,6 @@ def export(scene_path, phases, out, comparison_scene=None, *, subjects=(), obsta
     sheet.save(out/'contact.jpg',quality=90)
     write_json(out/'manifest.json',dict(scene=reference(scene_path),
         comparison_scene=reference(comparison_scene) if comparison_scene else None,
-        frames=focus_frames, video=video, basis=dict(up=up.tolist(), forward=forward.tolist()),
+        frames=focus_frames, review_frames=review_frames, video=video, basis=dict(up=up.tolist(), forward=forward.tolist()),
         panels=['source','source_camera_proxy','top','side'], provenance='Top and side are virtual views of the fitted proxy, not additional source cameras.'))
     return out/'manifest.json'
