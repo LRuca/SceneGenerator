@@ -49,6 +49,12 @@ def assessment(events):
                 if clear:
                     key = event["subject"], event["object"], event["axis"], loc["landmark"]
                     timing[key].append((row.get("gate_position", 0.), clear[0]["frame"], item, loc["witness_strength"]))
+        if row["kind"] == "continuous_crop":
+            missed = [frame["frame"] for frame in row["frames"] if not frame["matches"]]
+            if missed:
+                required.append(dict(entity=row["entity"],frame=missed[0],frames=missed,
+                                     side=event["side"],stage="visibility",
+                                     reason="continuous_crop_not_reproduced"))
         if row["kind"] == "occludes" and event.get("enforce_local_order"):
             for frame in row["frames"]:
                 if frame.get("source_region_overlap", 0) == 0 or not frame.get("source_region_subject_in_front", 0):

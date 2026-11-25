@@ -206,7 +206,7 @@ def main():
             review['decision'] = 'revise' if enough else 'skip'
             if enough:
                 review['revision'] = evidence
-                review['failure'] = dict(stage='interaction', entity=first['entity'],
+                review['failure'] = dict(stage=first.get('stage','interaction'), entity=first['entity'],
                                          frames=first['frames'], evidence=evidence)
             notes.append(evidence)
     recorded = record(out, review)

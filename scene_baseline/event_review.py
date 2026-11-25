@@ -5,7 +5,8 @@ import cv2
 import numpy as np
 import torch
 
-from .geometry import render_parts, scene_parts
+from .continuous_crop import EDGES, edge_coordinates, projected_edges
+from .geometry import part_mesh, render_parts, scene_parts
 from .passage_events import crossing_report, observed_events
 from .physical_audit import bound, box_overlap
 from .scene import load_observations, load_scene
@@ -182,6 +183,31 @@ def review(scene_path, groups, spatial, out, width=160):
                 rows.append(row)
     for spec in spatial.get('entities', []):
         eid = spec['id']
+        for crop in spec.get('continuous_crop_spans', []):
+            side = crop['side']
+            dimension = shape[::-1][EDGES[side][0]]
+            samples = []
+            for row in crop['samples']:
+                t = row['frame']
+                parts_at_frame = parts(t, eid)
+                found = visible(t)[eid]
+                pixels = np.argwhere(found)[:, ::-1]
+                inward = edge_coordinates((pixels+.5)/shape[::-1],side)
+                shown = len(inward) > 0
+                extent = float(np.quantile(inward,.98)) if shown else None
+                near = None
+                if parts_at_frame:
+                    vertices = np.concatenate([part_mesh(part)[0] for part in parts_at_frame])
+                    projected_near, _, valid = projected_edges(bundle,vertices[None],t,side)
+                    near = float(projected_near[0]) if valid[0] else None
+                tolerance = max(.04,.20*row['inward_extent'])
+                clipped = near is not None and near <= 2/dimension
+                touching = shown and inward.min() <= 2/dimension
+                extent_matches = shown and abs(extent-row['inward_extent']) <= tolerance
+                samples.append(dict(frame=t, visible_pixels=len(inward), projected_edge=near,
+                                    source_inward_extent=row['inward_extent'], visible_inward_extent=extent,
+                                    matches=bool(clipped and touching and extent_matches)))
+            rows.append(dict(kind='continuous_crop', entity=eid, event=crop, frames=samples))
         for crop in spec.get('crop_spans', []):
             samples = []
             names = [crop['visible_part'], *crop.get('hidden_parts', [])]

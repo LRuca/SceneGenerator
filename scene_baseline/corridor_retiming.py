@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 import torch
 
+from .continuous_crop import crop_spans, projection_costs, visible_station_costs
 from .route_corridor import sweep_controls
 from .scene import load_observations, load_scene, validate_scene
 from .spline_box import mesh_faces, section_dimensions
@@ -171,7 +172,7 @@ def update_progress(entity, progress):
     state['controls'] = ((centers - poses[:, None, :3, 3]) @ poses[:, :3, :3]).tolist()
 
 
-def refine(scene_path, interaction_report, out):
+def refine(scene_path, interaction_report, out, *, source_crops=None):
     start = time.monotonic()
     scene, _, bundle = load_scene(scene_path)
     report = read_json(interaction_report)
@@ -199,41 +200,62 @@ def refine(scene_path, interaction_report, out):
                       if entry['event']['subject'] == eid]
         strong = any(c.get('witness_strength',0) >= 2
                      for entry in raw_events for c in entry['event']['crossings'])
+        crops = (source_crops or {}).get(eid)
+        if crops is None:
+            crops = crop_spans(mask)
         span = np.linalg.norm(np.diff(np.asarray(route['points']),axis=0),axis=1).sum()
         lo = max(length/2, initial[0]-length*.35) if strong else initial[0]
         hi = min(span-length/2, initial[-1]+length*.35) if strong else initial[-1]
+        if any(crop['direction'] == 'entry' for crop in crops):
+            lo = min(lo,length/2)
+        if any(crop['direction'] == 'exit' for crop in crops):
+            hi = max(hi,span-length/2)
         grid = np.unique(np.r_[np.linspace(lo, hi, 220), initial])
         _, vertices, faces = meshes(entity, grid)
         costs = image_costs(bundle, mask & active[:, None, None], vertices, faces)
         costs += .06 * ((grid - initial[:, None]) / length) ** 2
+        crop_penalty, crop_allowed, crop_frames = projection_costs(bundle, vertices, crops)
+        costs += crop_penalty
+        crop_track_frames = visible_station_costs(bundle,vertices,entity['deformation'].get('track_keys',[]),
+                                                  set(crop_frames),costs)
         locked = costs.copy()
         protected = lock_frames(report, eid, initial, locked, grid, active)
         timing = 'no_strong_windows'
+        crop_status = 'not_observed'
         windows, sides = crossing_windows(scene,bundle,report,entity,vertices) if strong else ([],[])
-        if windows or sides:
-            choices = enforce_crossing_windows(locked.copy(), windows, sides)
-            progress = ordered_progress(choices, grid, initial, times, length, regularize_speed=True)
-            timing = 'satisfied_with_protected_frames'
-            if not np.isfinite(choices[np.arange(len(progress)),np.searchsorted(grid,progress)]).all():
-                # Keep occlusion witnesses near their original progress. The
-                # unretimed sweep is also scored against all source events.
-                choices = costs.copy()
-                choices[protected] += .8*((grid-initial[protected,None])/length)**2
-                for t in np.flatnonzero(~active):
-                    choices[t, grid!=initial[t]] = np.inf
+        if windows or sides or crop_frames:
+            relaxed = costs.copy()
+            relaxed[protected] += .8*((grid-initial[protected,None])/length)**2
+            for t in np.flatnonzero(~active):
+                relaxed[t, grid!=initial[t]] = np.inf
+            trials = [
+                (locked.copy(), True, 'satisfied_with_protected_frames'),
+                (relaxed.copy(), True, 'satisfied_with_soft_occlusion_lock'),
+            ]
+            if crop_frames:
+                trials.append((relaxed, False, 'satisfied_with_soft_crop'))
+            progress = initial
+            timing = 'infeasible_on_fixed_route'
+            for choices, hard_crop, status in trials:
                 enforce_crossing_windows(choices, windows, sides)
-                progress = ordered_progress(choices,grid,initial,times,length,regularize_speed=True)
-                timing = 'satisfied_with_soft_occlusion_lock'
-                if not np.isfinite(choices[np.arange(len(progress)),np.searchsorted(grid,progress)]).all():
-                    timing = 'infeasible_on_fixed_route'
-                    progress = initial
+                if hard_crop:
+                    choices[~crop_allowed] = np.inf
+                trial = ordered_progress(choices, grid, initial, times, length, regularize_speed=True)
+                if np.isfinite(choices[np.arange(len(trial)),np.searchsorted(grid,trial)]).all():
+                    progress, timing = trial, status
+                    break
+            if crop_frames:
+                selected = crop_allowed[crop_frames,np.searchsorted(grid,progress[crop_frames])]
+                crop_status = ('satisfied' if selected.all() else 'partially_satisfied' if selected.any() else 'unmet')
         else:
             progress = ordered_progress(locked, grid, initial, times, length)
         update_progress(entity, progress)
         diagnostics[eid] = dict(protected_frames=protected, progress_before=initial.tolist(),
                                 progress_after=progress.tolist(), mask_frames=np.flatnonzero(active).tolist(),
                                 timing=timing, strong_windows=[row[-1] for row in windows],
-                                side_witnesses=[row[-1] for row in sides])
+                                side_witnesses=[row[-1] for row in sides], crop_spans=crops,
+                                crop_status=crop_status, crop_track_frames=crop_track_frames,
+                                crop_frames_without_candidates=[t for t in crop_frames if not crop_allowed[t].any()])
     validate_scene(result, len(bundle['times_s']))
     output = new_run(out)
     write_json(output/'scene.json', result)

@@ -216,7 +216,9 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
             from scene_baseline.corridor_retiming import refine as refine_timing
             retimed_dir = (out/'shared_candidate' if local_variant else
                            out/'fit_before_visibility' if refine_boundaries else visible_dir)
-            retimed_scene = refine_timing(fitted_scene, fit_dir/'report.json', retimed_dir)
+            crops = {spec['id']: spec['continuous_crop_spans'] for spec in spatial.get('entities', [])
+                     if 'continuous_crop_spans' in spec}
+            retimed_scene = refine_timing(fitted_scene, fit_dir/'report.json', retimed_dir, source_crops=crops)
             retiming_report = retimed_dir/'report.json'
             if local_variant:
                 from shutil import copyfile
@@ -226,7 +228,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
                 common = json.loads(local_variant.read_text(encoding="utf-8"))['groups']
                 candidates = {'shared': retimed_scene, 'local': local_scene}
                 timing = json.loads(retiming_report.read_text(encoding="utf-8"))
-                if any(row.get('strong_windows') or row.get('side_witnesses')
+                if any(row.get('strong_windows') or row.get('side_witnesses') or row.get('crop_spans')
                        for row in timing['entities'].values()):
                     candidates['shared_before_retiming'] = fitted_scene
                 selected_route, scores = compare_candidates(candidates, common, spatial)

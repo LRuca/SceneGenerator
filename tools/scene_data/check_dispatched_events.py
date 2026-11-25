@@ -88,6 +88,10 @@ def check(model, compiled, plan_path, out):
                     start, end = crossing["location"]["frames"]
                     local.append(dict(stage="interaction", frame=(start+end)//2, subject=rel["subject"],
                                       object=rel["object"], part=rel["object_part"], reason="side_or_window"))
+        if event["kind"] == "continuous_crop":
+            local += [dict(stage="visibility", frame=row["frame"], subject=event["entity"],
+                           side=rel["side"], reason="continuous_crop_not_reproduced")
+                      for row in event["frames"] if not row["matches"]]
         if event["kind"] == "occludes" and rel.get("basis") == "observed":
             # Missing overlap and incorrect ordering require different repairs.
             for row in event["frames"]:

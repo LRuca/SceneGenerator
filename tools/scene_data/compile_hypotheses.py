@@ -1338,6 +1338,7 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     order_phases = [phase for phase in order_phases if phase["relations"]]
     from tools.scene_data.observation_timeline import compile_transitions, frame_observations, relation_timeline
     order_phases, occlusions = relation_timeline(order_phases, n)
+    from scene_baseline.continuous_crop import crop_spans
     observations = {}
     static_regions = dict(shape_regions)
     for plane in walls:
@@ -1349,6 +1350,9 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
         compile_transitions(item, active_masks, occlusions, static_regions)
         frames = frame_observations(eid, all_masks[eid], seen, intervals, occlusions)
         observations[eid] = frames
+        crops = crop_spans(all_masks[eid] & np.asarray(seen)[:,None,None])
+        if crops:
+            item["continuous_crop_spans"] = crops
         for key in item["keyframes"]:
             if "amodal_box" in key and frames[key["frame"]]["state"] == "visible":
                 frames[key["frame"]]["state"] = "partially_visible"
