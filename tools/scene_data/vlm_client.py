@@ -46,6 +46,12 @@ class EmptyCompletion(RuntimeError):
     pass
 
 
+class VLMRequestError(RuntimeError):
+    def __init__(self, label, attempts, status=None):
+        super().__init__(f"Venus request failed ({label}) after {attempts} attempt(s)")
+        self.status_code = status
+
+
 def backoff(attempt, wait_s=None):
     base = WAIT_S if wait_s is None else wait_s
     return min(MAX_WAIT_S, base * 2 ** attempt)
@@ -72,7 +78,7 @@ def chat(system, parts, model=MODEL, base_url=BASE_URL, timeout=180, retries=Non
             status = getattr(exc, "status_code", None)
             label = f"{type(exc).__name__}, HTTP {status}"
             if attempt == retries or not transient(exc):
-                raise RuntimeError(f"Venus request failed ({label}) after {attempt + 1} attempt(s)") from None
+                raise VLMRequestError(label, attempt + 1, status) from None
             delay = backoff(attempt, wait_s)
             print(f"[vlm_client] {label}; retry {attempt + 1}/{retries} in {delay:.0f}s", file=sys.stderr, flush=True)
             sleep(delay)

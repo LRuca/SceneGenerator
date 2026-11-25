@@ -16,10 +16,9 @@ from pathlib import Path
 
 from scene_baseline.storage import inside, new_run, read_json, reference, write_json
 from tools.scene_data.review_scene import PROMPT, build_parts, decide
-from tools.scene_data.vlm_client import BASE_URL, MODEL, chat_json, usage
+from tools.scene_data.vlm_client import BASE_URL, MODEL, VLMRequestError, chat_json, usage
 
 SCHEMA = "scene_data.eval_compare.v1"
-RETRIES = 4
 
 
 def final_round(packet):
@@ -50,15 +49,16 @@ def review_once(model, folder, args):
     if not inspected:
         return dict(decision="skip", error="no visual evidence")
     start = time.perf_counter()
-    for attempt in range(RETRIES):
-        try:
-            raw, doc = chat_json(PROMPT, parts, model=args.model, base_url=args.base_url, timeout=args.timeout)
-            break
-        except Exception as exc:  # provider or parse failure: retry, then record
-            error = f"{type(exc).__name__}: {exc}"[:300]
-            time.sleep(20 * (attempt + 1))
-    else:
-        return dict(decision="error", error=error)
+    try:
+        # The client owns transport retries and JSON resubmissions.
+        raw, doc = chat_json(PROMPT, parts, model=args.model, base_url=args.base_url, timeout=args.timeout)
+    except (VLMRequestError, ValueError, KeyError, IndexError, TypeError) as exc:
+        error = dict(decision="error", error=type(exc).__name__,
+                     status_code=getattr(exc, "status_code", None))
+        if isinstance(exc, VLMRequestError):
+            error["error"] = str(exc)
+        write_json(folder / "error.json", error)
+        return error
     write_json(folder / "response.json", raw)
     review, notes = decide(doc, packet, inspected)
     write_json(folder / "review.json", review)
@@ -68,11 +68,18 @@ def review_once(model, folder, args):
 
 def evaluate(model, folder, args):
     model = inside(model)
-    reviews = [review_once(model, folder / f"review_{i}", args) for i in range(args.repeats)]
+    reviews = []
+    for i in range(args.repeats):
+        review = review_once(model, folder / f"review_{i}", args)
+        reviews.append(review)
+        if review.get("status_code") in (400, 401, 403, 404, 413, 422):
+            break
+
     valid = [r for r in reviews if r["decision"] != "error"]
     accepted = sum(r["decision"] == "accept" for r in valid)
     return dict(model=reference(model / "agent_review_packet.json"), mask=mask_scores(model), reviews=reviews,
                 accept_rate=round(accepted / len(valid), 3) if valid else None,
+                valid_reviews=len(valid), requested_reviews=args.repeats,
                 tokens=sum(r.get("usage", {}).get("total_tokens", 0) for r in reviews))
 
 
@@ -109,6 +116,8 @@ def main():
     parser.add_argument("--base-url", default=BASE_URL)
     parser.add_argument("--timeout", default=240, type=float)
     args, rest = parser.parse_known_args()
+    if args.repeats < 1:
+        parser.error("--repeats must be positive")
     cases = parse_cases(rest)
     out = new_run(inside(args.out))
     write_json(out / "input.json", dict(schema=SCHEMA, cases={c: {k: str(v) for k, v in m.items()} for c, m in cases.items()},

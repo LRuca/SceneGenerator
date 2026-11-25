@@ -3,6 +3,8 @@ import json
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
 from pathlib import Path
 
 from tools.scene_data import eval_compare as ec
@@ -28,6 +30,16 @@ class EvalCompareTests(unittest.TestCase):
             self.assertEqual(s["per_entity"], {"a": 0.8, "b": 0.4})
             self.assertAlmostEqual(s["mean_iou"], 0.6)
             self.assertEqual(s["min_iou"], 0.4)
+
+    def test_evaluate_stops_after_permanent_request_error(self):
+        model = Path("/debug/model")
+        error = dict(decision="error", status_code=400)
+        with patch.object(ec, "inside", return_value=model), patch.object(ec, "reference"), \
+                patch.object(ec, "review_once", return_value=error) as review:
+            result = ec.evaluate(model, Path("/debug/out"), SimpleNamespace(repeats=3))
+        self.assertEqual(review.call_count, 1)
+        self.assertEqual(result["valid_reviews"], 0)
+        self.assertIsNone(result["accept_rate"])
 
     def test_parse_cases(self):
         cases = ec.parse_cases(["--case=suv", "manual=/a", "auto=/b", "--case=bmx", "auto=/c"])
