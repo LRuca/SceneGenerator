@@ -273,6 +273,11 @@ def recover(document, spatial, scene, arrays, tracks, bindings, member_specs, ex
                             continue
                         group_resolved.append(info)
                         local=dict(rel, **{side+"_part":chosen}, evidence_frames=[t],source_regions=[region])
+                        # A named part covers another named part in the verified patch.
+                        # Require both surfaces there, in addition to ordinal depth.
+                        other = "object" if side == "subject" else "subject"
+                        if chosen in verified and local.get(other+"_part") and local.get(other+"_landmark"):
+                            local["require_overlap"] = True
                         extra.append(dict(frames=[t,t],evidence=local["evidence"],relations=[local]))
                         rel["evidence_frames"]=[k for k in rel["evidence_frames"] if k!=t]
                     rel["source_regions"]=[r for r in rel.get("source_regions",[]) if r["frame"] in rel["evidence_frames"]]
