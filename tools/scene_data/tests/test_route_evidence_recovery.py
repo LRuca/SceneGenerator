@@ -15,6 +15,16 @@ def quad(x, w=.012):
 
 
 class RouteEvidenceRecovery(unittest.TestCase):
+    def test_verified_thin_member_inside_wide_occlusion_region(self):
+        thin = dict(id="thin", polygon=quad(.23, .006))
+        region = [[.18, .4], [.29, .4], [.29, .6], [.18, .6]]
+        self.assertIsNone(identify_member(region, [thin], 200, 400))
+        self.assertEqual(identify_member(region, [thin], 200, 400, {"thin"}), "thin")
+        rival = dict(id="rival", polygon=quad(.27, .006))
+        self.assertIsNone(identify_member(region, [thin, rival], 200, 400, {"thin", "rival"}))
+        short = dict(id="short", polygon=[[.22, .42], [.24, .42], [.24, .46], [.22, .46]])
+        self.assertIsNone(identify_member(region, [short], 200, 400, {"short"}))
+
     def test_complete_inventory_recovers_unbound_source_identity(self):
         tracks = {"row": {"3": [dict(id="old", polygon=quad(.3))]}}
         bindings = {"row": {"old": "post"}}

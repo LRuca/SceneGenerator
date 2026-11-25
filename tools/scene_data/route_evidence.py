@@ -202,12 +202,27 @@ def project_tracks(scene, arrays, original, bindings, specs, wanted, hints, excl
     return confirmed
 
 
-def identify_member(region, candidates, h, w):
+def identify_member(region, candidates, h, w, verified=()):
     target = polygon_mask(region, h, w)
     if not target.any():
         return None
-    overlaps = sorted(((float((target & polygon_mask(row["polygon"], h, w)).sum())/target.sum(),row["id"])
-                      for row in candidates),reverse=True)
+    height = np.flatnonzero(target.any(axis=1))
+    band = slice(height[0], height[-1] + 1)
+    area = target.sum()
+    overlaps = []
+    for row in candidates:
+        member = polygon_mask(row["polygon"], h, w)
+        intersection = target & member
+        score = intersection.sum() / area
+        if row["id"] in verified:
+            segment_area = member[band].sum()
+            # A thin member can lie inside a larger occlusion annotation.
+            # Require support over its length inside the annotation band.
+            coverage = intersection.any(axis=1).sum() / len(height)
+            if segment_area and coverage >= .7:
+                score = max(score, intersection.sum() / segment_area)
+        overlaps.append((score, row["id"]))
+    overlaps.sort(reverse=True)
     if not overlaps or overlaps[0][0] < .35:
         return None
     if len(overlaps)>1 and overlaps[0][0]-overlaps[1][0] < .15:
@@ -249,7 +264,9 @@ def recover(document, spatial, scene, arrays, tracks, bindings, member_specs, ex
                         continue
                     for region in rel.get("source_regions", []):
                         t=region["frame"]
-                        chosen=identify_member(region["polygon"],patches[eid].get(t,[]), h,w)
+                        verified = {row["member"] for row in member_specs.get(eid, {}).get("member_evidence", ())
+                                    if row["member"].startswith("verified:")}
+                        chosen = identify_member(region["polygon"], patches[eid].get(t, []), h, w, verified)
                         info=dict(entity=eid,frame=t,role=side,part=chosen)
                         if chosen is None:
                             unresolved.append(info)
