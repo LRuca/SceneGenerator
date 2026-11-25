@@ -356,11 +356,30 @@ def refine(entity, arrays, evidence, retained=()):
     # Try smaller geometry steps under the same per-member checks.
     # The optimizer only sees training frames, while this gate checks held-out
     # members and the previously anchored ends before committing a change.
-    value = result.x.copy()
-    steps = (1., .875, .75, .5, .25, .125)
+    def candidates():
+        for fraction in (1., .875, .75, .5, .25, .125, 0.):
+            scaled = result.x.copy()
+            scaled[:x_offsets] *= fraction
+            if fraction < 1. and checked_offsets:
+                offset_slice = slice(6, x_offsets)
+
+                def residual(offsets):
+                    trial = scaled.copy()
+                    trial[offset_slice] = offsets
+                    return objective(trial)
+
+                fitted = least_squares(residual, scaled[offset_slice],
+                                       bounds=(-bounds[offset_slice], bounds[offset_slice]),
+                                       loss="soft_l1", f_scale=.008, max_nfev=30)
+                adjusted = scaled.copy()
+                adjusted[offset_slice] = fitted.x
+                yield fraction, "refitted_members", adjusted
+            if fraction > 0.:
+                yield fraction, "scaled_update", scaled
+
     failures = []
-    for fraction in steps:
-        value[:x_offsets] = fraction * result.x[:x_offsets]
+    accepted = False
+    for fraction, mode, value in candidates():
         errors = discrepancy(value)
         anchors_after = measure(errors, ~new, members, names)
         after = measure(errors, test, members, names)
@@ -375,12 +394,13 @@ def refine(entity, arrays, evidence, retained=()):
         elif np.any(np.diff(matrices[:, 0, 3]) <= .18*spacing):
             reason = "member_order_conflict"
         else:
+            accepted = True
             break
-        failures.append(dict(fraction=fraction, reason=reason))
+        failures.append(dict(fraction=fraction, mode=mode, reason=reason))
     report.update(retained_before_px=anchors_before, retained_after_px=anchors_after,
-                  geometry_step_fraction=fraction, rejected_steps=failures,
+                  geometry_step_fraction=fraction, geometry_step_mode=mode, rejected_steps=failures,
                   before_px=before, after_px=after, shared_landmarks=landmarks)
-    if len(failures) == len(steps):
+    if not accepted:
         return entity, dict(report, reason=failures[0]["reason"])
     replacement = deepcopy(entity)
     root = root.copy()
