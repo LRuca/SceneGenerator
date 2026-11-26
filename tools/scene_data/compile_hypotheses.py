@@ -1442,6 +1442,9 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
             mark_human_occlusions(item, frames, h, w)
     actions = plan.get("actions", [])
     dispatch.image_tracks(actions, spatial, active_masks, observations)
+    directional = {eid for eid, category in categories.items()
+                   if (template_for(category, specs.get(eid)) or {}).get("physical_front")}
+    dispatch.facing_tracks(actions, spatial, observations, directional)
     spatial_doc = dict(schema="scene_baseline.spatial_hypotheses.v1", source_video_sha256=sha256(video),
                        entities=spatial, source_observations=observations, repeated_member_tracks=strips, **common)
     from scene_baseline.temporal_occupancy import validate as validate_spatial

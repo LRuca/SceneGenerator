@@ -16,7 +16,7 @@ STAGES = ("observation", "landmarks", "representation", "structure", "interactio
 MAX_VIEWS = 16
 PROMPT = """Select existing geometry tools for a coarse white model of these source frames.
 Return one JSON object with arrays representations, occlusions, axes, wall_regions,
-supports, part_supports, image_tracks, member_ends, finite_observations, opening_observations.
+supports, part_supports, image_tracks, facing_tracks, member_ends, finite_observations, opening_observations.
 Use only supplied entity IDs, geometry frame numbers and source images. Every row
 needs an evidence string explaining what is actually visible. Positions are [x,y]
 fractions of the full source image, not a crop. Do not use guessed hidden positions.
@@ -86,6 +86,14 @@ List the measures needed to show that part of the action. The program will
 measure the visible mask on those frames. Omit this row for a direction of
 facing, articulation, image alignment with another object, a crop or an
 occlusion transition. Use one row per action.
+
+facing_tracks: [{action, entity, evidence, samples:[{frame, facing:"front"|"side"|"rear", evidence}]}].
+Use for an action whose projected orientation concerns a recognizable rigid front, such as
+turning to expose the rear. Use only entities whose source landmarks identify a physical
+front and rear. Trace at least three supplied frames spanning the action. "front" or "rear"
+allows a clear three-quarter view where the named end and its features are clearly visible;
+choose "side" for a clear profile. Skip ambiguous, hidden or clipped ends. Explain each
+sample with the end feature directly seen, such as the headlights or the rear closure.
 
 axes: [{entity, frame, from_part, to_part, points:[[x,y],[x,y]],
         extra_landmarks:{landmark_id:[x,y]}, evidence}].
@@ -328,7 +336,7 @@ entity ID. Leave all other arrays empty."""
     raw, reply = chat_json(instruction, parts)
     write_json(out / "response.json", raw)
     proposals = {key: list_of_dicts(reply.get(key), limit) for key, limit in
-                 (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24), ("supports", 24), ("part_supports", 32), ("image_tracks", 12),
+                 (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24), ("supports", 24), ("part_supports", 32), ("image_tracks", 12), ("facing_tracks", 12),
                   ("member_ends", 32), ("finite_observations", 12), ("opening_observations", 12))}
     if requested_splines:
         from tools.scene_data.spline_refill import merge_samples
@@ -341,7 +349,7 @@ entity ID. Leave all other arrays empty."""
                 "axes": ("frame", "entity", "from_part", "to_part"),
                 "wall_regions": ("frame", "entity"), "supports": ("frame", "entity", "surface"),
                 "part_supports": ("frame", "action", "entity", "part", "surface", "surface_part"), "member_ends": ("frame", "entity", "top"),
-                "image_tracks": ("action", "entity"),
+                "image_tracks": ("action", "entity"), "facing_tracks": ("action", "entity"),
                 "finite_observations": ("action", "obstacle", "views", "stations"),
                 "opening_observations": ("action", "wall", "id")}
         for name, fields in keys.items():

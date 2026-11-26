@@ -121,6 +121,11 @@ def build_ledger(actions, phases, spatial, finite, missing):
                             event.setdefault("action_predicates", []).append(kind)
                         record(kind, "passage", dict(frames=phase["frames"], member=event["object_part"]))
         for entity in spatial:
+            for track in entity.get("facing_tracks", ()):
+                if identifier in track["action_ids"] and covers(
+                        action, entity["id"], None, track["frames"], "projection"):
+                    record("projection", "facing_track", dict(frames=[s["frame"] for s in track["samples"]],
+                                                                 measures=["source_visible_facing"]))
             for track in entity.get("image_tracks", ()):
                 if identifier in track["action_ids"] and covers(
                         action, entity["id"], None, track["frames"], "projection"):
@@ -214,7 +219,7 @@ def verify_actions(ledger, events, finite_report):
                                   for sample in row["frames"] if "matches" in sample)
             for row in rows_for_action:
                 event = row["event"]
-                if kind == "projection" and row["kind"] == "image_track":
+                if kind == "projection" and row["kind"] in ("image_track", "facing_track"):
                     checks.extend(f["matches"] for f in row["frames"])
                     checks.extend(f["matches"] for f in row["changes"])
                 elif RELATION_PREDICATES.get(row["kind"]) == kind and "relation" in item["constraints"]:

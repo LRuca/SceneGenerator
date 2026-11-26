@@ -53,6 +53,34 @@ class DispatchTests(unittest.TestCase):
         verdict = verify_actions(ledger, [dict(event, frames=samples, changes=changes)], {})
         self.assertEqual(verdict[0]["status"], "failed")
 
+    def test_facing_track_detects_a_body_that_does_not_turn(self):
+        from scipy.spatial.transform import Rotation
+        from scene_baseline.rigid_facing import review_facing_track, validate_facing_tracks
+        from tools.scene_data.action_constraints import build_ledger, verify_actions
+
+        action = dict(id="turn", subject="actor", reference=None, frames=[2,6],
+                      predicates=["projection"], required=True)
+        entity = dict(id="actor", rigid_pose=dict(front_axis="+z"))
+        samples = [dict(frame=t, facing=f, evidence="Recognizable end or side in the source.")
+                   for t,f in zip((2,4,6), ("front","side","rear"))]
+        self.dispatch.doc["facing_tracks"] = [dict(action="turn", entity="actor", samples=samples,
+                                                  evidence="The front turns into a profile and then a rear view.")]
+        visibility = {"actor":[dict(state="visible") for _ in range(8)]}
+        self.dispatch.facing_tracks([action], [entity], visibility, {"actor"})
+        track, = entity["facing_tracks"]
+        validate_facing_tracks([track], 8, np.ones(8,bool))
+        cameras = np.repeat(np.eye(4)[None],8,axis=0)
+        body = cameras.copy()
+        body[:,2,3] = 4.
+        body[[2,4,6],:3,:3] = Rotation.from_euler("y", [np.pi,np.pi/2,0.]).as_matrix()
+        shown = dict.fromkeys((2,4,6), True)
+        ledger = build_ledger([action], [], [entity], {}, {})
+        frames, changes = review_facing_track(track, body, cameras, "+z", shown)
+        audit = dict(kind="facing_track", event=track, frames=frames, changes=changes)
+        self.assertEqual(verify_actions(ledger, [audit], {})[0]["status"], "verified")
+        frames, changes = review_facing_track(track, np.repeat(body[2:3],8,axis=0), cameras, "+z", shown)
+        self.assertEqual(verify_actions(ledger, [dict(audit, frames=frames, changes=changes)], {})[0]["status"], "failed")
+
     def test_action_dispatch_can_supply_an_opening_missing_from_plan(self):
         from tools.scene_data.compile_hypotheses import opening_phases
 

@@ -7,7 +7,7 @@ resolved to the object's own left/right from geometry by the compiler.
 """
 
 VEHICLE = dict(
-    front_axis="-x", size_ratio=[1, .46, .49],
+    front_axis="-x", physical_front=True, size_ratio=[1, .46, .49],
     size_evidence="Passenger-vehicle class proportions; length follows the observed silhouette.",
     parts=[dict(id="body", center=[0, .105, 0], size=[.99, .76, .93]),
            dict(id="front_negative", center=[-.32, -.313, -.36], size=[.195, .37, .25]),
@@ -22,7 +22,7 @@ VEHICLE = dict(
     contacts={}, contact_patch=[.25, .5], grounded=True)
 
 BICYCLE_RIDER = dict(
-    front_axis="+x", size_ratio=[1, 1.05, .25],
+    front_axis="+x", physical_front=True, size_ratio=[1, 1.05, .25],
     size_evidence="Wheelbase and seated rider establish the side-on envelope of bicycle plus rider.",
     parts=[dict(id="leading_wheel_volume", center=[.33, -.34, 0], size=[.27, .28, .55]),
            dict(id="trailing_wheel_volume", center=[-.33, -.34, 0], size=[.27, .28, .55]),

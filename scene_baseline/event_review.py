@@ -347,6 +347,15 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
                 rows.append(row)
     for spec in spatial.get('entities', []):
         eid = spec['id']
+        if spec.get('facing_tracks'):
+            from .rigid_facing import review_facing_track
+            entity = entities[eid]
+            axis = spec['rigid_pose']['front_axis']
+            poses = np.asarray(entity['entity_to_world'])
+            for track in spec['facing_tracks']:
+                witnessed = {row['frame']: visible(row['frame'])[eid].sum() >= 8 for row in track['samples']}
+                samples, changes = review_facing_track(track, poses, bundle['c2w'], axis, witnessed)
+                rows.append(dict(kind='facing_track', entity=eid, event=track, frames=samples, changes=changes))
         if spec.get('image_tracks'):
             from .image_track import review_track
             for track in spec['image_tracks']:

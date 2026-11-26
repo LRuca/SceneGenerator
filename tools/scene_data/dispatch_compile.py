@@ -399,6 +399,42 @@ class Dispatch:
             accepted.add(identifier)
         self.report["image_track_actions"] = sorted(accepted)
 
+    def facing_tracks(self, actions, spatial, visibility, directional):
+        """Bind visible front/rear evidence to a source-derived rigid pose specification."""
+        from scene_baseline.rigid_facing import FACINGS
+        from tools.scene_data.action_constraints import reference_for
+
+        by_action = {a["id"]: a for a in actions if "projection" in a["predicates"]}
+        entities = {item["id"]: item for item in spatial}
+        accepted = set()
+        for row in rows(self.doc.get("facing_tracks"), 12):
+            identifier, eid = row.get("action"), row.get("entity")
+            action = by_action.get(identifier) if isinstance(identifier, str) else None
+            if (action is None or identifier in accepted or row.get("entity") != action["subject"]
+                    or eid not in directional or reference_for(action, "projection") is not None
+                    or not evidence(row)):
+                continue
+            item = entities.get(eid, {})
+            if item.get("rigid_pose", {}).get("front_axis") is None:
+                continue
+            first, last = action["frames"][0], action["frames"][-1]
+            samples = {}
+            for mark in rows(row.get("samples"), 16):
+                t, facing = mark.get("frame"), mark.get("facing")
+                if (type(t) is not int or t not in self.frames or not first <= t <= last
+                        or not isinstance(facing, str) or facing not in FACINGS or not evidence(mark)
+                        or visibility[eid][t]["state"] != "visible"):
+                    continue
+                samples[t] = dict(frame=t, facing=facing, evidence=evidence(mark))
+            frames = sorted(samples)
+            slack = max(2, round(.25 * (last - first)))
+            if len(frames) < 3 or frames[0] > first + slack or frames[-1] < last - slack:
+                continue
+            item.setdefault("facing_tracks", []).append(dict(action_ids=[identifier], evidence=evidence(row),
+                          frames=[frames[0], frames[-1]], samples=[samples[t] for t in frames]))
+            accepted.add(identifier)
+        self.report["facing_track_actions"] = sorted(accepted)
+
     def support_phases(self, humans, surfaces, masks):
         phases = []
         for row in self.doc.get("supports", []):

@@ -77,6 +77,11 @@ def validate(document, geometry, shape, entity_ids):
             if entity['kind'] != 'box':
                 raise ValueError('Rigid pose requires box occupancy')
             validate_pose(entity['rigid_pose'], spatial_visibility(entity, n))
+        if entity.get('facing_tracks'):
+            from .rigid_facing import validate_facing_tracks
+            if entity.get('rigid_pose', {}).get('front_axis') is None:
+                raise ValueError('Image-facing evidence requires a signed rigid front')
+            validate_facing_tracks(entity['facing_tracks'], n, spatial_visibility(entity, n))
         if entity.get('image_tracks'):
             from .image_track import validate_tracks
             validate_tracks(entity['image_tracks'], n, spatial_visibility(entity, n))
