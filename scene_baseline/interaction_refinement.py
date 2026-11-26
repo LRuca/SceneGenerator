@@ -109,6 +109,13 @@ def validate(document, recipe_path, source_video, geometry, entity_ids, n, passa
                         or ('subject_anchors' in rel and ('subject_anchor' in rel or len(anchors) == 1))
                         or not rel.get('subject_part') or not rel.get('object_part')):
                         raise ValueError('Support requires a local point, edge or face and named parts')
+                    if 'contact_patch' in rel:
+                        patch = np.asarray(rel['contact_patch'], float)
+                        if (patch.shape != (2,) or not np.isfinite(patch).all()
+                                or np.any((patch <= 0.) | (patch > .5))
+                                or len(anchors) != 1 or not np.allclose(anchors[0], [0., -.5, 0.])
+                                or not rel.get('source_contacts')):
+                            raise ValueError('A source contact patch requires bounded lower-face dimensions')
                     if len(anchors) == 4:
                         fixed = np.ptp(anchors, axis=0) == 0
                         if fixed.sum() != 1 or abs(anchors[0, fixed][0]) != .5 or np.any(abs(anchors) != .5):
@@ -309,6 +316,7 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
     from .joint_visibility_v20 import soft_hit
     from .ownership_evidence import clipped_observation_frames, source_owners
     from .continuous_crop import EDGES, validate_crop
+    from .contact_geometry import contact_cost, sampled_patch
     from .source_visibility_constraints import ordinal_residual
     from .temporal_occupancy import visible_spans
     from . import finite_barrier, spline_box, spline_joint, terrain
@@ -748,20 +756,26 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                     samples = rel.get('source_contacts', ())
                     visible = states[subject]['shown'] & states[obj]['shown']
                     samples = [row for row in samples if bool(visible[row['frame']])]
-                    if samples:
-                        source_contacts.append((subject, i, anchors, [row['frame'] for row in samples],
-                                                f([row['uv'] for row in samples])))
                     if subject in protected_terrain_subjects and obj in terrain_entities:
                         continue
                     part = entities[obj]['parts'][j]
                     layout_plane = (part['kind'] == 'plane' and
                                     entities[obj]['initialization'].get('representation') == 'layout_surface')
+                    patch = rel.get('contact_patch') if states[subject]['kinds'][i] == 'box' else None
+                    patch_frames = torch.zeros_like(gate)
+                    if samples:
+                        frames = [row['frame'] for row in samples]
+                        candidates = f(sampled_patch(rel['subject_anchor'], patch)) if patch else anchors
+                        if patch:
+                            patch_frames[frames] = True
+                        source_contacts.append((subject, i, candidates, frames, f([row['uv'] for row in samples]),
+                                                obj, j, layout_plane, patch is not None))
                     support_gate = gate
                     if rel.get('contact_scope') == 'evidence_frames':
                         support_gate = torch.zeros_like(gate)
                         support_gate[rel['evidence_frames']] = True
                     supports.append((subject, i, anchors, obj, j, support_gate, multi, layout_plane,
-                                     rel.get('tangent_motion') == 'follow', rel['basis']))
+                                     rel.get('tangent_motion') == 'follow', rel['basis'], patch_frames))
                 else:
                     relations.append((rel, gate))
     wall_constraints = []
@@ -1359,13 +1373,40 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 relation_loss = relation_loss + (gap.square()*active).sum()/active.sum().clamp_min(1)
         support = zero
         contact_projection = zero
-        for subject, part_id, anchor, frames, contact_uv in source_contacts:
-            points = support_anchor_points(allmat[subject][frames, part_id], anchor, states[subject].get('spline'))
-            uv = project_world_points(points[:, 0], camera[frames], K[frames], f([W, H]))
-            image_error = ((uv-contact_uv)*f([W, H])).norm(dim=-1)/min(W,H)
+        for subject, part_id, anchor, frames, contact_uv, obj, j, layout_plane, patch in source_contacts:
+            part = allmat[subject][frames, part_id]
+            points = support_anchor_points(part, anchor, states[subject].get('spline'))
+            if patch:
+                surfaces = allmat[obj][frames, j]
+                axes = surfaces[:, :3, :3]
+                delta = points - surfaces[:, None, :3, 3]
+                unit = part[:, :3, 1].norm(dim=-1)[:, None].detach().clamp_min(1e-6)
+                if j in states[obj]['terrain']:
+                    gap, overflow = terrain.surface_contact(delta @ axes, states[obj]['terrain'][j])
+                else:
+                    sizes = axes.norm(dim=1)
+                    local = delta @ (axes / sizes[:, None])
+                    normal = 2 if layout_plane else 1
+                    tangent = [i for i in (0, 1, 2) if i != normal]
+                    gap = local[..., normal] - sizes[:, normal, None] / 2
+                    overflow = (local[..., tangent].abs() - sizes[:, None, tangent] / 2).clamp_min(0).amax(-1)
+                xyz = points @ camera[frames, :3, :3].transpose(1, 2) + camera[frames, None, :3, 3]
+                pixels = xyz @ K[frames].transpose(1, 2)
+                xy = pixels[..., :2] / pixels[..., 2:].clamp_min(1e-5) + .5
+                error = (xy - contact_uv[:, None] * f([W, H])).norm(dim=-1)
+                tolerance = max(3., CONTACT_IMAGE_TOLERANCE * min(W, H))
+                score = contact_cost(gap / unit, overflow / unit, error / tolerance)
+                score = score.masked_fill(xyz[..., 2] <= 1e-5, torch.inf)
+                chosen = score.argmin(dim=1, keepdim=True)
+                image_error = error.gather(1, chosen)[:, 0] / min(W, H)
+                support = support + 3. * ((gap / unit).gather(1, chosen).square()
+                                         + (overflow / unit).gather(1, chosen).square()).mean()
+            else:
+                uv = project_world_points(points[:, 0], camera[frames], K[frames], f([W, H]))
+                image_error = ((uv-contact_uv)*f([W, H])).norm(dim=-1)/min(W,H)
             contact_projection = contact_projection + torch.nn.functional.smooth_l1_loss(
                 image_error, torch.zeros_like(image_error), beta=CONTACT_IMAGE_TOLERANCE) * CONTACT_IMAGE_TOLERANCE
-        for subject, i, anchors, obj, j, gate, multi, layout_plane, follow, basis in supports:
+        for subject, i, anchors, obj, j, gate, multi, layout_plane, follow, basis, patch_frames in supports:
             active = gate & states[subject]['shown'] & states[obj]['shown']
             if not active.any():
                 continue
@@ -1399,14 +1440,17 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                 # Occluded contacts inform placement but are weaker evidence than
                 # visible surface order and measured wheel-to-surface contact.
                 contact_weight = 3. if basis == 'observed' else 1.
-                support = support + contact_weight*((gap[:, :contact_count]/unit).square()
-                                        + (overflow[:, :contact_count]/unit).square()).mean()
+                point_frames = ~patch_frames[active]
+                contact_error = ((gap[:, :contact_count]/unit).square()
+                                 + (overflow[:, :contact_count]/unit).square())
+                support = support + contact_weight*(contact_error.mean(1)*point_frames).sum()/point_frames.sum().clamp_min(1)
                 inside = overflow[:, contact_count:] <= 1e-6*scale
                 penetration = gap[:, contact_count:].clamp_max(0)/unit
                 support = support + (penetration.square()*inside).mean()
                 continue
             contact = support_residual(world, surface)
-            support = support + contact.square().mean()
+            point_frames = ~patch_frames[active]
+            support = support + (contact.square().flatten(1).mean(1)*point_frames).sum()/point_frames.sum().clamp_min(1)
             if multi:
                 hull = support_residual(hull_vertices, surface)
                 inside = (hull[..., :2] == 0).all(-1)

@@ -190,10 +190,11 @@ def has_independent_rigid_pose(entity):
         or bool(initialization.get('spatial_lift', {}).get('rigid_pose')))
 
 
-def observed_supports(scene, groups):
+def observed_supports(scene, groups, bundle=None):
     """Collect observed, named contacts with fixed post-visibility rigid poses."""
     entities = {e['id']: e for e in scene['entities']}
     contacts = {}
+    surfaces = {}
     for group in groups:
         for phase in group['phases']:
             for rel in phase['relations']:
@@ -206,18 +207,38 @@ def observed_supports(scene, groups):
                     continue
                 part = next(part for part in subject['parts'] if part['id'] == rel['subject_part'])
                 matrix = np.asarray(part['canonical_to_entity'])
-                local = np.asarray(rel.get('subject_anchors', [rel.get('subject_anchor')]))
-                local = local @ matrix[:3, :3].T + matrix[:3, 3]
+                anchors = np.asarray(rel.get('subject_anchors', [rel.get('subject_anchor')]))
                 frame_indices = np.asarray(rel['evidence_frames'])
                 visible = np.asarray(subject['renderable']) & np.asarray(support['renderable'])
                 frame_indices = frame_indices[visible[frame_indices]]
                 if not len(frame_indices):
                     continue
                 poses = np.asarray(subject['entity_to_world'])[frame_indices]
-                world = local @ np.swapaxes(poses[:, :3, :3], 1, 2) + poses[:, None, :3, 3]
                 origin = np.asarray(support['entity_to_world'][0])
+                key = support['id'], target['id']
+                local = np.broadcast_to(anchors, (len(frame_indices), *anchors.shape)).copy()
+                if bundle is not None and rel.get('contact_patch') and part['kind'] == 'box':
+                    import torch
+                    from .event_review import surface_contact_check
+
+                    if key not in surfaces:
+                        vertices, faces = validate_mesh(target)
+                        surfaces[key] = contact_triangles(torch.from_numpy(vertices), torch.from_numpy(faces))
+                    witnesses = {row['frame']: row['uv'] for row in rel['source_contacts']}
+                    image_wh = np.asarray(bundle['depth'].shape[:0:-1])
+                    surface = dict(kind='cage', canonical_to_world=origin)
+                    for index, t in enumerate(frame_indices):
+                        if t not in witnesses:
+                            continue
+                        actor = dict(kind='box', canonical_to_world=poses[index] @ matrix)
+                        source = witnesses[t], bundle['c2w'][t], bundle['K'][t], image_wh
+                        verdict = surface_contact_check(actor, surface, anchors, triangles=surfaces[key],
+                                                        source=source, patch=rel['contact_patch'])
+                        local[index, 0] = verdict.get('selected_contact_anchor', anchors[0])
+                transform = poses @ matrix
+                world = local @ np.swapaxes(transform[:, :3, :3], 1, 2) + transform[:, None, :3, 3]
                 samples = ((world-origin[:3, 3]) @ origin[:3, :3]).reshape(-1, 3)
-                contacts.setdefault((support['id'], target['id']), []).append(samples)
+                contacts.setdefault(key, []).append(samples)
     return contacts
 
 
@@ -226,7 +247,7 @@ def refine_support_surfaces(scene_path, groups, out, *, spatial=None):
     from .storage import new_run, reference, verify, write_json
 
     scene, _, bundle = load_scene(scene_path)
-    contacts = observed_supports(scene, groups)
+    contacts = observed_supports(scene, groups, bundle)
     report = []
     for entity in scene['entities']:
         for part in entity['parts']:

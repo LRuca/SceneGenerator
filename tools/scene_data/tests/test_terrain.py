@@ -102,6 +102,23 @@ class TerrainTest(unittest.TestCase):
 
 
 class SourceContactTest(unittest.TestCase):
+    def test_observed_contact_can_use_a_finite_tangent_patch(self):
+        from scene_baseline.event_review import surface_contact_check
+        from scene_baseline.geometry import box_matrix
+
+        actor = dict(kind="box", canonical_to_world=box_matrix([0, 0, 4], [1, 1, 1]))
+        floor = dict(kind="box", canonical_to_world=box_matrix([0, -1, 4], [5, 1, 4]))
+        K = np.array([[100, 0, 99.5], [0, 100, 49.5], [0, 0, 1.]])
+        source = ([.53, .375], np.eye(4), K, np.array([200,100]))
+        center = [[0, -.5, 0]]
+        self.assertFalse(surface_contact_check(actor, floor, center, source=source)["matches"])
+        resolved = surface_contact_check(actor, floor, center, source=source, patch=[.25, .5])
+        self.assertTrue(resolved["matches"])
+        self.assertGreater(resolved["selected_contact_anchor"][0], .1)
+
+        floor["canonical_to_world"] = box_matrix([0, -1, 4], [.07, 1, 4])
+        self.assertFalse(surface_contact_check(actor, floor, center, source=source, patch=[.25, .5])["matches"])
+
     def test_contact_on_the_wrong_place_of_the_same_surface_fails(self):
         from scene_baseline.event_review import surface_contact_check
         from scene_baseline.geometry import box_matrix

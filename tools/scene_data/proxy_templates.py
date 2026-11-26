@@ -19,7 +19,7 @@ VEHICLE = dict(
                          roof_front=[-.04, .46, .4], roof_rear=[.37, .46, .4]),
     landmarks={},
     sided_contacts=dict(front_wheel="front", rear_wheel="rear"),
-    contacts={}, grounded=True)
+    contacts={}, contact_patch=[.25, .5], grounded=True)
 
 BICYCLE_RIDER = dict(
     front_axis="+x", size_ratio=[1, 1.05, .25],
@@ -37,6 +37,7 @@ BICYCLE_RIDER = dict(
     landmark_weight=dict(rider_hip=.6, helmet=.4),
     sided_contacts={},
     contacts=dict(leading_wheel="leading_wheel_volume", trailing_wheel="trailing_wheel_volume"),
+    contact_patch=[.25, .5],
     # Thin spokes and tires are often left out of the instance mask, so hub
     # points are accepted a little further outside the mask box.
     mask_pad=dict(leading_hub=.5, trailing_hub=.5),

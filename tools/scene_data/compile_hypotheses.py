@@ -1122,6 +1122,8 @@ def relations_for(entity, category, rows, signs, shown, surfaces, n_geometry, ke
             points = [dict(frame=t, uv=witnesses[t]) for t in frames if witnesses[t] is not None]
             if points:
                 rel["source_contacts"] = points
+                if template.get("contact_patch"):
+                    rel["contact_patch"] = template["contact_patch"]
             result.append(rel)
         return result
 

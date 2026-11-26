@@ -8,6 +8,7 @@ import numpy as np
 import torch
 from scipy.optimize import least_squares
 
+from .contact_geometry import contact_cost, sampled_patch
 from .event_review import surface_contact_check
 from .geometry import render_parts, scene_parts
 from .terrain import contact_triangles, has_independent_rigid_pose, surface_contact, validate_mesh
@@ -68,7 +69,8 @@ def refine_terrain_poses(scene, bundle, groups, spatial, masks):
                 for row in rel['source_contacts']:
                     t = row['frame']
                     if actor['renderable'][t] and support['renderable'][t]:
-                        samples[actor['id']][t].append((part, np.asarray(anchors), surfaces[key], row['uv']))
+                        samples[actor['id']][t].append((part, np.asarray(anchors), surfaces[key], row['uv'],
+                                                        rel.get('contact_patch')))
     return [_refine_actor(scene, entities[eid], bundle, by_frame, specs[eid], masks[eid])
             for eid, by_frame in samples.items()]
 
@@ -89,11 +91,12 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask):
     by_frame = {}
     for t, rows in contacts.items():
         values = []
-        for part, anchors, (surface, triangles), uv in rows:
+        for part, anchors, (surface, triangles), uv, patch in rows:
             matrix = pose[t] @ np.asarray(part['canonical_to_entity'])
-            points = anchors @ matrix[:3, :3].T + matrix[:3, 3]
+            candidates = sampled_patch(anchors[0], patch) if patch and part['kind'] == 'box' else anchors
+            points = candidates @ matrix[:3, :3].T + matrix[:3, 3]
             unit = np.linalg.norm(matrix[:3, 1])
-            values.append((part['kind'], matrix, anchors, surface, triangles, uv, points, unit))
+            values.append((part['kind'], matrix, anchors, surface, triangles, uv, patch, points, unit))
         by_frame[t] = values
         limits[t] = .5 * np.median([row[-1] for row in values])
 
@@ -107,14 +110,20 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask):
             errors = [shift / limits[t] * .35]
             if t in source_points:
                 errors.append(landmark_error(t, shift).ravel() / image_tolerance)
-            for _, _, _, surface, triangles, uv, points, unit in rows:
+            for _, _, _, surface, triangles, uv, patch, points, unit in rows:
                 xyz = points + shift
                 support = surface['canonical_to_world']
                 local = (xyz - support[:3, 3]) @ support[:3, :3]
                 gap, overflow = surface_contact(torch.from_numpy(local), triangles)
-                pixel = project(xyz[:1], camera[t], intrinsics[t])[0]
-                errors.extend([gap.numpy() / (.08 * unit), overflow.numpy() / (.03 * unit),
-                               (pixel - uv * image_wh) / image_tolerance])
+                pixels = project(xyz, camera[t], intrinsics[t])
+                pixel_error = (pixels - uv * image_wh) / image_tolerance
+                gaps, outside = gap.numpy() / unit, overflow.numpy() / unit
+                if patch and len(points) > 1:
+                    z = (xyz - camera[t, :3, 3]) @ camera[t, :3, 2]
+                    distance = np.where(z > 1e-5, np.linalg.norm(pixel_error, axis=1), np.inf)
+                    index = np.argmin(contact_cost(gaps, outside, distance))
+                    gaps, outside, pixel_error = gaps[index:index+1], outside[index:index+1], pixel_error[index:index+1]
+                errors.extend([gaps / .08, outside / .03, pixel_error[0]])
             return np.concatenate(errors)
 
         fit = least_squares(residual, displacement[t], bounds=(-limits[t], limits[t]),
@@ -137,12 +146,12 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask):
     def contact_results(delta):
         report = []
         for t, rows in by_frame.items():
-            for kind, matrix, anchors, surface, triangles, uv, _, _ in rows:
+            for kind, matrix, anchors, surface, triangles, uv, patch, _, _ in rows:
                 moved = matrix.copy()
                 moved[:3, 3] += delta[t]
                 report.append(surface_contact_check(
                     dict(kind=kind, canonical_to_world=moved), surface, anchors,
-                    triangles=triangles, source=(uv, camera[t], intrinsics[t], image_wh)))
+                    triangles=triangles, source=(uv, camera[t], intrinsics[t], image_wh), patch=patch))
         return report
 
     active = np.any([np.linalg.norm(window, axis=1) > 1e-9 for window in windows.values()], axis=0)

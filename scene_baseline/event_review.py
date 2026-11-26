@@ -32,9 +32,14 @@ def visible_box_match(mask, source_box):
     return bool(np.all(abs(np.array([lo,hi])-source) <= tolerance))
 
 
-def surface_contact_check(actor, surface, anchors, *, layout_plane=False, spline=False, triangles=None, source=None):
+def surface_contact_check(actor, surface, anchors, *, layout_plane=False, spline=False, triangles=None,
+                          source=None, patch=None):
     """Audit the same physical anchor and finite surface used during fitting."""
     anchors = np.asarray(anchors)
+    search = patch is not None and source is not None and actor['kind'] == 'box' and len(anchors) == 1
+    if search:
+        from .contact_geometry import sampled_patch
+        anchors = sampled_patch(anchors[0], patch)
     if actor['kind'] == 'cage' and spline:
         rings = np.asarray(actor['vertices']).reshape(-1,4,3)
         indices = np.rint((anchors[:,0]+.5)*(len(rings)-1)).astype(int)
@@ -66,22 +71,33 @@ def surface_contact_check(actor, surface, anchors, *, layout_plane=False, spline
         overflow = np.maximum(abs(local[:,tangent])-sizes[tangent]/2,0).max(1)
     else:
         return dict(matches=False, reason='unsupported_contact_surface')
-    gap, overflow = gap/unit, overflow/unit
-    result = dict(matches=bool(np.all(abs(gap)<=.08) and np.all(overflow<=.03)),
-                  normal_gap_relative=gap.tolist(), surface_overflow_relative=overflow.tolist())
+    gap, overflow = gap / unit, overflow / unit
+    result = {}
+    distance = None
+    tolerance = None
     if source is not None:
         uv, camera, intrinsics, image_wh = source
-        xyz = (points[0]-camera[:3, 3]) @ camera[:3, :3]
-        projected = intrinsics @ xyz
-        if xyz[2] <= 1e-5:
-            result.update(matches=False, reason='contact_behind_camera')
-        else:
-            pixel = projected[:2]/projected[2]+.5
-            distance = float(np.linalg.norm(pixel-uv*image_wh))
-            tolerance = max(3., CONTACT_IMAGE_TOLERANCE*min(image_wh))
+        xyz = (points - camera[:3, 3]) @ camera[:3, :3]
+        pixels = xyz @ intrinsics.T
+        pixel = pixels[:, :2] / np.maximum(pixels[:, 2:], 1e-5) + .5
+        distances = np.linalg.norm(pixel - uv * image_wh, axis=1)
+        distances[xyz[:, 2] <= 1e-5] = np.inf
+        tolerance = max(3., CONTACT_IMAGE_TOLERANCE * min(image_wh))
+        index = 0
+        if search:
+            from .contact_geometry import contact_cost
+            index = int(np.argmin(contact_cost(gap, overflow, distances / tolerance)))
+            result['selected_contact_anchor'] = anchors[index].tolist()
+            gap, overflow = gap[index:index+1], overflow[index:index+1]
+        if np.isfinite(distances[index]):
+            distance = float(distances[index])
             result.update(source_contact_error_px=distance, source_contact_tolerance_px=tolerance,
-                          projected_contact_uv=(pixel/image_wh).tolist(), source_contact_uv=uv)
-            result['matches'] = bool(result['matches'] and distance <= tolerance)
+                          projected_contact_uv=(pixel[index] / image_wh).tolist(), source_contact_uv=uv)
+        else:
+            result['reason'] = 'contact_behind_camera'
+    physical = np.all(abs(gap) <= .08) and np.all(overflow <= .03)
+    result.update(matches=bool(physical and (source is None or distance is not None and distance <= tolerance)),
+                  normal_gap_relative=gap.tolist(), surface_overflow_relative=overflow.tolist())
     return result
 
 
@@ -312,7 +328,7 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
                         source = (source_contacts[t], bundle['c2w'][t], bundle['K'][t], np.array([w,h])) if t in source_contacts else None
                         samples.append(dict(frame=t, **surface_contact_check(
                             a[0], b[0], anchors, layout_plane=layout_plane, spline=spline, triangles=triangles,
-                            source=source)))
+                            source=source, patch=relation.get('contact_patch'))))
                     rows.append(dict(kind=kind,event=relation,frames=samples))
                     continue
                 if kind not in ('occludes', 'in_front_of', 'above'):
