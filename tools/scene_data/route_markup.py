@@ -1,5 +1,7 @@
 """Request source-linked edits to a rendered route and replay admissible candidates."""
 import argparse
+from collections import defaultdict
+from copy import deepcopy
 import sys
 from pathlib import Path
 
@@ -138,7 +140,7 @@ def select_targets(scene, bundle, candidates, budget=6):
     return [target], evidence
 
 
-def query(model, out):
+def query(model, out, feedback=None):
     context_path, _, path, audit = review_inputs(model)
     scene, _, bundle = load_scene(path)
     actions = model/'action_coverage.json'
@@ -183,9 +185,22 @@ def query(model, out):
     request = dict(schema='scene_data.route_markup.v1', scene=reference(path), context=reference(context_path),
                    geometry=scene['geometry_manifest'], views=views, previews=previews, targets=targets, evidence=evidence,
                    route_plane=np.asarray(manifest['view_maps']['top']['basis']).T.tolist())
-    write_json(out/'request.json', request)
     instructions = dict(targets=targets, evidence=evidence,
                         canvases=[dict(id=k, kind=v['kind'], frame=v['frame'], size=v['size']) for k,v in views.items()])
+    if feedback:
+        previous = read_json(feedback)
+        if previous.get('baseline') != request['scene']:
+            raise ValueError('Markup feedback belongs to a different baseline')
+        request['feedback'] = reference(feedback)
+        first_request = read_json(verify(previous['request']))
+        witnesses = {row['id']: row for row in first_request['evidence']}
+        instructions['prior_geometry_trials'] = [
+            {k: trial[k] for k in ('scope', 'lost_checks', 'gained_checks', 'new_or_worse_penetrations',
+                                  'penetration_conflicts', 'rejected_geometry', 'accepted') if k in trial}
+            for trial in previous['trials'][:8]]
+        instructions['prior_points'] = [dict(point, witness=witnesses[point['evidence_id']])
+                                         for point in previous['accepted_marks']]
+    write_json(out/'request.json', request)
     parts = [text_part(instructions)]
     for preview in previews:
         t = preview['frame']
@@ -195,7 +210,12 @@ def query(model, out):
             key = f'{name}_{t:04d}'
             parts.extend([text_part(key), image_part(verify(views[key]['image']))])
     try:
-        raw, reply = chat_json(PROMPT, parts)
+        feedback_prompt = (
+            " A prior geometric trial was rejected. Use the recorded failure and the original frames. "
+            "Change or withdraw points that introduce penetration or lose an existing witness. "
+            "Prefer one well-supported time window to an edit of the whole path."
+        )
+        raw, reply = chat_json(PROMPT + (feedback_prompt if feedback else ''), parts)
     except (VLMRequestError, ValueError) as exc:
         write_json(out/'report.json', dict(status='markup_request_failed', reason=type(exc).__name__))
         return
@@ -233,14 +253,33 @@ def compare(before, after, spatial, finite, actors):
     worse_iou = {eid for eid, iou in before['source_occupancy_iou'].items()
                  if after['source_occupancy_iou'].get(eid, 0.) < iou - (.012 if eid in actors else .003)}
     improved_clearance = sum(p_after.values()) < sum(p_before.values()) - .02
+    conflict_details = [dict(event_index=key[0], kind=new[key[0]]['kind'],
+                             subject=new[key[0]]['event'].get('subject'),
+                             obstacle=new[key[0]]['event'].get('object'),
+                             member=new[key[0]]['event'].get('object_part'), scope=list(key[1:]))
+                        for key in conflicts]
     result = dict(lost_checks=sorted(lost), gained_checks=sorted(added), lost_actions=sorted(actions_before-actions_after),
                   gained_actions=sorted(actions_after-actions_before), new_or_worse_penetrations=len(conflicts),
+                  penetration_conflicts=conflict_details,
                   baseline_iou=before['source_occupancy_iou'], candidate_iou=after['source_occupancy_iou'],
                   penetration_delta=sum(p_after.values())-sum(p_before.values()))
     result['accepted'] = (not lost and not result['lost_actions'] and not conflicts and not worse_iou
                           and p_before.keys() <= p_after.keys() and
                           bool(added or result['gained_actions'] or improved_clearance))
     return result
+
+
+def candidate_windows(annotations):
+    # Try the drawing together, then avoid coupling independent landmarks and time windows.
+    yield 'all', annotations, 1., 2
+    yield 'all', annotations, .5, 2
+    yield 'all', annotations, 1., 0
+    windows = defaultdict(list)
+    for row in annotations:
+        windows[row['entity'], row['evidence_id']].append(row)
+    if len(windows) > 1:
+        for (_, evidence), rows in list(windows.items())[:5]:
+            yield evidence, rows, 1., 1
 
 
 def solve(model, response_path, out):
@@ -268,33 +307,32 @@ def solve(model, response_path, out):
     baseline_file = out/'baseline_events.json'
     review(path, groups, spatial, baseline_file, measure_occupancy=True)
     baseline = read_json(baseline_file)
-    actors = {a['entity'] for a in annotations}
     chosen = None
-    for index, (weight, pad) in enumerate(((1., 2), (.5, 2), (1., 0))):
-        from copy import deepcopy
+    for index, (scope, window, weight, pad) in enumerate(candidate_windows(annotations)):
+        actors = {a['entity'] for a in window}
         candidate = deepcopy(scene)
         trial = new_run(out/f'candidate_{index}')
         try:
             for i, entity in enumerate(candidate['entities']):
                 if entity['id'] in actors:
-                    points = [a for a in annotations if a['entity'] == entity['id']]
+                    points = [a for a in window if a['entity'] == entity['id']]
                     candidate['entities'][i] = fit_entity(entity, points, request, bundle, weight, pad)
             validate_scene(candidate, len(bundle['times_s']))
         except ValueError as exc:
-            result['trials'].append(dict(weight=weight, pad=pad, rejected_geometry=str(exc)))
+            result['trials'].append(dict(scope=scope, weight=weight, pad=pad, rejected_geometry=str(exc)))
             continue
         target = trial/'scene.json'
         write_json(target, candidate)
         events = trial/'events.json'
         review(target, groups, spatial, events, measure_occupancy=True)
         measured = compare(baseline, read_json(events), spatial, finite, actors)
-        result['trials'].append(dict(weight=weight, pad=pad, scene=reference(target), audit=reference(events), **measured))
+        result['trials'].append(dict(scope=scope, weight=weight, pad=pad, scene=reference(target), audit=reference(events), **measured))
         score = (len(measured['gained_actions']), len(measured['gained_checks']), -measured['penetration_delta'])
         if measured['accepted'] and (chosen is None or score > chosen[0]):
-            chosen = score, reference(target), reference(events)
+            chosen = score, reference(target), reference(events), scope
     result['status'] = 'retained_baseline'
     if chosen:
-        result.update(status='adopted', scene=chosen[1], audit=chosen[2])
+        result.update(status='adopted', scene=chosen[1], audit=chosen[2], selected_scope=chosen[3])
     write_json(out/'report.json', result)
 
 
@@ -388,9 +426,10 @@ def main():
     parser.add_argument('--model', required=True, type=Path)
     parser.add_argument('--out', required=True, type=Path)
     parser.add_argument('--input', type=Path)
+    parser.add_argument('--feedback', type=Path)
     args = parser.parse_args()
     if args.stage == 'query':
-        query(inside(args.model), inside(args.out))
+        query(inside(args.model), inside(args.out), inside(args.feedback) if args.feedback else None)
     elif args.input is None:
         parser.error('This stage needs --input')
     elif args.stage == 'solve':

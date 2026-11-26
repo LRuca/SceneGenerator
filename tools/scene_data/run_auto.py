@@ -150,26 +150,35 @@ def try_route_markup(auto, r, model):
     if not (model/'geometry_review_context.json').is_file():
         return model, None
     stage = f"route_markup_r{r}"
-    request = auto.out / stage
-    trial = auto.out / f"{stage}_fit"
     candidate = auto.out / f"model_r{r}_route_markup"
+    command = [sys.executable, "-m", "tools.scene_data.route_markup"]
+    feedback = None
+    passes = []
     try:
-        auto.module(stage, "route_markup", "query", "--model", model, "--out", request)
-        report = auto.count(stage, request/"report.json")
-        if report["status"] != "proposed":
-            return model, dict(status=report["status"], report=reference(request/"report.json"))
-        command = [sys.executable, "-m", "tools.scene_data.route_markup"]
-        auto.run(f"{stage}_fit", [*command, "solve", "--model", model, "--input",
-                                  verify(report["marks"]), "--out", trial])
-        selected = read_json(trial/"report.json")
-        summary = dict(status=selected["status"], report=reference(trial/"report.json"))
-        if selected["status"] != "adopted":
-            return model, summary
-        auto.run(f"{stage}_render", [*command, "publish", "--model", model, "--input",
-                                     trial/"report.json", "--out", candidate])
-        return candidate, summary
+        for suffix in ("", "_feedback"):
+            step = stage + suffix
+            request = auto.out / step
+            trial = auto.out / f"{step}_fit"
+            args = ["--feedback", feedback] if feedback else []
+            auto.module(step, "route_markup", "query", "--model", model, "--out", request, *args)
+            report = auto.count(step, request/"report.json")
+            if report["status"] != "proposed":
+                passes.append(dict(status=report["status"], report=reference(request/"report.json")))
+                break
+            auto.run(f"{step}_fit", [*command, "solve", "--model", model, "--input",
+                                     verify(report["marks"]), "--out", trial])
+            feedback = trial/"report.json"
+            selected = read_json(feedback)
+            passes.append(dict(status=selected["status"], report=reference(feedback)))
+            if selected["status"] == "adopted":
+                auto.run(f"{step}_render", [*command, "publish", "--model", model, "--input",
+                                            feedback, "--out", candidate])
+                return candidate, dict(status="adopted", attempts=passes)
+            if not selected["trials"]:
+                break
+        return model, dict(status=passes[-1]["status"], attempts=passes)
     except RuntimeError as exc:
-        return model, dict(status="candidate_stage_failed", reason=str(exc))
+        return model, dict(status="candidate_stage_failed", attempts=passes, reason=str(exc))
 
 
 def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, parent=None, reuse_annotations=None):
