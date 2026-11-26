@@ -133,28 +133,33 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask, tracks):
         displacement[t] = fit.x / max(1., np.linalg.norm(fit.x) / limits[t])
 
     # Each evidence frame has its own correction and shared, visible neighbors.
-    windows = {}
     shown = np.asarray(actor['renderable'], bool)
-    for t in sorted(by_frame):
+
+    def time_window(t, shift):
         window = np.zeros_like(displacement)
-        window[t] = displacement[t]
+        window[t] = shift
         for neighbor in (t - 1, t + 1):
             if 0 <= neighbor < n and shown[neighbor] and neighbor not in contacts:
                 touching = sum(i in contacts for i in (neighbor - 1, neighbor + 1))
-                window[neighbor] = displacement[t] / (touching + 1)
-        windows[t] = window
+                window[neighbor] = shift / (touching + 1)
+        return window
+
+    windows = {t: time_window(t, displacement[t]) for t in sorted(by_frame)}
     corrected = np.sum(list(windows.values()), axis=0)
 
-    def contact_results(delta):
+    @lru_cache(maxsize=256)
+    def frame_contacts(t, shift):
         report = []
-        for t, rows in by_frame.items():
-            for kind, matrix, anchors, surface, triangles, uv, patch, _, _ in rows:
-                moved = matrix.copy()
-                moved[:3, 3] += delta[t]
-                report.append(surface_contact_check(
-                    dict(kind=kind, canonical_to_world=moved), surface, anchors,
-                    triangles=triangles, source=(uv, camera[t], intrinsics[t], image_wh), patch=patch))
+        for kind, matrix, anchors, surface, triangles, uv, patch, _, _ in by_frame[t]:
+            moved = matrix.copy()
+            moved[:3, 3] += shift
+            report.append(surface_contact_check(
+                dict(kind=kind, canonical_to_world=moved), surface, anchors,
+                triangles=triangles, source=(uv, camera[t], intrinsics[t], image_wh), patch=patch))
         return report
+
+    def contact_results(delta):
+        return [row for t in by_frame for row in frame_contacts(t, tuple(delta[t]))]
 
     active = np.any([np.linalg.norm(window, axis=1) > 1e-9 for window in windows.values()], axis=0)
     frames = np.flatnonzero(active)
@@ -257,20 +262,38 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask, tracks):
         if (report['preserved'] and report['matching_contacts'] > baseline_matches.sum()
                 and rank(report) > rank(best)):
             delta, best = candidate, report
-            chosen_windows = dict.fromkeys(windows, fraction)
+            chosen_windows = dict.fromkeys(windows, ('unconstrained', fraction))
 
     # Try each time window independently when the full correction fails the source checks.
     local_delta, local_best, local_windows = baseline, assess(baseline), {}
-    for frame, window in windows.items():
-        decision = None
-        for fraction in fractions:
-            candidate = local_delta + fraction * window
+    def choose_window(window, scales, current, count):
+        best_trial = None
+        for fraction in scales:
+            candidate = current + fraction * window
             report = assess(candidate)
-            if (report['preserved'] and report['matching_contacts'] > local_best['matching_contacts']
-                    and (decision is None or rank(report) > rank(decision[2]))):
-                decision = fraction, candidate, report
+            if (report['preserved'] and report['matching_contacts'] > count
+                    and (best_trial is None or rank(report) > rank(best_trial[2]))):
+                best_trial = fraction, candidate, report
+        return best_trial
+
+    for frame, window in windows.items():
+        count = local_best['matching_contacts']
+        direction = 'unconstrained'
+        decision = choose_window(window, fractions, local_delta, count)
+        if decision is None and not all(row['matches'] for row in frame_contacts(frame, tuple(local_delta[frame]))):
+            # A normal-only correction can close a gap without shifting along the road.
+            normal = np.mean([row[3]['canonical_to_world'][:3, 2] for row in by_frame[frame]], axis=0)
+            length = np.linalg.norm(normal)
+            if length > 1e-9:
+                normal /= length
+                shift = normal * (displacement[frame] @ normal)
+                magnitude = np.linalg.norm(shift)
+                scales = [scale for scale in (.5, 1., 1.5, 2.) if 1e-9 < scale * magnitude <= limits[frame]]
+                direction = 'support_normal'
+                decision = choose_window(time_window(frame, shift), scales, local_delta, count)
         if decision:
-            local_windows[frame], local_delta, local_best = decision
+            fraction, local_delta, local_best = decision
+            local_windows[frame] = direction, fraction
     if rank(local_best) > rank(best):
         delta, best, chosen_windows = local_delta, local_best, local_windows
     if chosen_windows:
@@ -280,5 +303,6 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask, tracks):
     return dict(entity=actor['id'], status='adjusted' if chosen_windows else 'protected',
                 contact_count=len(first), baseline_matching_contacts=int(baseline_matches.sum()),
                 matching_contacts=best['matching_contacts'], trials=trials,
-                chosen_windows=[dict(frame=frame, fraction=fraction) for frame, fraction in chosen_windows.items()],
+                chosen_windows=[dict(frame=frame, direction=direction, fraction=fraction)
+                                for frame, (direction, fraction) in chosen_windows.items()],
                 selected=best)
