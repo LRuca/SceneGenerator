@@ -1,6 +1,7 @@
 """Evaluate independently witnessed route events on the actual rendered scene."""
 from collections import defaultdict
 
+from scene_baseline.source_visibility_constraints import source_occlusion_counts
 from scene_baseline.storage import read_json, reference
 
 
@@ -14,9 +15,8 @@ def assessment(events):
             for frame in row["frames"]:
                 key = tuple(event.get(name) for name in ("subject","object","subject_part","object_part",
                                                          "subject_landmark","object_landmark"))
-                named_local[(*key,frame["frame"])] = (
-                    frame.get("source_region_overlap",0) > 0
-                    and frame.get("source_region_subject_in_front",0) * 2 >= frame["source_region_overlap"])
+                overlap, front = source_occlusion_counts(frame)
+                named_local[(*key, frame["frame"])] = overlap > 0 and front * 2 >= overlap
     for row in events:
         event = row["event"]
         if row["kind"] == "passage" and any(c["location"].get("witness_strength") for c in row["crossings"]):
@@ -62,7 +62,8 @@ def assessment(events):
                                      reason="continuous_crop_not_reproduced"))
         if row["kind"] == "occludes" and event.get("enforce_local_order"):
             for frame in row["frames"]:
-                if frame.get("source_region_overlap", 0) == 0 or not frame.get("source_region_subject_in_front", 0):
+                overlap, front = source_occlusion_counts(frame)
+                if not overlap or front * 2 < overlap:
                     local.append(dict(entity=event["subject"], obstacle=event["object"], frame=frame["frame"]))
     for entries in timing.values():
         entries.sort(key=lambda row: row[0])

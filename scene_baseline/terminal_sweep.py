@@ -11,6 +11,7 @@ from .geometry import render_parts, scene_parts
 from .passage_events import swept_segment_depth
 from .route_corridor import evaluate_sweep
 from .scene import load_observations, load_scene, validate_scene
+from .source_visibility_constraints import source_occlusion_counts
 from .spline_box import mesh_faces, section_dimensions, terminal_length
 from .spline_joint import sampling_basis, swept_vertices
 from .storage import new_run, read_json, reference, verify, write_json
@@ -232,9 +233,10 @@ def observed_success(events):
         if row['kind'] == 'continuous_crop':
             successes.update((index, f['frame']) for f in row['frames'] if f['matches'])
         if row['kind'] == 'occludes' and event.get('enforce_local_order'):
-            successes.update((index, f['frame']) for f in row['frames']
-                             if f.get('source_region_overlap', 0) and f['source_region_subject_in_front']*2 >
-                             f['source_region_overlap'])
+            for frame in row['frames']:
+                overlap, front = source_occlusion_counts(frame)
+                if overlap and front * 2 >= overlap:
+                    successes.add((index, frame['frame']))
     return successes
 
 

@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from scene_baseline.scene import load_scene
+from scene_baseline.source_visibility_constraints import source_occlusion_counts
 from scene_baseline.storage import inside, read_json, reference, verify, write_json
 from tools.scene_data.proxy_templates import landmark_local
 
@@ -97,12 +98,12 @@ def check(model, compiled, plan_path, out):
             for row in event["frames"]:
                 if row["frame"] not in rel.get("evidence_frames", ()):
                     continue
-                overlap = row.get("source_region_overlap", row.get("projected_overlap", 0))
-                front = row.get("source_region_subject_in_front", row.get("subject_in_front", 0))
-                stage = "structure" if not overlap else "interaction" if not front else None
+                overlap, front = source_occlusion_counts(row)
+                stage = "structure" if not overlap else "interaction" if front * 2 < overlap else None
                 if stage:
                     local.append(dict(stage=stage, frame=row["frame"], subject=rel["subject"], object=rel["object"],
-                                      part=rel.get("subject_part"), projected_overlap=overlap, in_front=front))
+                                      part=rel.get("subject_part"), projected_overlap=overlap, visible_front=front,
+                                      occluders=row.get("source_region_occluders", {})))
     packet = read_json(model / "agent_review_packet.json")
     frame_count = read_json(verify(packet["evidence"]["geometry_manifest"]))["frames"]
     write_json(out, dict(schema="scene_data.dispatched_event_review.v1",

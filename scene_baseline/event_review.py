@@ -154,10 +154,13 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
 
 
     @lru_cache(maxsize=32)
+    def rendered(t):
+        return render_parts(parts(t), K[t], bundle['c2w'][t], *shape)
+
+    @lru_cache(maxsize=32)
     def visible(t):
-        all_parts = parts(t)
-        _, labels = render_parts(all_parts, K[t], bundle['c2w'][t], *shape)
-        return {eid: np.isin(labels, [i for i, part in enumerate(all_parts)
+        _, labels = rendered(t)
+        return {eid: np.isin(labels, [i for i, part in enumerate(parts(t))
                                       if part['entity_id'] == eid]) for eid in entities}
 
     def crossing(window, event):
@@ -300,8 +303,20 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
                        for item in relation.get('source_regions', []) if item['frame'] == t]
             if regions:
                 region = np.logical_or.reduce(regions)
+                pair_front = overlap & (z < z_other) & region
+                front_depth, owner = rendered(t)
+                shown = (pair_front & visible(t)[relation['subject']]
+                         & (z <= front_depth + 1e-6 * np.maximum(1., front_depth)))
+                labels, counts = np.unique(owner[pair_front & ~shown], return_counts=True)
+                blockers = {}
+                for index, count in zip(labels, counts):
+                    if index >= 0:
+                        entity = parts(t)[index]['entity_id']
+                        blockers[entity] = blockers.get(entity, 0) + int(count)
                 result.update(source_region_overlap=int((overlap & region).sum()),
-                              source_region_subject_in_front=int((overlap & (z < z_other) & region).sum()))
+                              source_region_subject_in_front=int(pair_front.sum()),
+                              source_region_subject_visible=int(shown.sum()),
+                              source_region_occluders=blockers)
             if relation['kind'] in ('in_front_of', 'above', 'occludes'):
                 result['max_bound_overlap'] = max((box_overlap(bound(x), bound(y))
                                                    for x in a for y in b), default=0.)

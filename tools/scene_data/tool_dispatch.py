@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 
 from scene_baseline.contracts import load_bundle
+from scene_baseline.source_visibility_constraints import source_occlusion_counts
 from scene_baseline.storage import inside, new_run, read_json, reference, verify, write_json
 from tools.scene_data.plan_scene import jpeg
 from tools.scene_data.vlm_client import chat_json, image_part, text_part, usage
@@ -184,10 +185,10 @@ def diagnostics(model):
         for row in item["frames"]:
             if row["frame"] not in event.get("evidence_frames", ()):
                 continue
-            overlap = row.get("source_region_overlap", row.get("projected_overlap", 0))
-            front = row.get("source_region_subject_in_front", row.get("subject_in_front", 0))
-            if not overlap or not front:
-                frames.append(dict(frame=row["frame"], overlap=overlap, front=front))
+            overlap, front = source_occlusion_counts(row)
+            if not overlap or front * 2 < overlap:
+                frames.append(dict(frame=row["frame"], overlap=overlap, front=front,
+                                   occluders=row.get("source_region_occluders", {})))
         if frames:
             findings.append(dict(front=event["subject"], back=event["object"],
                                  front_part=event.get("subject_part"), back_part=event.get("object_part"),

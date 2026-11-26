@@ -1,6 +1,7 @@
 """Track source actions through compilation and final geometry checks."""
 from copy import deepcopy
 
+from scene_baseline.source_visibility_constraints import source_occlusion_counts
 from tools.scene_data.dispatch_compile import evidence, rows
 
 
@@ -231,8 +232,7 @@ def verify_actions(ledger, events, finite_report):
                         for f in row["frames"]:
                             if f["frame"] not in relevant:
                                 continue
-                            overlap = f.get("source_region_overlap", f.get("projected_overlap", 0))
-                            front = f.get("source_region_subject_in_front", f.get("subject_in_front", 0))
+                            overlap, front = source_occlusion_counts(f)
                             checks.append(overlap > 0 and front * 2 >= overlap)
                     elif kind == "contact":
                         checks.extend(f["matches"] for f in row["frames"] if f["frame"] in relevant)

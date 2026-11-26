@@ -122,3 +122,10 @@ def report(rows):
     return dict(passed=all(r['passed'] for r in result),rows=result,width=WIDTH,minimum_evidence_pixels=MIN_PIXELS,
                 max_fraction=MAX_FRACTION,known_rows=sum(r['known'] for r in result),
                 method='Hard current forward labels and detached source-positive evidence; straight-through soft visibility gradients; independent final renderer remains required.')
+
+
+def source_occlusion_counts(frame):
+    """Read the witnessed pair overlap and visible first-hit ownership."""
+    overlap = frame.get('source_region_overlap', frame.get('projected_overlap', 0))
+    pair_front = frame.get('source_region_subject_in_front', frame.get('subject_in_front', 0))
+    return overlap, frame.get('source_region_subject_visible', pair_front)

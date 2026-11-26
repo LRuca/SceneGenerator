@@ -83,6 +83,8 @@ class ActionConstraintTests(unittest.TestCase):
                       source_region_subject_in_front=8 if t == 4 else 0) for t in [2, 4, 6]])
         checked = verify_actions(ledger, [report], {})[0]["coverage"]["depth_order"]
         self.assertEqual((checked["status"], checked["checks"]), ("verified", 1))
+        blocked = dict(report, frames=[dict(f, source_region_subject_visible=0) for f in report["frames"]])
+        self.assertEqual(verify_actions(ledger, [blocked], {})[0]["status"], "failed")
 
         wrong = dict(relation, object="different_actor")
         stale_report = dict(report, event=wrong)

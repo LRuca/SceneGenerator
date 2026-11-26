@@ -3,6 +3,8 @@ from collections import defaultdict
 
 import numpy as np
 
+from scene_baseline.source_visibility_constraints import source_occlusion_counts
+
 
 def relation_timeline(phases, frame_count):
     """Keep each measured local relationship at its own time and scope."""
@@ -61,11 +63,12 @@ def review_focus(observations, bends, interactions, events):
         if row.get("kind") != "occludes" or event.get("basis") != "observed":
             continue
         for frame in row["frames"]:
-            if frame["frame"] in event.get("evidence_frames", ()) and (
-                    not frame.get("projected_overlap") or not frame.get("subject_in_front")):
+            overlap, front = source_occlusion_counts(frame)
+            if frame["frame"] in event.get("evidence_frames", ()) and (not overlap or front * 2 < overlap):
                 priorities.append(frame["frame"])
                 subjects.add(event["object"])
                 obstacles.add(event["subject"])
+                obstacles.update(frame.get("source_region_occluders", {}))
     for eid, frames in observations.items():
         missing = np.flatnonzero([row.get("absence_hypothesis") == "unresolved_path" for row in frames])
         for gap in np.split(missing, np.flatnonzero(np.diff(missing) > 1) + 1):
