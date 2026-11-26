@@ -34,6 +34,36 @@ class TerminalSweepTests(unittest.TestCase):
         displacement = shifted[-4:].mean(0) - first[-4:].mean(0)
         np.testing.assert_allclose(displacement, [.2,0.,0.], atol=1e-8)
 
+    def test_variable_length_spline_can_fit_and_validate_a_terminal_profile(self):
+        from scene_baseline.spline_box import validate
+        from scene_baseline.terminal_sweep import fit_profile
+
+        pose = np.eye(4)
+        pose[:3, 3] = [-2.3, 0., 3.]
+        state = dict(
+            controls=[[[0.,0.,0.],[.5,0.,0.],[1.,0.,0.]],
+                      [[0.,0.,0.],[1.,0.,0.],[2.,0.,0.]]],
+            section_reference=[[0.,1.,0.]] * 2, side=.2, state_source=['source_key'] * 2,
+            joint_sweep=True,
+        )
+        actor = dict(id='sweep', entity_to_world=[pose] * 2, deformation=state,
+                     motion='deformable', renderable=[True] * 2)
+        state['schema'] = 'scene_baseline.spline_box.v1'
+        K = np.array([[100., 0., 60.], [0., 100., 40.], [0., 0., 1.]])
+        masks = np.zeros((2, 80, 120), bool)
+        masks[:, 36:44, :14] = True
+        bundle = dict(K=np.repeat(K[None], 2, axis=0), c2w=np.repeat(np.eye(4)[None], 2, axis=0),
+                      depth=np.ones(masks.shape))
+        spans = [dict(direction='exit', side='left',
+                      samples=[dict(frame=t, inward_extent=.1) for t in range(2)])]
+        _, diagnostics = fit_profile(dict(entities=[actor]), actor, bundle, spans, masks, [])
+        self.assertEqual([row['frame'] for row in diagnostics], [0, 1])
+        state['terminal_profile'] = dict(offsets=[[1.4, 0., 0.], [0., 0., 0.]], taper=[.8, 1.], station_sign=1)
+        validate(state, 2)
+        state['terminal_profile']['offsets'][0][0] = 1.6
+        with self.assertRaises(ValueError):
+            validate(state, 2)
+
     def test_terminal_shape_leaves_leading_geometry_fixed_in_both_directions(self):
         controls = torch.zeros((1, 8, 3), dtype=torch.float64)
         controls[0, :, 0] = torch.linspace(0., 1., 8)

@@ -22,6 +22,15 @@ def section_dimensions(state):
     return np.full(2, state['side'], dtype=float)
 
 
+def terminal_length(state):
+    """Scale terminal corrections for fixed-length and variable sweeps."""
+    fixed = state.get('reference_length')
+    if fixed is not None:
+        return fixed
+    segments = np.diff(np.asarray(state['controls'], float), axis=1)
+    return float(np.median(np.linalg.norm(segments, axis=2).sum(1)))
+
+
 def validate(state, n):
     controls = np.asarray(state['controls'], float)
     normal = np.asarray(state['section_reference'], float)
@@ -57,7 +66,7 @@ def validate(state, n):
         profile = state['terminal_profile']
         if 'route' in state or not state.get('joint_sweep') or profile.get('station_sign') not in (-1, 1):
             raise ValueError('A local terminal profile requires a joint sweep and ordered endpoints')
-        validate_terminal_profile(profile, n, state['reference_length'])
+        validate_terminal_profile(profile, n, terminal_length(state))
 
 
 def validate_terminal_profile(profile, n, length):

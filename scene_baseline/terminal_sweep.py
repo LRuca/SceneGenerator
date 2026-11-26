@@ -11,7 +11,7 @@ from .geometry import render_parts, scene_parts
 from .passage_events import swept_segment_depth
 from .route_corridor import evaluate_sweep
 from .scene import load_observations, load_scene, validate_scene
-from .spline_box import mesh_faces, section_dimensions
+from .spline_box import mesh_faces, section_dimensions, terminal_length
 from .spline_joint import sampling_basis, swept_vertices
 from .storage import new_run, read_json, reference, verify, write_json
 
@@ -167,7 +167,7 @@ def local_exit_direction(entity, bundle, spans):
 def fit_profile(scene, entity, bundle, spans, masks, groups, *, onset=.5):
     state = entity['deformation']
     route = state.get('route')
-    length = route['length'] if route else state['reference_length']
+    length = route['length'] if route else terminal_length(state)
     sign = route.get('station_sign', 1) if route else local_exit_direction(entity, bundle, spans)
     if sign is None:
         return None, []
