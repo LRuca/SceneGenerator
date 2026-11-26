@@ -54,15 +54,15 @@ def proposals(end, target, depth, frame, bundle, shape, length):
     return rows
 
 
-def make_meshes(points, state, offsets, taper):
+def make_meshes(points, state, offsets, taper, reference, sign):
     basis, derivative = sampling_basis(len(points))
     offsets, taper, basis, derivative = [torch.as_tensor(v, dtype=torch.float64)
                                           for v in (offsets, taper, basis, derivative)]
     poses = torch.as_tensor(points[None], dtype=torch.float64).expand(len(offsets), -1, -1)
-    up = poses.new_tensor(state['ground_normal']).expand(len(poses), 3)
+    up = poses.new_tensor(reference).expand(len(poses), 3)
     section = poses.new_tensor(section_dimensions(state))
     vertices = swept_vertices(poses, up, section, basis, derivative,
-                              terminal=(offsets, taper, state['route'].get('station_sign', 1)))
+                              terminal=(offsets, taper, sign))
     return vertices.numpy(), mesh_faces(len(basis))
 
 
@@ -136,11 +136,41 @@ def collision_cost(candidates, faces, solids):
     return maximum
 
 
+def world_controls(entity, frame):
+    state = entity['deformation']
+    route = state.get('route')
+    if route:
+        points = evaluate_sweep(route, route['times_s'][frame], len(state['controls'][0])).numpy()
+        return points, state['ground_normal']
+    pose = np.asarray(entity['entity_to_world'][frame])
+    points = np.asarray(state['controls'][frame]) @ pose[:3, :3].T + pose[:3, 3]
+    return points, np.asarray(state['section_reference'][frame]) @ pose[:3, :3].T
+
+
+def local_exit_direction(entity, bundle, spans):
+    votes = []
+    for span in spans:
+        if span['direction'] != 'exit':
+            continue
+        for sample in span['samples']:
+            t = sample['frame']
+            points, _ = world_controls(entity, t)
+            uv, depths = project_points(bundle, points[[0, -1]], t)
+            edge = edge_coordinates(uv, span['side'])
+            if np.all(depths > 0) and edge.min() < 0 < edge.max():
+                votes.append(1 if edge[1] < edge[0] else -1)
+    if len(votes) < 2 or abs(sum(votes)) < .6 * len(votes):
+        return None
+    return 1 if sum(votes) > 0 else -1
+
+
 def fit_profile(scene, entity, bundle, spans, masks, groups):
     state = entity['deformation']
-    route = state['route']
-    length = route['length']
-    sign = route.get('station_sign', 1)
+    route = state.get('route')
+    length = route['length'] if route else state['reference_length']
+    sign = route.get('station_sign', 1) if route else local_exit_direction(entity, bundle, spans)
+    if sign is None:
+        return None, []
     offsets = np.zeros((len(masks), 3))
     taper = np.ones(len(masks))
     evidence = []
@@ -152,7 +182,7 @@ def fit_profile(scene, entity, bundle, spans, masks, groups):
         candidates, frames, validation = [], [], []
         for sample in span['samples']:
             t = sample['frame']
-            points = evaluate_sweep(route, route['times_s'][t], len(state['controls'][0])).numpy()
+            points, reference = world_controls(entity, t)
             uv, depth = project_points(bundle, points, t)
             endpoint = -1 if sign < 0 else 0
             leading = 0 if endpoint == -1 else -1
@@ -163,7 +193,7 @@ def fit_profile(scene, entity, bundle, spans, masks, groups):
                     and edge_coordinates(uv[endpoint], edge) > edge_coordinates(uv[leading], edge)):
                 options = proposals(end, target, depth[endpoint], t, bundle, masks[t].shape, length)
             delta, widths = np.asarray([v[0] for v in options]), np.asarray([v[1] for v in options])
-            meshes, faces = make_meshes(points, state, delta, widths)
+            meshes, faces = make_meshes(points, state, delta, widths, reference, sign)
             penetration = collision_cost(meshes, faces, solids)
             allowed = penetration <= penetration[0]+.015
             occluders = [part for part in scene_parts(scene, t) if part['entity_id'] != entity['id']]
@@ -186,7 +216,7 @@ def fit_profile(scene, entity, bundle, spans, masks, groups):
                                  unchanged_matches=bool(matches[0]), selected_matches=bool(matches[j])))
     if np.all(taper == 1.):
         return None, evidence
-    return dict(offsets=offsets.tolist(), taper=taper.tolist()), evidence
+    return dict(offsets=offsets.tolist(), taper=taper.tolist(), station_sign=sign), evidence
 
 
 def observed_success(events):
@@ -208,6 +238,26 @@ def observed_success(events):
     return successes
 
 
+def protected_frames(events, losses):
+    protected = {}
+    for index, sample in losses:
+        row = events[index]
+        event = row['event']
+        if row['kind'] == 'passage':
+            entities = [event['subject']]
+            first, last = row['crossings'][sample]['location']['frames']
+        elif row['kind'] == 'occludes':
+            entities = [event['subject'], event['object']]
+            first = last = sample
+        else:
+            entities = [row['entity']]
+            first = last = sample
+        for eid in entities:
+            protected.setdefault(eid, set()).update(range(first, last + 1))
+    return protected
+
+
+
 def refine(scene_path, groups, spatial, out):
     """Select a trailing-shape candidate only after replaying source constraints."""
     crops = {e['id']: e['continuous_crop_spans'] for e in spatial.get('entities', [])
@@ -216,7 +266,7 @@ def refine(scene_path, groups, spatial, out):
         return scene_path
     scene, _, bundle = load_scene(scene_path)
     supported = {entity['id'] for entity in scene['entities'] if entity['id'] in crops
-                 and entity.get('deformation', {}).get('route') and
+                 and entity.get('deformation', {}).get('joint_sweep') and
                  any(span['direction'] == 'exit' for span in crops[entity['id']])}
     if not supported:
         return scene_path
@@ -231,7 +281,8 @@ def refine(scene_path, groups, spatial, out):
         profile, rows = fit_profile(scene, entity, bundle, crops[eid], masks[ids.index(eid)], groups)
         diagnostics[eid] = rows
         if profile is not None:
-            entity['deformation']['route']['terminal_profile'] = profile
+            state = entity['deformation']
+            state.get('route', state)['terminal_profile'] = profile
     folder = new_run(out)
     report = dict(input_scene=reference(scene_path), entities=diagnostics, applied=False)
     if trial == scene:
@@ -240,16 +291,45 @@ def refine(scene_path, groups, spatial, out):
     validate_scene(trial, len(bundle['times_s']))
     candidate = folder/'scene.json'
     write_json(candidate, trial)
-    before, after = folder/'before.json', folder/'after.json'
+    before = folder/'before.json'
     review(scene_path, groups, spatial, before, measure_occupancy=True)
-    review(candidate, groups, spatial, after, measure_occupancy=True)
-    baseline, updated = read_json(before), read_json(after)
-    old, new = [observed_success(doc['events']) for doc in (baseline, updated)]
-    iou_before, iou_after = (doc['source_occupancy_iou'] for doc in (baseline, updated))
-    losses, gains = old-new, new-old
-    improved = any(iou_after.get(eid, 0.) > iou_before.get(eid, 0.) + .002 for eid in supported)
+    baseline = read_json(before)
+    old = observed_success(baseline['events'])
+
+    def evaluate(path, label):
+        audit = folder/f'{label}.json'
+        review(path, groups, spatial, audit, measure_occupancy=True)
+        updated = read_json(audit)
+        new = observed_success(updated['events'])
+        return old-new, new-old, updated['source_occupancy_iou']
+
+    losses, gains, occupancy = evaluate(candidate, 'after')
+    report['full_profile_lost_checks'] = sorted(losses)
+    if losses:
+        protected = protected_frames(baseline['events'], losses)
+        report['restored_frames'] = {eid: sorted(frames) for eid, frames in protected.items()}
+        changed = False
+        for entity in trial['entities']:
+            eid = entity['id']
+            if eid not in diagnostics or eid not in protected:
+                continue
+            state = entity['deformation']
+            profile = state.get('route', state).get('terminal_profile')
+            if profile is None:
+                continue
+            for t in protected[eid]:
+                profile['offsets'][t], profile['taper'][t] = [0., 0., 0.], 1.
+                changed = True
+        if changed:
+            candidate = folder/'scoped_scene.json'
+            validate_scene(trial, len(bundle['times_s']))
+            write_json(candidate, trial)
+            losses, gains, occupancy = evaluate(candidate, 'scoped_after')
+
+    original = baseline['source_occupancy_iou']
+    improved = any(occupancy.get(eid, 0.) > original.get(eid, 0.) + .002 for eid in supported)
     report.update(lost_checks=sorted(losses), added_checks=sorted(gains),
-                  iou_before=iou_before, iou_after=iou_after,
+                  iou_before=original, iou_after=occupancy,
                   applied=not losses and (bool(gains) or improved))
     write_json(folder/'report.json', report)
     return candidate if report['applied'] else scene_path

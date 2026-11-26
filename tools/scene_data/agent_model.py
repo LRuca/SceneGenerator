@@ -290,8 +290,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
                 finalized = {}
                 for name, candidate in candidates.items():
                     stage = out/'route_candidate_reviews'/name
-                    if name != 'local':
-                        candidate = refine_terminal(candidate, common, spatial, stage/'terminal_sweep')
+                    candidate = refine_terminal(candidate, common, spatial, stage/'terminal_sweep')
                     if refine_boundaries:
                         visibility = stage/'visibility'
                         refine_visibility(candidate, spatial, visibility, scan_masks=True, groups=common)
@@ -326,7 +325,7 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
             for name in ('scene.json', 'visibility_report.json'):
                 copyfile(selected_visibility/name, visible_dir/name)
         else:
-            if has_corridor:
+            if interaction_hypotheses:
                 from scene_baseline.terminal_sweep import refine as refine_terminal
                 visibility_input = refine_terminal(visibility_input, groups, spatial, out/'terminal_sweep')
             refine_visibility(visibility_input, spatial, visible_dir, scan_masks=True, groups=groups)

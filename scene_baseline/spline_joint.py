@@ -83,8 +83,15 @@ def mesh_for_scene(entity, frame):
     pose = np.asarray(entity['entity_to_world'][frame])
     points = np.asarray(state['controls'][frame])
     basis, derivative = sampling_basis(len(points))
+    profile = state.get('terminal_profile')
+    terminal = None
+    if profile:
+        offset = np.asarray(profile['offsets'][frame]) @ pose[:3, :3]
+        terminal = (torch.as_tensor(offset[None], dtype=torch.float64),
+                    torch.tensor([profile['taper'][frame]], dtype=torch.float64), profile['station_sign'])
     vertices = swept_vertices(*(torch.as_tensor(value, dtype=torch.float64) for value in (
-        points[None], [state['section_reference'][frame]], section_dimensions(state), basis, derivative)))
+        points[None], [state['section_reference'][frame]], section_dimensions(state), basis, derivative)),
+        terminal=terminal)
     return vertices[0].numpy() @ pose[:3,:3].T + pose[:3,3], mesh_faces(len(basis))
 
 

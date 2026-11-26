@@ -9,6 +9,31 @@ from scene_baseline.terminal_sweep import choose_profiles, observed_success, sil
 
 
 class TerminalSweepTests(unittest.TestCase):
+    def test_preserve_the_whole_subframe_crossing_window(self):
+        from scene_baseline.terminal_sweep import protected_frames
+
+        events = [dict(kind="passage", event=dict(subject="moving"),
+                       crossings=[dict(location=dict(frames=[2,6]))]),
+                  dict(kind="occludes", event=dict(subject="screen", object="moving")),
+                  dict(kind="continuous_crop", event={}, entity="moving")]
+        self.assertEqual(protected_frames(events, {(0,0), (1,8), (2,9)}),
+                         {"screen": {8}, "moving": {2,3,4,5,6,8,9}})
+
+    def test_local_spline_terminal_profile_preserves_the_leading_half(self):
+        from scene_baseline.spline_joint import mesh_for_scene
+
+        pose = np.eye(4)
+        pose[:3, :3] = [[0,0,1],[0,1,0],[-1,0,0]]
+        normal = [0.,1.,0.]
+        state = dict(controls=[[[0.,0.,0.],[.5,0.,0.],[1.,0.,0.]]], section_reference=[normal], side=.2)
+        entity = dict(entity_to_world=[pose.tolist()], deformation=state)
+        first, _ = mesh_for_scene(entity, 0)
+        state["terminal_profile"] = dict(offsets=[[.2,0.,0.]], taper=[.5], station_sign=-1)
+        shifted, _ = mesh_for_scene(entity, 0)
+        np.testing.assert_allclose(first[:64], shifted[:64])
+        displacement = shifted[-4:].mean(0) - first[-4:].mean(0)
+        np.testing.assert_allclose(displacement, [.2,0.,0.], atol=1e-8)
+
     def test_terminal_shape_leaves_leading_geometry_fixed_in_both_directions(self):
         controls = torch.zeros((1, 8, 3), dtype=torch.float64)
         controls[0, :, 0] = torch.linspace(0., 1., 8)
