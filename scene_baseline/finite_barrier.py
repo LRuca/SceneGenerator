@@ -128,13 +128,14 @@ def annotate_span(hits, first, span):
     return hits
 
 
-def sampled_penetration(samples, faces):
-    """Check mesh edges and temporal vertex sweeps in the barrier's unit box."""
+def sampled_penetration(samples, faces, kind="box"):
+    """Check mesh edges and temporal vertex sweeps in a unit solid."""
     from .passage_events import swept_segment_depth
 
-    mesh = torch.as_tensor(np.asarray(samples),dtype=torch.float64)
-    edges = torch.as_tensor(np.asarray(faces).copy(),dtype=torch.long)
-    edges = edges[:,[0,1,1,2,2,0]].reshape(-1,2).unique(dim=0)
-    depth = swept_segment_depth(mesh[:,edges[:,0]],mesh[:,edges[:,1]],"box")
-    motion = swept_segment_depth(mesh[:-1],mesh[1:],"box")
-    return max(float(depth.amax()),float(motion.amax()),0.)
+    mesh = torch.as_tensor(np.asarray(samples), dtype=torch.float64)
+    edges = torch.as_tensor(np.asarray(faces).copy(), dtype=torch.long)
+    edges = edges[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2).unique(dim=0)
+    depth = swept_segment_depth(mesh[:, edges[:, 0]], mesh[:, edges[:, 1]], kind)
+    motion = swept_segment_depth(mesh[:-1], mesh[1:], kind) if len(mesh) > 1 else None
+    peak = float(motion.amax()) if motion is not None else 0.
+    return max(float(depth.amax()), peak, 0.)

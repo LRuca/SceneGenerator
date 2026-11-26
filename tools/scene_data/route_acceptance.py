@@ -20,6 +20,11 @@ def assessment(events):
     for row in events:
         event = row["event"]
         if row["kind"] == "passage" and any(c["location"].get("witness_strength") for c in row["crossings"]):
+            for sample in row.get("solid_sweep", ()):
+                if sample["penetration"] > .025:
+                    required.append(dict(entity=event["subject"], obstacle=event["object"],
+                                         part=event["object_part"], frame=sample["frames"][0],
+                                         frames=sample["frames"], reason="solid_sweep_penetration"))
             for crossing in row["crossings"]:
                 loc = crossing["location"]
                 if not loc.get("witness_strength"):

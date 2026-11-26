@@ -120,6 +120,27 @@ class ActionConstraintTests(unittest.TestCase):
         self.assertGreater(sampled_penetration([front,end],faces),0.)
         self.assertEqual(sampled_penetration([front+[0,1.,0],end+[0,1.,0]],faces),0.)
 
+    def test_swept_cylinder_penetration_vetoes_a_side_crossing_in_its_action_window(self):
+        front = np.array([[-.9, 0., -.1], [-.9, 0., .1], [-.9, .2, 0.]])
+        end = front + [1.8, 0., 0.]
+        faces = [[0, 1, 2]]
+        self.assertEqual(sampled_penetration([front], faces, 'cylinder'), 0.)
+        self.assertEqual(sampled_penetration([end], faces, 'cylinder'), 0.)
+        depth = sampled_penetration([front, end], faces, 'cylinder')
+        self.assertGreater(depth, .025)
+
+        action = dict(named_action(["finite_crossing"]), frames=[2, 4])
+        location = dict(part="sweep", landmark="body", frames=[2, 3])
+        gate = dict(subject="actor", object="barrier", object_part="post", axis="x", crossings=[location])
+        phase = dict(frames=[1, 6], relations=[], passage_events=[gate])
+        ledger = build_ledger([action], [phase], [], {}, {})
+        audit = dict(kind="passage", event=gate,
+                     crossings=[dict(location=location, hits=[dict(frame=2.5, side_matches=True)])],
+                     solid_sweep=[dict(part="sweep", frames=[2, 3], penetration=depth)])
+        self.assertEqual(verify_actions(ledger, [audit], {})[0]["status"], "failed")
+        audit["solid_sweep"][0]["frames"] = [4, 5]
+        self.assertEqual(verify_actions(ledger, [audit], {})[0]["status"], "verified")
+
     def test_action_stays_linked_to_crop_and_wall_opening(self):
         crop_action = dict(named_action(["projection"]), id="leaves")
         crop = dict(side="left",frames=[2,4])

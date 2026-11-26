@@ -252,12 +252,17 @@ def verify_actions(ledger, events, finite_report):
                              and h.get("within_span") is not False
                              and (kind != "order" or action["frames"][0] <= h["frame"] <= action["frames"][-1])]
                             for c in crossings]
-                    if kind == "finite_crossing":
-                        checks.extend(bool(h) for h in hits)
-                    elif kind == "clearance":
-                        checks.extend(any(h.get("clearance_radii", 0) >= -.05 for h in group)
-                                      for group in hits)
-                        if "sampled_penetration" in row:
+                    if kind in ("finite_crossing", "clearance"):
+                        if kind == "finite_crossing":
+                            checks.extend(bool(h) for h in hits)
+                        else:
+                            checks.extend(any(h.get("clearance_radii", 0) >= -.05 for h in group)
+                                          for group in hits)
+                        first, last = action["frames"][0], action["frames"][-1]
+                        if row.get("solid_sweep"):
+                            checks.extend(sample["penetration"] <= .025 for sample in row["solid_sweep"]
+                                          if first <= sample["frames"][0] <= sample["frames"][-1] <= last)
+                        elif kind == "clearance" and "sampled_penetration" in row:
                             checks.append(row["sampled_penetration"] <= .025)
                     elif kind == "order":
                         if len(hits) >= 2:

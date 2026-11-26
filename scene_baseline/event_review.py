@@ -178,6 +178,7 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
         sign = {'near':near, 'far':-near, 'above':1, 'unknown':0}[event['side']]
         if event['side'] == 'above':
             lateral = up
+        state = entities[subject].get('deformation', {})
         result = []
         for location in event['crossings']:
             first, last = location['frames']
@@ -218,7 +219,6 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
                 axis = matrix[:3,0]
                 along_span = relative@axis/(.5*(axis@axis))
                 annotate_span(hits,first,along_span)
-            state = entities[subject].get('deformation', {})
             width = 0.
             if state.get('schema') == 'scene_baseline.spline_box.v1' and event['side'] in ('near', 'far'):
                 from .spline_box import section_dimensions
@@ -237,6 +237,37 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
                 row['side_at_witness'] = (bool(at_witness*sign > 0) if np.isfinite(at_witness) else None)
             result.append(row)
         checked = dict(kind='passage',event=event,crossings=result,gate_position=float(origin@forward))
+        if event['side'] in ('near', 'far') and part['kind'] in ('box', 'cylinder', 'sphere'):
+            inv = np.linalg.inv(matrix)
+            intervals = set()
+            for loc in event['crossings']:
+                first, last = loc['frames']
+                if loc.get('side_only'):
+                    intervals.add((loc['part'], last, last))
+                else:
+                    intervals.update((loc['part'], t, t + 1) for t in range(first, last))
+            sweep = []
+            from .spline_joint import mesh_at_time
+            for name, first, last in sorted(intervals):
+                first_parts, last_parts = selected(first, subject, name), selected(last, subject, name)
+                if not first_parts or not last_parts:
+                    continue
+                vertices, faces, _ = part_mesh(first_parts[0])
+                last_vertices, _, _ = part_mesh(last_parts[0])
+                if vertices.shape != last_vertices.shape:
+                    continue
+                samples = [vertices]
+                if last != first:
+                    if state.get('route') and first_parts[0]['kind'] == 'cage':
+                        time = float((bundle['times_s'][first] + bundle['times_s'][last]) / 2)
+                        samples.append(mesh_at_time(entities[subject], time)[0])
+                    samples.append(last_vertices)
+                local = np.asarray(samples) @ inv[:3, :3].T + inv[:3, 3]
+                sweep.append(dict(part=name, frames=[first, last],
+                                  penetration=sampled_penetration(local, faces, kind=part['kind'])))
+            if sweep:
+                checked['solid_sweep'] = sweep
+                checked['sampled_penetration'] = max(row['penetration'] for row in sweep)
         if event.get('finite_span'):
             start = min(loc['frames'][0] for loc in event['crossings'])
             end = max(loc['frames'][1] for loc in event['crossings'])
