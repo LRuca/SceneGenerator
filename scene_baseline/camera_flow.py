@@ -49,6 +49,22 @@ def flow_tracks(rgb, excluded):
     return selected(order[::2]), selected(order[1::2])
 
 
+def exclude_shared_features(train, held, radius=3.):
+    "A track seen in descriptor holdout cannot also train the flow candidate."
+    from collections import defaultdict
+    from scipy.spatial import cKDTree
+
+    points = defaultdict(list)
+    for frames, pixels in held:
+        for t, point in zip(frames, pixels):
+            points[t].append(point)
+    trees = {t: cKDTree(value) for t, value in points.items()}
+    return [(frames, pixels) for frames, pixels in train
+            if sum(t in trees and trees[t].query(point)[0] <= radius
+                   for t, point in zip(frames, pixels)) < 2]
+
+
+
 def rotation_residual_layers(seed, tracks):
     """Identify features with the largest measured motion after derotation."""
     K, c2w = seed

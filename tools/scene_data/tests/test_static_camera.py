@@ -52,6 +52,17 @@ class CameraTests(unittest.TestCase):
         self.assertGreater(np.median(deviations[largest]), 4.)
         self.assertLess(np.max(deviations), 6.)
 
+    def test_descriptor_holdout_cannot_train_the_flow_candidate(self):
+        from scene_baseline.camera_flow import exclude_shared_features
+
+        frames = np.arange(8)
+        points = np.stack([18 + frames, np.full_like(frames, 23)], axis=1)
+        training = [(frames, points), (frames, points + [6, 0])]
+        held = [(frames[::2], points[::2] + [.5, 0])]
+        remaining = exclude_shared_features(training, held)
+        self.assertEqual(len(remaining), 1)
+        np.testing.assert_array_equal(remaining[0][1], points + [6, 0])
+
     def test_textureless_or_concentrated_anchors_are_unknown(self):
         x=np.zeros((9,128,160,3),np.float32)
         self.assertIn('insufficient_static_texture',image_stationarity(x,np.ones(x.shape[:3],bool))['issues'])

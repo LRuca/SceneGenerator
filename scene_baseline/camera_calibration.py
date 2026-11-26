@@ -429,10 +429,12 @@ def guard_local_poses(bundle, candidate, coverage, tracks, *, rotation_only=Fals
 
 
 def long_track_candidate(a, excluded, seed, reference_tracks, reference_score, depth_layers):
-    from .camera_flow import flow_tracks, rotation_residual_layers
+    from .camera_flow import exclude_shared_features, flow_tracks, rotation_residual_layers
 
-    train, held = flow_tracks(a['rgb'], excluded)
-    report = dict(training_tracks=len(train), held_out_tracks=len(held))
+    raw, held = flow_tracks(a['rgb'], excluded)
+    train = exclude_shared_features(raw, reference_tracks)
+    report = dict(training_tracks=len(train), held_out_tracks=len(held),
+                  removed_descriptor_holdout_overlap=len(raw)-len(train))
     if len(train) < 60 or len(held) < 60:
         return None, dict(report, reason='insufficient_long_background_tracks')
     deviations, large = rotation_residual_layers(seed, held)
