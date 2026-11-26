@@ -153,9 +153,13 @@ def fit_box(matrix, samples, corners, anchor, image_wh):
     visible_corner_frames = [t for t, _, uv, _, _ in corners if ((uv >= 0) & (uv <= 1)).all(1).any()]
     if len(set(visible_corner_frames)) < 2:
         return None, dict(status='insufficient_visible_structure_views')
-    holdout = set(ordered[1::3]) | set(visible_corner_frames[1::2])
-    holdout.update(row.frame for row in samples if row.frame not in ordered and row.frame % 3 == 1)
-    holdout.update(t for t, *_ in corners if t not in ordered and t % 3 == 1)
+    reserved_corners = set(visible_corner_frames[1::2])
+    holdout = set(ordered[1::3]) | reserved_corners
+    corner_training_frames = set(visible_corner_frames) - reserved_corners
+    holdout.update(row.frame for row in samples if row.frame not in ordered
+                   and row.frame not in corner_training_frames and row.frame % 3 == 1)
+    holdout.update(t for t, *_ in corners if t not in ordered
+                   and t not in corner_training_frames and t % 3 == 1)
     train = [row for row in samples if row.frame not in holdout]
     held = [row for row in samples if row.frame in holdout]
     if not any('structure_back' in row.regions for row in train) or not any('structure_back' in row.regions for row in held):
@@ -188,12 +192,14 @@ def fit_box(matrix, samples, corners, anchor, image_wh):
         old_clipped = np.concatenate([x for _, x in before_corners]) if before_corners else np.array([])
         new_clipped = np.concatenate([x for _, x in after_corners]) if after_corners else np.array([])
         exact_excess = float(np.max(new_exact - old_exact, initial=0.))
+        exact_gain = float((old_exact - new_exact).mean()) if len(old_exact) else 0.
         bounds_excess = float((np.percentile(new_clipped, 90) - np.percentile(old_clipped, 90)) if len(new_clipped) else 0.)
         order_gain = float(np.mean(proposed_scores) - np.mean(base_scores)) if base_scores else 0.
         lost = any(old >= .5 and new + .10 < old for old, new in zip(base_scores, proposed_scores))
         return dict(order_gain=order_gain, visibility_gain=visibility_gain,
                     source_visibility_regressed=regressed, previous_order_lost=lost,
-                    visible_corner_regression_px=exact_excess, boundary_p90_regression_px=bounds_excess,
+                    visible_corner_regression_px=exact_excess, visible_corner_mean_gain_px=exact_gain,
+                    boundary_p90_regression_px=bounds_excess,
                     before_order=float(np.mean(base_scores)) if base_scores else None,
                     after_order=float(np.mean(proposed_scores)) if base_scores else None)
 
@@ -217,7 +223,9 @@ def fit_box(matrix, samples, corners, anchor, image_wh):
         if not preserved(report) or report['order_gain'] < .15:
             continue
         perturbation = np.linalg.norm(np.asarray(values) - [1., 1., 1., 1., 0., 0.])
-        rank = (report['order_gain'] + report['visibility_gain'] - .045 * perturbation, -perturbation)
+        corner_gain = np.clip(report['visible_corner_mean_gain_px'] / max(image_wh), -.10, .10)
+        rank = (report['order_gain'] + report['visibility_gain'] + corner_gain - .045 * perturbation,
+                -perturbation)
         if best is None or rank > best[0]:
             best = rank, values, candidate, report
     report = dict(status='no_source_preserving_candidate', training_frames=sorted({row.frame for row in train}),
