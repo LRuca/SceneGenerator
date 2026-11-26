@@ -379,6 +379,8 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         from tools.scene_data.action_constraints import rebuild_ledger
         rebuild_ledger(spatial, groups)
         review_events(out/'fit/scene.json', groups, spatial, out/'final_events.json')
+        write(out/'geometry_review_context.json', dict(scene=ref(out/'fit/scene.json'),
+            audit=ref(out/'final_events.json'), groups=groups, spatial=spatial, finite_report=finite_report))
         if spatial.get('action_ledger'):
             from tools.scene_data.action_constraints import verify_actions
             events = json.loads((out/'final_events.json').read_text(encoding="utf-8"))['events']

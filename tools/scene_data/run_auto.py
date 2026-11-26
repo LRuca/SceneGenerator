@@ -146,6 +146,32 @@ def try_interaction_inventory(auto, r, model, run, recipe, compiled, paths, stru
     return (candidate if result["status"] == "adopted" else model), result
 
 
+def try_route_markup(auto, r, model):
+    if not (model/'geometry_review_context.json').is_file():
+        return model, None
+    stage = f"route_markup_r{r}"
+    request = auto.out / stage
+    trial = auto.out / f"{stage}_fit"
+    candidate = auto.out / f"model_r{r}_route_markup"
+    try:
+        auto.module(stage, "route_markup", "query", "--model", model, "--out", request)
+        report = auto.count(stage, request/"report.json")
+        if report["status"] != "proposed":
+            return model, dict(status=report["status"], report=reference(request/"report.json"))
+        command = [sys.executable, "-m", "tools.scene_data.route_markup"]
+        auto.run(f"{stage}_fit", [*command, "solve", "--model", model, "--input",
+                                  verify(report["marks"]), "--out", trial])
+        selected = read_json(trial/"report.json")
+        summary = dict(status=selected["status"], report=reference(trial/"report.json"))
+        if selected["status"] != "adopted":
+            return model, summary
+        auto.run(f"{stage}_render", [*command, "publish", "--model", model, "--input",
+                                     trial/"report.json", "--out", candidate])
+        return candidate, summary
+    except RuntimeError as exc:
+        return model, dict(status="candidate_stage_failed", reason=str(exc))
+
+
 def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, parent=None, reuse_annotations=None):
     out = auto.out
     annotations_path = reuse_annotations or out / f"annotate_r{r}" / "annotations.json"
@@ -291,6 +317,7 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
     if additional_inventory:
         model, member_candidate = try_interaction_inventory(
             auto, r, model, run, recipe_dir / "recipe.json", compiled, paths, paths["structure"], parent)
+    model, route_markup = try_route_markup(auto, r, model)
     result = read_json(model / "result.json")
     checks = out / f"event_checks_r{r}.json"
     auto.run(f"event_checks_r{r}", [sys.executable, "-m", "tools.scene_data.check_dispatched_events",
@@ -306,6 +333,7 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
                 complete_frames={e: len(v["complete_frames"]) for e, v in report["entities"].items()
                                  if "complete_frames" in v},
                 refill=refill, member_inspection=member_inspection, member_candidate=member_candidate,
+                route_markup=route_markup,
                 support_inspection=support_inspection,
                 support_extension=support_extension, terrain_inspection=terrain_inspection, compile=str(compiled),
                 skipped=report["skipped"], revision=decision.get("revision"), failure=decision.get("failure"),

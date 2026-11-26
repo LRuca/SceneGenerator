@@ -12,7 +12,7 @@ from . import spline_box
 
 
 def export(scene_path, phases, out, comparison_scene=None, *, subjects=(), obstacles=(),
-           focus=(), video=True):
+           focus=(), video=True, label_members=False):
     scene, _, bundle = load_scene(scene_path)
     subjects = set(subjects) | {event['subject'] for _, event in phases}
     obstacles = set(obstacles) | {event['object'] for _, event in phases}
@@ -144,6 +144,17 @@ def export(scene_path, phases, out, comparison_scene=None, *, subjects=(), obsta
             if vertices:
                 center = np.concatenate(vertices).mean(0) @ basis * scale + shift
                 draw.text(tuple(center + [3, -17]), eid, fill=entity_colors.get(eid, '#829da3'))
+        if label_members and label.startswith('Top'):
+            for entity in scene['entities']:
+                if entity['id'] not in obstacles or entity['motion'] != 'static':
+                    continue
+                pose = np.asarray(entity['entity_to_world'][0])
+                for i, part in enumerate(entity['parts']):
+                    if part['kind'] == 'terrain':
+                        continue
+                    center = (pose @ np.asarray(part['canonical_to_entity']))[:3, 3]
+                    pixel = center @ basis * scale + shift
+                    draw.text(tuple(pixel + [0, 5 + 12*(i % 2)]), part['id'], fill='#b3c8cc')
         draw.text((9,8),label + (' | + initial' if baseline else ''),fill='white')
         return im
 
@@ -182,5 +193,9 @@ def export(scene_path, phases, out, comparison_scene=None, *, subjects=(), obsta
     write_json(out/'manifest.json',dict(scene=reference(scene_path),
         comparison_scene=reference(comparison_scene) if comparison_scene else None,
         frames=focus_frames, review_frames=review_frames, video=video, basis=dict(up=up.tolist(), forward=forward.tolist()),
+        view_maps={name: dict(basis=basis.tolist(), scale=float(scale), shift=shift.tolist(),
+                             size=[width, height], offset=[column*width, 0])
+                   for column, name, (_, basis, _, scale, shift) in zip((2, 3), ('top', 'side'), layout)},
+        source_map=dict(size=[source_width, source_height], offset=[(width-source_width)//2, 24]),
         panels=['source','source_camera_proxy','top','side'], provenance='Top and side are virtual views of the fitted proxy, not additional source cameras.'))
     return out/'manifest.json'
