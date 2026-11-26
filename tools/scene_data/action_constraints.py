@@ -58,11 +58,13 @@ RELATION_PREDICATES = {
 
 def relation_witnesses(action, relation, frames):
     """Match the subject, reference and witnessed frames after geometry rebinding."""
-    relation_type = relation["kind"]
+    relation_type = relation.get("kind")
     predicate = RELATION_PREDICATES.get(relation_type)
     if predicate is None or (relation.get("basis") != "observed" and relation_type != "traverses"):
         return []
-    pair = relation["subject"], relation.get("reference_structure", relation["object"])
+    pair = relation.get("subject"), relation.get("reference_structure", relation.get("object"))
+    if None in pair:
+        return []
     pairs = [pair, pair[::-1]] if relation_type == "occludes" else [pair]
     if not frames or not any(covers(action, a, b, frames, predicate) for a, b in pairs):
         return []

@@ -50,10 +50,12 @@ class RouteEvidenceRecovery(unittest.TestCase):
         self.assertEqual(relation["object_part"], "unbound")
 
     def test_required_action_depth_order_takes_priority_over_diagnostic_iou(self):
-        rel = dict(kind="occludes", event=dict(subject="actor", object="row", action_ids=["action"]),
+        rel = dict(kind="occludes", event=dict(kind="occludes", basis="observed", subject="actor",
+                   object="row", evidence_frames=[0], action_ids=["action"]),
                    frames=[dict(frame=0, source_region_overlap=6, source_region_subject_in_front=0)])
         fixed = dict(rel, frames=[dict(frame=0, source_region_overlap=6, source_region_subject_in_front=6)])
-        spatial = dict(action_ledger=[dict(id="action", required=True,
+        spatial = dict(action_ledger=[dict(id="action", required=True, subject="actor",
+            reference="row", frames=[0], predicates=["depth_order"],
             coverage={"depth_order": {"constraints": ["relation"]}})])
         candidates = {"higher_iou": Path("one/scene.json"), "correct_order": Path("two/scene.json")}
         measured = [dict(events=[event], source_occupancy_iou={"actor": score})
@@ -65,11 +67,13 @@ class RouteEvidenceRecovery(unittest.TestCase):
         self.assertEqual(scores["higher_iou"]["required_actions"], {"action": "failed"})
 
     def test_best_failed_route_retains_a_verified_required_action(self):
-        ledger = [dict(id=name, required=True, coverage={"depth_order": {"constraints": ["relation"]}})
+        ledger = [dict(id=name, required=True, subject="actor", reference="row", frames=[0],
+                       predicates=["depth_order"], coverage={"depth_order": {"constraints": ["relation"]}})
                   for name in ("first", "second")]
         candidates = {"higher_iou": Path("one/scene.json"), "verified_action": Path("two/scene.json")}
         def evidence(front_pixels):
-            return [dict(kind="occludes", event=dict(action_ids=[a["id"]]),
+            return [dict(kind="occludes", event=dict(kind="occludes", basis="observed", subject="actor",
+                         object="row", evidence_frames=[0], action_ids=[a["id"]]),
                          frames=[dict(frame=0, source_region_overlap=6, source_region_subject_in_front=count)])
                     for a, count in zip(ledger, front_pixels)]
 
