@@ -148,6 +148,7 @@ def fit_entity(actor, observations, request, bundle, strength, pad):
     frames = np.array(sorted({m['frame'] for m in observations}))
     n = len(times)
     shown = np.asarray(actor['renderable'], dtype=bool)
+    temporal = time_weights(n, frames, shown, pad)
     stations = [state['landmarks'][m['landmark']]['station'] if m['landmark'] != 'root' else .5
                 for m in observations]
     controls = None
@@ -159,7 +160,6 @@ def fit_entity(actor, observations, request, bundle, strength, pad):
         directions = np.asarray(request['route_plane'])
         parameter_count = axis_weights.shape[1]
     else:
-        temporal = time_weights(n, frames, shown, pad)
         planar = kind == 'spline' and 'ground_normal' in state
         dimensions = 2 if planar else 3
         directions = np.asarray(request['route_plane']) if planar else np.eye(3)
@@ -179,12 +179,15 @@ def fit_entity(actor, observations, request, bundle, strength, pad):
         base = controls @ poses[:, :3, :3].transpose(0, 2, 1) + poses[:, None, :3, 3]
 
     def candidate(flat):
-        delta = flat.reshape(-1, dimensions) @ directions * scale
+        spatial_count = parameter_count * dimensions
+        delta = flat[:spatial_count].reshape(-1, dimensions) @ directions * scale
         if kind == 'route':
             route = dict(state['route'])
             path = old_path + axis_weights @ delta
             arc = np.r_[0., np.linalg.norm(np.diff(path, axis=0), axis=1).cumsum(0)]
-            route['progress'] = np.interp(route['progress'], old_arc, arc).tolist()
+            shift = temporal @ flat[spatial_count:] * scale
+            progress = np.asarray(route['progress']) + shift
+            route['progress'] = np.interp(progress, old_arc, arc).tolist()
             route['points'] = path.tolist()
             return route
         delta = np.einsum('tf,fkd,sk->tsd', temporal, delta.reshape(len(frames), -1, 3), basis)
@@ -209,7 +212,12 @@ def fit_entity(actor, observations, request, bundle, strength, pad):
             else:
                 target = plane_coordinates(row['uv'], view)
                 terms.append(.65 * (point @ np.asarray(view['basis']) - target) / scale)
-        if kind != 'route' and n > 2:
+        if kind == 'route':
+            progress = np.asarray(value['progress'])
+            terms.append(6. * np.minimum(0., np.diff(progress)) / scale)
+            if n > 2:
+                terms.append(.24 * np.diff(progress - state['route']['progress'], n=2) / scale)
+        elif n > 2:
             delta = value - base
             terms.append((.24 * np.diff(delta, n=2, axis=0) / scale).ravel())
         if kind == 'spline' and state.get('reference_length'):
@@ -219,11 +227,17 @@ def fit_entity(actor, observations, request, bundle, strength, pad):
         return np.concatenate(terms)
 
     limit = .75
-    solution = least_squares(residual, np.zeros(parameter_count * dimensions), bounds=(-limit, limit),
+    n_parameters = parameter_count * dimensions + (len(frames) if kind == 'route' else 0)
+    solution = least_squares(residual, np.zeros(n_parameters), bounds=(-limit, limit),
                              loss='soft_l1', max_nfev=25)
     value = candidate(solution.x * strength)
     updated = deepcopy(actor)
     if kind == 'route':
+        if np.any(np.diff(value['progress']) < -1e-8):
+            # Try the same spatial correction with the previously valid timing.
+            flat = solution.x * strength
+            flat[parameter_count * dimensions:] = 0.
+            value = candidate(flat)
         if np.any(np.linalg.norm(np.diff(value['points'], axis=0), axis=1) <= 1e-8):
             raise ValueError('Route deformation collapsed a segment')
         updated['deformation']['route'] = value

@@ -60,6 +60,20 @@ class RouteMarkupTests(unittest.TestCase):
         np.testing.assert_allclose(coords[:,8,1], 0.)
         np.testing.assert_allclose(coords[...,2], 1.)
 
+    def test_shared_route_keeps_monotone_timing_after_a_timed_mark(self):
+        actor = dict(self.actor, motion='deformable', deformation=dict(
+            schema='scene_baseline.spline_box.v1', controls=[[[x, 0., 0.] for x in np.linspace(-.5,.5,9)]]*self.n,
+            route=dict(points=[[x, 0., 0.] for x in np.linspace(-2., 2., 21)],
+                       progress=np.linspace(1.,3.,self.n).tolist(), times_s=list(range(self.n)),
+                       station_sign=1, length=.8)))
+        edit = dict(self.edit, frame=3, uv=[.54,.47])
+        fitted = fit_entity(actor, [edit], self.request, self.bundle, 1., 2)
+        route = fitted['deformation']['route']
+        self.assertTrue(np.all(np.diff(route['progress']) >= 0))
+        self.assertGreater(fitted['entity_to_world'][3][0][3], 0.)
+        self.assertGreater(np.max(np.array(route['points'])[:,1]), 0.)
+        self.assertAlmostEqual(route['length'], .8)
+
     def test_temporal_weights_do_not_bridge_unobserved_spans(self):
         shown = np.array([1,1,1,0,1,1,1], bool)
         values = time_weights(7, np.array([2,4]), shown, 2)
