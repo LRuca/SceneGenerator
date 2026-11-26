@@ -77,20 +77,22 @@ def visible_fragments(row, arrays, excluded):
     return result
 
 
-def heldout_support(fragment, visible, arrays, tolerance):
-    t = visible['frame']
-    origin = arrays['c2w'][t, :3, 3]
-    rotation = arrays['c2w'][t, :3, :3]
-    K = arrays['K'][t]
+def project_fragment(world, inward, arrays, frame):
+    origin = arrays['c2w'][frame, :3, 3]
+    rotation = arrays['c2w'][frame, :3, :3]
+    K = arrays['K'][frame]
 
-    def project(points):
-        local = (points - origin) @ rotation
-        projected = local @ K.T
-        return projected[:, :2] / projected[:, 2:].clip(1e-8), local[:, 2]
-
-    xy, depth = project(fragment['world'])
-    direction = project(fragment['world'] + fragment['inward'])[0] - xy
+    local = (world - origin) @ rotation
+    points = local @ K.T
+    inside = (local + inward @ rotation) @ K.T
+    xy = points[:, :2] / points[:, 2:].clip(1e-8)
+    direction = inside[:, :2] / inside[:, 2:].clip(1e-8) - xy
     direction /= np.linalg.norm(direction, axis=1, keepdims=True).clip(1e-8)
+    return xy, direction, local[:, 2]
+
+
+def heldout_support(fragment, visible, arrays, tolerance):
+    xy, direction, depth = project_fragment(fragment['world'], fragment['inward'], arrays, visible['frame'])
     error, nearest = cKDTree(visible['pixels']).query(xy)
     facing = np.sum(visible['normals'][nearest] * direction, axis=1)
     matched = (depth > 0.) & (error <= tolerance) & (facing >= .6)
@@ -134,18 +136,27 @@ def fit_boundaries(rows, arrays, masks):
                 span = float(np.linalg.norm(np.diff(world, axis=0), axis=1).sum())
                 candidates.append((span, len(checked), sample['frame'], world, sample['inward'][run], checked))
         accepted = []
-        # One physical boundary can enter and leave view several times. Retain
-        # supported uncovered fragments after removing duplicate world sections.
+        # A boundary may enter view again. Leave already supported portions
+        # fixed even if another depth estimate places them slightly farther away.
         for _, _, frame, world, inward, witnesses in sorted(candidates, key=lambda item: item[:2], reverse=True):
             new = np.ones(len(world), bool)
             if accepted:
-                nearest = cKDTree(np.concatenate(accepted)).query(world)[0]
-                new = nearest > 2 * np.linalg.norm(inward, axis=1)
+                old_world = np.concatenate([row['points'] for row in accepted])
+                old_inward = np.concatenate([row['inward'] for row in accepted])
+                nearest = cKDTree(old_world).query(world)[0]
+                new &= nearest > 2 * np.linalg.norm(inward, axis=1)
+                xy, normal, _ = project_fragment(world, inward, arrays, frame)
+                ref_xy, ref_normal, ref_depth = project_fragment(old_world, old_inward, arrays, frame)
+                shown = ref_depth > 0.
+                if shown.any():
+                    distance, nearest = cKDTree(ref_xy[shown]).query(xy)
+                    same_side = (ref_normal[shown][nearest] * normal).sum(1) >= .6
+                    new &= (distance > tolerance) | ~same_side
             for run in supported_runs(new):
                 checked = sorted(t for t, good in witnesses.items() if good[run].sum() >= 7)
                 if not checked:
                     continue
-                accepted.append(world[run])
-                boundaries.append(dict(id=name, frame=frame, heldout_frames=checked,
-                                       points=world[run], inward=inward[run]))
+                accepted.append(dict(id=name, frame=frame, heldout_frames=checked,
+                                     points=world[run], inward=inward[run]))
+        boundaries.extend(accepted)
     return boundaries
