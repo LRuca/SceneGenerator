@@ -252,6 +252,48 @@ class TerrainPoseTest(unittest.TestCase):
         np.testing.assert_array_equal(fitted[:3, :3], root[:3, :3])
         return report, fitted, root
 
+    def test_two_contacts_can_require_tilt_even_with_a_valid_image_pose(self):
+        from scipy.spatial.transform import Rotation
+        from scene_baseline.geometry import box_matrix
+        from scene_baseline.terrain_pose import project, refine_terrain_poses
+
+        camera = np.eye(4)
+        K = np.array([[160., 0., 79.5], [0., 160., 49.5], [0., 0., 1.]])
+        root = np.eye(4)
+        root[:3, 3] = [0., .1, 4.]
+        rolled = root.copy()
+        rolled[:3, :3] = Rotation.from_rotvec([0., 0., .085]).as_matrix()
+        size = np.array([1., .2, 1.])
+        local = box_matrix([0., 0., 0.], size)
+        actor = dict(id='actor', motion='rigid', renderable=[True], entity_to_world=[root.tolist()],
+                     initialization=dict(rigid_pose_source='object_sfm'),
+                     parts=[dict(id='body', kind='box', canonical_to_entity=local.tolist())])
+        ground = np.eye(4)
+        ground[:3, :3] = [[1, 0, 0], [0, 0, 1], [0, -1, 0]]
+        support = dict(id='terrain', motion='static', renderable=[True], entity_to_world=[ground.tolist()],
+                       parts=[dict(id='surface', kind='terrain', vertices=[[-3, -7, 0], [3, -7, 0],
+                                   [-3, -1, 0], [3, -1, 0]], faces=[[0, 1, 2], [1, 3, 2]])])
+        scene = dict(entities=[actor, support])
+        _, labels = render_parts(scene_parts(scene, 0), K, camera, 100, 160)
+        actor['entity_to_world'] = [rolled.tolist()]
+        dims = np.array([160, 100])
+        anchors = np.array([[-.45, -.5, 0.], [.45, -.5, 0.]])
+        contacts = []
+        for point, uv in zip(anchors, project(anchors*size + root[:3, 3], camera, K) / dims):
+            contacts.append(dict(kind='supported_by', basis='observed', subject='actor', object='terrain',
+                                 subject_part='body', object_part='surface', subject_anchor=point.tolist(),
+                                 source_contacts=[dict(frame=0, uv=uv.tolist())]))
+        points = np.array([[-.5, -.5, -.5], [.5, -.5, -.5], [0., .5, -.5]])
+        uv = project(points*size + root[:3, 3], camera, K) / dims
+        spatial = dict(entities=[dict(id='actor', rigid_pose=dict(keys=[dict(
+            frame=0, points=[dict(local=p, uv=v) for p, v in zip(points, uv)])]))])
+        report, = refine_terrain_poses(scene, dict(c2w=camera[None], K=K[None]),
+                                      [dict(phases=[dict(relations=contacts)])], spatial,
+                                      {'actor': (labels == 0)[None]})
+        self.assertEqual(report['baseline_matching_contacts'], 0)
+        self.assertEqual(report['matching_contacts'], 2)
+        self.assertEqual(report['chosen_windows'][0]['direction'], 'tilt')
+
     def test_contact_and_landmarks_agree(self):
         report, fitted, root = self.run_candidate(consistent=True)
         self.assertEqual(report['status'], 'adjusted')
@@ -262,7 +304,7 @@ class TerrainPoseTest(unittest.TestCase):
         report, _, _ = self.run_candidate(consistent=True, protect_track=True)
         full_trial = report['trials'][0]
         self.assertEqual(full_trial['matching_contacts'], 1)
-        self.assertIn(('actor', 'travel', 0, 2), full_trial['lost_projection_checks'])
+        self.assertIn(('actor', 'travel', 'image', 0, 2), full_trial['lost_projection_checks'])
         self.assertFalse(full_trial['preserved'])
         self.assertFalse(report['selected']['lost_projection_checks'])
 

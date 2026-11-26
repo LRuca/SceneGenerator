@@ -7,11 +7,13 @@ import cv2
 import numpy as np
 import torch
 from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
 
 from .contact_geometry import contact_cost, sampled_patch
 from .event_review import surface_contact_check
 from .geometry import render_parts, scene_parts
 from .image_track import review_track
+from .rigid_facing import review_facing_track
 from .terrain import contact_triangles, has_independent_rigid_pose, surface_contact, validate_mesh
 
 
@@ -48,6 +50,8 @@ def refine_terrain_poses(scene, bundle, groups, spatial, masks):
     entities = {e['id']: e for e in scene['entities']}
     tracks = [(e['id'], track) for e in spatial.get('entities', ()) for track in e.get('image_tracks', ())]
     specs = {e['id']: e.get('rigid_pose') for e in spatial.get('entities', ())}
+    facing = [(e['id'], specs[e['id']]['front_axis'], track) for e in spatial.get('entities', ())
+              for track in e.get('facing_tracks', ())]
     samples = defaultdict(lambda: defaultdict(list))
     surfaces = {}
     for group in groups:
@@ -73,11 +77,11 @@ def refine_terrain_poses(scene, bundle, groups, spatial, masks):
                     if actor['renderable'][t] and support['renderable'][t]:
                         samples[actor['id']][t].append((part, np.asarray(anchors), surfaces[key], row['uv'],
                                                         rel.get('contact_patch')))
-    return [_refine_actor(scene, entities[eid], bundle, by_frame, specs[eid], masks[eid], tracks)
+    return [_refine_actor(scene, entities[eid], bundle, by_frame, specs[eid], masks[eid], tracks, facing)
             for eid, by_frame in samples.items()]
 
 
-def _refine_actor(scene, actor, bundle, contacts, spec, mask, tracks):
+def _refine_actor(scene, actor, bundle, contacts, spec, mask, tracks, facing):
     from .interaction_refinement import CONTACT_IMAGE_TOLERANCE
 
     source_points = rigid_source_points(actor, spec)
@@ -88,7 +92,7 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask, tracks):
     n, h, w = mask.shape
     image_wh = np.array([w, h])
     image_tolerance = max(3., CONTACT_IMAGE_TOLERANCE * min(image_wh))
-    displacement = np.zeros((n, 3))
+    displacement = np.zeros((n, 5))
     limits = np.zeros(n)
     by_frame = {}
     for t, rows in contacts.items():
@@ -102,46 +106,60 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask, tracks):
         by_frame[t] = values
         limits[t] = .5 * np.median([row[-1] for row in values])
 
-    def landmark_error(t, shift):
+    def pose_adjustment(t, shift):
+        adjustment = np.eye(4)
+        adjustment[:3, 3] = shift[:3]
+        if len(shift) > 3 and np.any(shift[3:]):
+            axes = pose[t, :3, :3]
+            origin = pose[t, :3, 3]
+            tilt = Rotation.from_rotvec([shift[3], 0., shift[4]]).as_matrix()
+            rotation = axes @ tilt @ np.linalg.inv(axes)
+            adjustment[:3, :3] = rotation
+            adjustment[:3, 3] += origin - rotation @ origin
+        return adjustment
+
+    def landmark_error(t, adjustment):
         local, uv, weight = source_points[t]
-        world = local @ pose[t, :3, :3].T + pose[t, :3, 3] + shift
+        moved = adjustment @ pose[t]
+        world = local @ moved[:3, :3].T + moved[:3, 3]
         return (project(world, camera[t], intrinsics[t]) - uv * image_wh) * np.sqrt(weight[:, None])
 
-    for t, rows in by_frame.items():
-        def residual(shift):
-            errors = [shift / limits[t] * .35]
-            if t in source_points:
-                errors.append(landmark_error(t, shift).ravel() / image_tolerance)
-            for _, _, _, surface, triangles, uv, patch, points, unit in rows:
-                xyz = points + shift
-                support = surface['canonical_to_world']
-                local = (xyz - support[:3, 3]) @ support[:3, :3]
-                gap, overflow = surface_contact(torch.from_numpy(local), triangles)
-                pixels = project(xyz, camera[t], intrinsics[t])
-                pixel_error = (pixels - uv * image_wh) / image_tolerance
-                gaps, outside = gap.numpy() / unit, overflow.numpy() / unit
-                if patch and len(points) > 1:
-                    z = (xyz - camera[t, :3, 3]) @ camera[t, :3, 2]
-                    distance = np.where(z > 1e-5, np.linalg.norm(pixel_error, axis=1), np.inf)
-                    index = np.argmin(contact_cost(gaps, outside, distance))
-                    gaps, outside, pixel_error = gaps[index:index+1], outside[index:index+1], pixel_error[index:index+1]
-                errors.extend([gaps / .08, outside / .03, pixel_error[0]])
-            return np.concatenate(errors)
+    def residual(t, shift):
+        adjustment = pose_adjustment(t, shift)
+        errors = [shift[:3] / limits[t] * .35, shift[3:] * 2.]
+        if t in source_points:
+            errors.append(landmark_error(t, adjustment).ravel() / image_tolerance)
+        for _, _, _, surface, triangles, uv, patch, points, unit in by_frame[t]:
+            xyz = points @ adjustment[:3, :3].T + adjustment[:3, 3]
+            support = surface['canonical_to_world']
+            local = (xyz - support[:3, 3]) @ support[:3, :3]
+            gap, overflow = surface_contact(torch.from_numpy(local), triangles)
+            pixels = project(xyz, camera[t], intrinsics[t])
+            pixel_error = (pixels - uv * image_wh) / image_tolerance
+            gaps, outside = gap.numpy() / unit, overflow.numpy() / unit
+            if patch and len(points) > 1:
+                z = (xyz - camera[t, :3, 3]) @ camera[t, :3, 2]
+                distance = np.where(z > 1e-5, np.linalg.norm(pixel_error, axis=1), np.inf)
+                index = np.argmin(contact_cost(gaps, outside, distance))
+                gaps, outside, pixel_error = gaps[index:index+1], outside[index:index+1], pixel_error[index:index+1]
+            errors.extend([gaps / .08, outside / .03, pixel_error[0]])
+        return np.concatenate(errors)
 
-        fit = least_squares(residual, displacement[t], bounds=(-limits[t], limits[t]),
+    for t in by_frame:
+        fit = least_squares(lambda shift: residual(t, shift), displacement[t, :3], bounds=(-limits[t], limits[t]),
                             loss='soft_l1', max_nfev=25)
-        displacement[t] = fit.x / max(1., np.linalg.norm(fit.x) / limits[t])
+        displacement[t, :3] = fit.x / max(1., np.linalg.norm(fit.x) / limits[t])
 
     # Each evidence frame has its own correction and shared, visible neighbors.
     shown = np.asarray(actor['renderable'], bool)
 
     def time_window(t, shift):
         window = np.zeros_like(displacement)
-        window[t] = shift
+        window[t, :len(shift)] = shift
         for neighbor in (t - 1, t + 1):
             if 0 <= neighbor < n and shown[neighbor] and neighbor not in contacts:
                 touching = sum(i in contacts for i in (neighbor - 1, neighbor + 1))
-                window[neighbor] = shift / (touching + 1)
+                window[neighbor, :len(shift)] = shift / (touching + 1)
         return window
 
     windows = {t: time_window(t, displacement[t]) for t in sorted(by_frame)}
@@ -150,9 +168,9 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask, tracks):
     @lru_cache(maxsize=256)
     def frame_contacts(t, shift):
         report = []
+        adjustment = pose_adjustment(t, shift)
         for kind, matrix, anchors, surface, triangles, uv, patch, _, _ in by_frame[t]:
-            moved = matrix.copy()
-            moved[:3, 3] += shift
+            moved = adjustment @ matrix
             report.append(surface_contact_check(
                 dict(kind=kind, canonical_to_world=moved), surface, anchors,
                 triangles=triangles, source=(uv, camera[t], intrinsics[t], image_wh), patch=patch))
@@ -162,11 +180,15 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask, tracks):
         return [row for t in by_frame for row in frame_contacts(t, tuple(delta[t]))]
 
     active = np.any([np.linalg.norm(window, axis=1) > 1e-9 for window in windows.values()], axis=0)
+    tilt_frames = {t for t, rows in by_frame.items() if len(rows) > 1}
+    for t in tilt_frames:
+        active |= np.any(time_window(t, np.ones(5)), axis=1)
     frames = np.flatnonzero(active)
     tracks = [(eid, track) for eid, track in tracks if any(active[row['frame']] for row in track['samples'])]
-    audit_frames = {row['frame'] for _, track in tracks for row in track['samples']}
+    facing = [(eid, axis, track) for eid, axis, track in facing if any(active[row['frame']] for row in track['samples'])]
+    audit_frames = {row['frame'] for value in (*tracks, *facing) for row in value[-1]['samples']}
     # Review action samples at the same raster size as the final event audit.
-    width = 160 if tracks else min(160, w)
+    width = 160 if tracks or facing else min(160, w)
     height = max(1, round(h * width / w))
     sx, sy = width / w, height / h
     raster = np.array([[sx, 0, (sx - 1) / 2], [0, sy, (sy - 1) / 2], [0, 0, 1]])
@@ -174,6 +196,8 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask, tracks):
     observed_masks = {}
     entity_labels = {e['id']: i for i, e in enumerate(scene['entities'])}
     actor_label = entity_labels[actor['id']]
+    facing_poses = {e['id']: np.asarray(e['entity_to_world']) for e in scene['entities']
+                    if any(e['id'] == eid for eid, _, _ in facing)}
     for t in sorted(set(frames) | audit_frames):
         parts = scene_parts(scene, t)
         owned = [i for i, part in enumerate(parts) if part['entity_id'] == actor['id']]
@@ -191,11 +215,8 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask, tracks):
     @lru_cache(maxsize=256)
     def visible_labels(t, shift):
         parts, owned, background, background_order, background_labels, K = raster_inputs[t]
-        moved = []
-        for part in parts:
-            matrix = np.array(part['canonical_to_world'])
-            matrix[:3, 3] += shift
-            moved.append(dict(part, canonical_to_world=matrix))
+        adjustment = pose_adjustment(t, shift)
+        moved = [dict(part, canonical_to_world=adjustment @ part['canonical_to_world']) for part in parts]
         depth, indices = render_parts(moved, K, camera[t], height, width)
         order = np.asarray([*owned, -1])[indices]
         visible = (depth < background) | ((indices >= 0) & (depth == background) & (order < background_order))
@@ -215,8 +236,20 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask, tracks):
             samples = {row['frame']: visible_labels(row['frame'], tuple(delta[row['frame']])) == entity_labels[eid]
                        for row in track['samples']}
             positions, changes = review_track(track, samples, np.array([width, height]))
-            key = (eid, track['action_ids'][0])
+            key = (eid, track['action_ids'][0], 'image')
             passed.update((*key, row['frame']) for row in positions if row['matches'])
+            passed.update((*key, *row['frames']) for row in changes if row['matches'])
+        for eid, axis, track in facing:
+            target = pose.copy() if eid == actor['id'] else facing_poses[eid]
+            seen = {}
+            for row in track['samples']:
+                t = row['frame']
+                seen[t] = np.count_nonzero(visible_labels(t, tuple(delta[t])) == entity_labels[eid]) >= 8
+                if eid == actor['id']:
+                    target[t] = pose_adjustment(t, delta[t]) @ pose[t]
+            samples, changes = review_facing_track(track, target, camera, axis, seen)
+            key = (eid, track['action_ids'][0], 'facing')
+            passed.update((*key, row['frame']) for row in samples if row['matches'])
             passed.update((*key, *row['frames']) for row in changes if row['matches'])
         return passed
 
@@ -226,14 +259,14 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask, tracks):
     baseline_matches = np.array([row['matches'] for row in first])
     baseline_projection = projection_checks(baseline)
     keys = sorted(set(frames) & source_points.keys())
-    initial_landmarks = np.array([np.linalg.norm(landmark_error(t, baseline[t])) for t in keys])
+    initial_landmarks = np.array([np.linalg.norm(landmark_error(t, pose_adjustment(t, baseline[t]))) for t in keys])
     def assess(delta):
         results = contact_results(delta)
         matches = np.array([row['matches'] for row in results])
         difference = occupancy_iou(delta) - initial_iou
         worst_iou = float(difference.min(initial=0.))
         mean_iou = float(difference.mean()) if len(difference) else 0.
-        landmarks = np.array([np.linalg.norm(landmark_error(t, delta[t])) for t in keys])
+        landmarks = np.array([np.linalg.norm(landmark_error(t, pose_adjustment(t, delta[t]))) for t in keys])
         worst_landmark = float((landmarks - initial_landmarks).max(initial=0.))
         projected = projection_checks(delta)
         lost_projection = sorted(baseline_projection - projected)
@@ -286,20 +319,33 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask, tracks):
             length = np.linalg.norm(normal)
             if length > 1e-9:
                 normal /= length
-                shift = normal * (displacement[frame] @ normal)
+                shift = normal * (displacement[frame, :3] @ normal)
                 magnitude = np.linalg.norm(shift)
                 scales = [scale for scale in (.5, 1., 1.5, 2.) if 1e-9 < scale * magnitude <= limits[frame]]
                 direction = 'support_normal'
                 decision = choose_window(time_window(frame, shift), scales, local_delta, count)
+        if frame in tilt_frames:
+            # Multiple witnessed contacts can distinguish a tilt from a shared translation.
+            trial_delta = decision[1] if decision else local_delta
+            if not all(row['matches'] for row in frame_contacts(frame, tuple(trial_delta[frame]))):
+                limit = np.r_[[limits[frame]] * 3, [.13, .13]]
+                for seed in (0., -.07, .07):
+                    fit = least_squares(lambda shift: residual(frame, shift), [0., 0., 0., seed, 0.],
+                                        bounds=(-limit, limit), loss='soft_l1', max_nfev=45)
+                    shift = fit.x.copy()
+                    shift[:3] /= max(1., np.linalg.norm(shift[:3]) / limits[frame])
+                    shift[3:] /= max(1., np.linalg.norm(shift[3:]) / .13)
+                    tilt_trial = choose_window(time_window(frame, shift), fractions, local_delta, count)
+                    if tilt_trial and (decision is None or rank(tilt_trial[2]) > rank(decision[2])):
+                        direction, decision = 'tilt', tilt_trial
         if decision:
             fraction, local_delta, local_best = decision
             local_windows[frame] = direction, fraction
     if rank(local_best) > rank(best):
         delta, best, chosen_windows = local_delta, local_best, local_windows
     if chosen_windows:
-        adjusted = pose.copy()
-        adjusted[:, :3, 3] += delta
-        actor['entity_to_world'] = adjusted.tolist()
+        actor['entity_to_world'] = [(pose_adjustment(t, shift) @ pose[t]).tolist()
+                                    for t, shift in enumerate(delta)]
     return dict(entity=actor['id'], status='adjusted' if chosen_windows else 'protected',
                 contact_count=len(first), baseline_matching_contacts=int(baseline_matches.sum()),
                 matching_contacts=best['matching_contacts'], trials=trials,
