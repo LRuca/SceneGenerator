@@ -1,9 +1,15 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock
 
 import numpy as np
 
+from scene_baseline.continuous_route_markup import evaluate_route, fit_route, parse_route
 from scene_baseline.route_markup_fit import display_point, fit_entity, marks, plane_coordinates, time_weights
+from scene_baseline.storage import BASE, reference, write_json
 from tools.scene_data.route_markup import compare
+from tools.scene_data.run_auto import try_route_markup
 
 
 class RouteMarkupTests(unittest.TestCase):
@@ -92,6 +98,80 @@ class RouteMarkupTests(unittest.TestCase):
         self.assertFalse(compare(old, new, {}, {}, {'actor'})['accepted'])
         new['events'][1] = crop
         self.assertTrue(compare(old, new, {}, {}, {'actor'})['accepted'])
+
+    def ordered_route(self):
+        actor = dict(self.actor, entity_to_world=np.asarray(self.actor['entity_to_world']).copy())
+        actor['entity_to_world'][:, :3, 3] = np.stack((np.linspace(-.95, .95, self.n),
+                                                       np.zeros(self.n), np.repeat(3., self.n)), axis=1)
+        actor['entity_to_world'] = actor['entity_to_world'].tolist()
+        stops = [(1, -.60, 'near', .27), (4, .32, 'far', -.27)]
+        gates, visits = [], []
+        for i, (frame, x, side, y) in enumerate(stops):
+            key = f'g{i}'
+            gates.append(dict(id=key, side=side, near_sign=1, center=[x, 0., 0.], forward=[1., 0., 0.],
+                              lateral=[0., 1., 0.], radius=.07, time_range=[frame-1,frame+1],
+                              witnesses=[dict(frames=[frame-1,frame+1], landmark='same')],
+                              boundary_side_allowed=False, boundary_frames=[]))
+            visits.append(dict(gate=key, frame=frame, side=side, relation='pass'))
+        top_sketch = [(0,-.95,0.), *[(t,x,y) for t,x,_,y in stops], (6,.95,0.)]
+        waypoints = [dict(frame=t, uv=((display_point([x,y,0.], self.top) + .5) / self.top['size']).tolist())
+                     for t,x,y in top_sketch]
+        contract = dict(entity='actor', frames=[0,6], gates=gates)
+        plan = dict(entity='actor', waypoints=waypoints, visits=visits)
+        return actor, contract, plan
+
+    def test_ordered_route_solves_opposite_sides_in_a_single_timed_fit(self):
+        actor, contract, plan = self.ordered_route()
+        clean, conflicts = parse_route(dict(route=plan), contract)
+        self.assertEqual(conflicts, [])
+        self.assertFalse(any(c['matches'] for c in evaluate_route(actor, contract, clean)))
+        bundle = dict(self.bundle, c2w=np.repeat(np.eye(4)[None], self.n, axis=0),
+                      K=np.repeat(np.array([[50.,0.,40.],[0.,50.,30.],[0.,0.,1.]])[None], self.n, axis=0))
+        fitted = fit_route(actor, bundle, contract, clean, self.top, [], 1.)
+        checks = evaluate_route(fitted, contract, clean)
+        self.assertTrue(all(c['matches'] for c in checks), checks)
+        self.assertLess(checks[0]['crossing_frame'], checks[1]['crossing_frame'])
+        np.testing.assert_allclose(np.asarray(fitted['entity_to_world'])[:, 2, 3], 3.)
+
+    def test_illegal_gate_side_or_route_order_is_a_semantic_conflict(self):
+        _, contract, plan = self.ordered_route()
+        plan['visits'][0]['side'] = 'far'
+        route, errors = parse_route(dict(route=plan), contract)
+        self.assertIsNone(route)
+        self.assertIn('side', errors[0])
+        plan['visits'][0]['side'] = 'near'
+        plan['visits'].reverse()
+        route, errors = parse_route(dict(route=plan), contract)
+        self.assertIsNone(route)
+        self.assertIn('order', errors[0])
+
+    def test_only_a_semantic_conflict_requeries_a_complete_route(self):
+        for fit_status, expected_queries in [('retained_baseline', 1), ('semantic_conflict', 2)]:
+            with self.subTest(fit_status=fit_status), TemporaryDirectory(dir=BASE) as tmp:
+                root = Path(tmp)
+                model = root/'model'
+                model.mkdir()
+                write_json(model/'geometry_review_context.json', {})
+                auto = Mock(out=root/'run')
+
+                def query(step, *_):
+                    request = auto.out/step
+                    request.mkdir(parents=True)
+                    write_json(request/'marks.json', {})
+                    write_json(request/'report.json', dict(status='proposed', marks=reference(request/'marks.json')))
+
+                def solve(step, _):
+                    trial = auto.out/step
+                    trial.mkdir()
+                    write_json(trial/'report.json', dict(status=fit_status, mode='continuous_route'))
+
+                auto.module.side_effect = query
+                auto.run.side_effect = solve
+                auto.count.side_effect = lambda step, file: dict(status='proposed', marks=reference(file.parent/'marks.json'))
+                actual, report = try_route_markup(auto, 0, model)
+                self.assertEqual(actual, model)
+                self.assertEqual(report['status'], fit_status)
+                self.assertEqual(auto.module.call_count, expected_queries)
 
 
 if __name__ == '__main__':

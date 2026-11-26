@@ -6,8 +6,13 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
+from scipy.spatial import ConvexHull
 
+from scene_baseline.continuous_route_markup import (
+    SOLIDS, controls_at, evaluate_route, fit_route, neighboring_penetrations, parse_route,
+    route_contract, solid_parts, station_point,
+)
 from scene_baseline.event_review import review
 from scene_baseline.geometry import part_mesh, scene_parts
 from scene_baseline.local_occlusion_refinement import solid_penetrations
@@ -35,6 +40,156 @@ or the route is ambiguous. Return JSON with one key points: an array of objects
 {entity, landmark, canvas, evidence_id, uv:[x,y]}. Every evidence_id must be from the offered
 evidence for that same entity and frame. Omit optional or uncertain edits. Return an empty array
 when the available images do not support a bounded correction."""
+
+ROUTE_PROMPT = """Describe one complete timed support-plane route through the offered source interval.
+Use the source storyboard as evidence for travel direction and visits. The common top canvas
+shows the current proxy track and modeled obstacle footprints for reference. Propose the
+track of the moving proxy's center (middle of its body axis for a deformable proxy).
+Use 3 to 32 waypoints with absolute normalized [x,y] coordinates on the standalone top canvas.
+Cover the first and last offered frames. Add a waypoint at each material change of direction.
+Report all source-bound gate IDs exactly once, in order of travel, with a proposed frame
+and the source-supported near/far side. Near/far are camera-relative as specified for each gate,
+not screen left/right. A gate marked boundary_side_allowed may be a boundary_side if the
+same track is already passing it as the clip opens or has not finished as the clip ends.
+All other visits use pass. Gate landmarks and witness frames may differ from the center's
+visit time. Use a reasonable center visit frame in the offered time range. The solver will
+adjust metric coordinates and timing while preserving order and side. Do not encode exact
+clearance, borrow an obstacle's position as a waypoint, or add visits to unsupported members.
+Use the additional named occlusions to guide the sketch before, between and after those visits.
+For these members, retain the visible ordering without inferring a timed crossing from an occlusion.
+Return JSON {route:{entity,waypoints:[{frame,uv:[x,y]}],
+visits:[{gate,frame,side,relation}]}}. If source evidence cannot support the ordered route,
+return {route:null,reason:"..."}."""
+
+
+def source_storyboard(bundle, contract, out):
+    first, last = contract['frames']
+    frames = {first, last}
+    for gate in contract['gates']:
+        lo, hi = gate['frames']
+        frames.update(c.get('witness_frame', (lo + hi) // 2) for c in gate['witnesses'])
+    for observation in contract['occlusions']:
+        frames.update(observation['frames'])
+    frames.update(np.linspace(first, last, min(9, last - first + 1)).round().astype(int).tolist())
+    frames = sorted(frames)
+    if len(frames) > 16:
+        frames = [frames[i] for i in np.linspace(0, len(frames) - 1, 16).round().astype(int)]
+    width, height = 336, 206
+    canvas = Image.new('RGB', (3 * width, ((len(frames) + 2) // 3) * height), '#17232d')
+    draw = ImageDraw.Draw(canvas)
+    for i, t in enumerate(frames):
+        x, y = i % 3 * width, i // 3 * height
+        image = Image.fromarray((bundle['rgb'][t] * 255).clip(0, 255).astype('uint8'))
+        image.thumbnail((width, height - 21))
+        canvas.paste(image, (x + (width - image.width) // 2, y + 20))
+        draw.text((x + 7, y + 4), f'Frame {t} | {bundle["times_s"][t]:.2f}s', fill='white')
+    path = out/'source_storyboard.jpg'
+    canvas.save(path, quality=92)
+    return reference(path)
+
+
+def route_canvas(scene, contract, out):
+    actor = next(e for e in scene['entities'] if e['id'] == contract['entity'])
+    frames = range(contract['frames'][0], contract['frames'][1] + 1)
+    roots = np.array([station_point(controls_at(actor, t), .5) for t in frames])
+    up = np.asarray(scene['ground_normal'], float)
+    up /= np.linalg.norm(up)
+    along = np.asarray(contract['gates'][0]['forward'])
+    basis = np.stack((along, np.cross(up, along)), axis=1)
+    names = {g['obstacle'] for g in contract['gates']}
+    labels = defaultdict(list)
+    for gate in contract['gates']:
+        labels[gate['obstacle'], gate['part']].append(gate['id'])
+    for key in {(row['obstacle'], row['part']) for row in contract['occlusions']}:
+        if key not in labels:
+            labels[key].append(key[1])
+    footprints = []
+    for entity in scene['entities']:
+        if entity['id'] not in names:
+            continue
+        pose = np.asarray(entity['entity_to_world'][0])
+        for p in entity['parts']:
+            if p['kind'] not in SOLIDS:
+                continue
+            matrix = pose @ np.asarray(p['canonical_to_entity'])
+            vertices = part_mesh(dict(kind=p['kind'], canonical_to_world=matrix))[0]
+            xy = vertices @ basis
+            footprints.append((xy[ConvexHull(xy).vertices], labels[entity['id'], p['id']]))
+    width, height = 920, 490
+    scale_points = np.concatenate([roots @ basis, *[p for p, _ in footprints]])
+    low, high = scale_points.min(0), scale_points.max(0)
+    scale = min((width - 130) / max(high[0] - low[0], 1e-6),
+                (height - 140) / max(high[1] - low[1], 1e-6))
+    shift = np.array([width, height]) / 2 - (low + high) * scale / 2
+    image = Image.new('RGB', (width, height), '#17232d')
+    draw = ImageDraw.Draw(image)
+    draw.text((18, 15), 'Common top canvas | purple = current center track | gray = modeled footprints',
+              fill='white')
+    for polygon, gate_ids in footprints:
+        xy = polygon * scale + shift
+        draw.polygon([tuple(p) for p in xy], fill='#657986')
+        if gate_ids:
+            x, y = xy.mean(0)
+            draw.text((x + 6, y + 9), '/'.join(gate_ids), fill='white')
+    xy = roots @ basis * scale + shift
+    draw.line([tuple(p) for p in xy], fill='#bd91e4', width=3)
+    for i in np.linspace(0, len(xy) - 1, min(8, len(xy))).round().astype(int):
+        x, y = xy[i]
+        draw.ellipse((x - 3, y - 3, x + 3, y + 3), fill='#dbb5ff')
+        draw.text((x + 4, y - 14), f'f{frames[i]}', fill='#dbb5ff')
+    path = out/'route_top.jpg'
+    image.save(path, quality=95)
+    return dict(basis=basis.tolist(), size=[width, height], scale=float(scale),
+                shift=shift.tolist(), image=reference(path))
+
+
+def draw_route(request, plan, out, actor=None):
+    view = request['route_canvas']
+    image = Image.open(verify(view['image'])).convert('RGB')
+    draw = ImageDraw.Draw(image)
+    points = np.array([point['uv'] for point in plan['waypoints']]) * view['size'] - .5
+    if actor is not None:
+        start, end = request['route_contract']['frames']
+        roots = np.array([station_point(controls_at(actor, t), .5) for t in range(start, end + 1)])
+        fitted = roots @ np.asarray(view['basis']) * view['scale'] + view['shift']
+        draw.line([tuple(p) for p in fitted], fill='#9ee984', width=3)
+    draw.line([tuple(p) for p in points], fill='#56e3ed', width=3)
+    for point, (x, y) in zip(plan['waypoints'], points):
+        draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill='#56e3ed')
+        draw.text((x + 6, y + 6), f'f{point["frame"]}', fill='#56e3ed')
+    legend = 'Cyan = VLM proposal' + (' | Green = geometric candidate' if actor is not None else '')
+    draw.text((18, 36), legend, fill='white')
+    image.save(out, quality=95)
+
+
+def query_route(scene, bundle, contract, request, out, feedback):
+    request['route_contract'] = contract
+    request['route_canvas'] = route_canvas(scene, contract, out)
+    request['storyboard'] = source_storyboard(bundle, contract, out)
+    instructions = dict(entity=contract['entity'], frames=contract['frames'],
+                        gates=[{k: g[k] for k in ('id', 'obstacle', 'part', 'side', 'time_range', 'witnesses',
+                                                'evidence', 'boundary_side_allowed')} for g in contract['gates']],
+                        occlusions=contract['occlusions'])
+    if feedback:
+        previous = read_json(feedback)
+        if previous['baseline'] != request['scene'] or previous['status'] != 'semantic_conflict':
+            raise ValueError('Route feedback needs the same baseline and a semantic conflict')
+        request['feedback'] = reference(feedback)
+        instructions['semantic_conflicts'] = previous['semantic_conflicts']
+    write_json(out/'request.json', request)
+    parts = [text_part(instructions),
+             text_part('Source storyboard in chronological reading order'),
+             image_part(verify(request['storyboard'])),
+             text_part('Standalone common top canvas. Normalize points against this entire image.'),
+             image_part(verify(request['route_canvas']['image']))]
+    try:
+        raw, reply = chat_json(ROUTE_PROMPT, parts)
+    except (VLMRequestError, ValueError) as exc:
+        write_json(out/'report.json', dict(status='markup_request_failed', reason=type(exc).__name__))
+        return
+    write_json(out/'response.json', raw)
+    write_json(out/'marks.json', dict(request=reference(out/'request.json'), reply=reply))
+    write_json(out/'report.json', dict(status='proposed', usage=usage(raw), marks=reference(out/'marks.json')))
 
 
 def review_inputs(model):
@@ -145,8 +300,21 @@ def query(model, out, feedback=None):
     scene, _, bundle = load_scene(path)
     actions = model/'action_coverage.json'
     required = set(read_json(actions)['required_failures']) if actions.is_file() else set()
-    targets, evidence = select_targets(scene, bundle, failed_evidence(scene, audit['events'], required))
+    failures = failed_evidence(scene, audit['events'], required)
+    targets, evidence = select_targets(scene, bundle, failures)
     out = new_run(out)
+    request = dict(schema='scene_data.route_markup.v1', scene=reference(path), context=reference(context_path),
+                   geometry=scene['geometry_manifest'])
+    contracts = []
+    for entity in sorted({item['entity'] for item in failures}):
+        contract = route_contract(scene, bundle, audit['events'], entity,
+                                  {x['event_index']: x for x in failures if x['entity'] == entity})
+        if contract is not None:
+            contracts.append(contract)
+    if contracts:
+        chosen = max(contracts, key=lambda contract: len(contract['gates']))
+        query_route(scene, bundle, chosen, request, out, feedback)
+        return
     if not evidence:
         write_json(out/'report.json', dict(status='no_supported_motion_targets'))
         return
@@ -182,8 +350,7 @@ def query(model, out, feedback=None):
         row.crop((width, 0, 2*width, row.height)).save(preview, quality=93)
         previews.append(dict(frame=t, image=reference(preview)))
         row.close()
-    request = dict(schema='scene_data.route_markup.v1', scene=reference(path), context=reference(context_path),
-                   geometry=scene['geometry_manifest'], views=views, previews=previews, targets=targets, evidence=evidence,
+    request.update(views=views, previews=previews, targets=targets, evidence=evidence,
                    route_plane=np.asarray(manifest['view_maps']['top']['basis']).T.tolist())
     instructions = dict(targets=targets, evidence=evidence,
                         canvases=[dict(id=k, kind=v['kind'], frame=v['frame'], size=v['size']) for k,v in views.items()])
@@ -236,7 +403,7 @@ def preserved_checks(events):
     return checks
 
 
-def compare(before, after, spatial, finite, actors):
+def compare(before, after, spatial, finite, actors, *, additional_gain=False):
     old, new = before['events'], after['events']
     if len(old) != len(new) or any(a['kind'] != b['kind'] or a['event'] != b['event'] for a, b in zip(old, new)):
         raise ValueError('Candidate changed the source event contract')
@@ -266,7 +433,7 @@ def compare(before, after, spatial, finite, actors):
                   penetration_delta=sum(p_after.values())-sum(p_before.values()))
     result['accepted'] = (not lost and not result['lost_actions'] and not conflicts and not worse_iou
                           and p_before.keys() <= p_after.keys() and
-                          bool(added or result['gained_actions'] or improved_clearance))
+                          bool(added or result['gained_actions'] or improved_clearance or additional_gain))
     return result
 
 
@@ -283,6 +450,70 @@ def candidate_windows(annotations):
             yield evidence, rows, 1., 1
 
 
+def solve_route(scene, path, context, request, doc, bundle, out):
+    contract, view = request['route_contract'], request['route_canvas']
+    verify(view['image'])
+    result = dict(mode='continuous_route', baseline=reference(path), request=doc['request'], trials=[])
+    outcome, conflicts = parse_route(doc['reply'], contract)
+    if outcome is None:
+        result.update(status='semantic_conflict' if conflicts else 'no_route_proposed', semantic_conflicts=conflicts)
+        write_json(out/'report.json', result)
+        return
+    result['route'] = outcome
+    draw_route(request, outcome, out/'route_proposal.jpg')
+    result['proposal'] = reference(out/'route_proposal.jpg')
+    entity = contract['entity']
+    index, actor = next((i, e) for i, e in enumerate(scene['entities']) if e['id'] == entity)
+    solids = solid_parts(scene, contract, np.asarray(view['basis']))
+    times = bundle['times_s']
+    baseline_collision = neighboring_penetrations(scene, contract, solids, times)
+    groups, spatial, finite = context['groups'], context['spatial'], context['finite_report'] or {}
+    baseline_file = out/'baseline_events.json'
+    review(path, groups, spatial, baseline_file, measure_occupancy=True)
+    baseline = read_json(baseline_file)
+    baseline_passes = evaluate_route(actor, contract, outcome)
+    result['baseline_visits'] = baseline_passes
+    already_passed = {row['gate'] for row in baseline_passes if row['matches']}
+    chosen = None
+    for i, (strength, sketch_seed) in enumerate(((.35, False), (.85, True))):
+        trial = new_run(out/f'route_{i}')
+        try:
+            updated = fit_route(actor, bundle, contract, outcome, view, solids, strength, sketch_seed=sketch_seed)
+            candidate = deepcopy(scene)
+            candidate['entities'][index] = updated
+            validate_scene(candidate, len(times))
+        except ValueError as exc:
+            result['trials'].append(dict(strength=strength, sketch_seed=sketch_seed, rejected_geometry=str(exc)))
+            continue
+        draw_route(request, outcome, trial/'route_overlay.jpg', updated)
+        target = trial/'scene.json'
+        write_json(target, candidate)
+        events = trial/'events.json'
+        review(target, groups, spatial, events, measure_occupancy=True)
+        passes = evaluate_route(updated, contract, outcome)
+        gained_visits = [row['gate'] for row in passes if row['matches'] and row['gate'] not in already_passed]
+        measured = compare(baseline, read_json(events), spatial, finite, {entity},
+                           additional_gain=bool(gained_visits))
+        collision = neighboring_penetrations(candidate, contract, solids, times)
+        new_penetrations = [dict(obstacle=o, part=p, frame=t, depth=v)
+                            for (o, p, t), v in collision.items()
+                            if baseline_collision.get((o, p, t), 0.) <= .025
+                            or v > baseline_collision[o, p, t] + .01]
+        accepted = measured['accepted'] and not new_penetrations and all(c['matches'] for c in passes)
+        measured.update(accepted=accepted, visits=passes, gained_route_visits=gained_visits,
+                        neighboring_conflicts=new_penetrations,
+                        overlay=reference(trial/'route_overlay.jpg'))
+        result['trials'].append(dict(strength=strength, sketch_seed=sketch_seed,
+                                     scene=reference(target), audit=reference(events), **measured))
+        score = (len(measured['gained_actions']), len(measured['gained_checks']), -measured['penetration_delta'])
+        if accepted and (chosen is None or score > chosen[0]):
+            chosen = score, reference(target), reference(events)
+    result['status'] = 'retained_baseline'
+    if chosen is not None:
+        result.update(status='adopted', scene=chosen[1], audit=chosen[2], selected_scope='continuous_route')
+    write_json(out/'report.json', result)
+
+
 def solve(model, response_path, out):
     context_path, context, path, _ = review_inputs(model)
     doc = read_json(response_path)
@@ -291,6 +522,9 @@ def solve(model, response_path, out):
     if (request['scene'] != reference(path) or request['context'] != reference(context_path)
             or request['geometry'] != scene['geometry_manifest']):
         raise ValueError('The route drawing belongs to a different model revision')
+    if 'route_contract' in request:
+        solve_route(scene, path, context, request, doc, bundle, new_run(out))
+        return
     for canvas in request['views'].values():
         verify(canvas['image'])
     out = new_run(out)
