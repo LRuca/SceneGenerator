@@ -310,7 +310,7 @@ def crop_projection_residual(uv, extent, axis, reverse, dimension):
 
 
 def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=160, device='cuda',
-           *, source_crops=None):
+           *, source_crops=None, full_scene_occlusion=False):
     from .scene import load_scene, load_observations, validate_scene
     from .geometry import scene_parts, render_parts
     from .joint_visibility_v20 import soft_hit
@@ -996,6 +996,34 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                         for eid, selector in zip((front, back), selectors)]
         return owner, other
 
+    local_scene_layers = []
+    for rel, selectors, target in local_targets:
+        front, back = rel['subject'], rel['object']
+        witnessed = (full_scene_occlusion and rel.get('require_overlap') and len(target[0]))
+        layers = []
+        if witnessed:
+            context = [(eid, (None, None)) for eid in entities if eid not in (front, back)]
+            if selectors[1] != (None, None):
+                context.append((back, (None, None)))
+            part, faces = selectors[0]
+            if faces is not None:
+                full = states[front]['faces']
+                marked = (full[:, None] == faces[None]).all(-1).any(-1)
+                if not marked.all():
+                    context.append((front, (part, full[~marked])))
+            elif part is not None and not states[front].get('spline'):
+                context.extend((front, (index, None)) for index in range(len(states[front]['kinds']))
+                               if index != part)
+            for eid, selector in context:
+                fixed = None
+                if eid not in adjustable:
+                    alpha, depth = sample_entity(initial[eid], eid, *target, selector=selector)
+                    if not torch.isfinite(depth).any():
+                        continue
+                    fixed = (alpha.detach(), depth.detach())
+                layers.append((eid, selector, fixed))
+        local_scene_layers.append(layers)
+
     def track_error(matrix, state):
         frames = state['track_frames']
         positions = state['track_positions']
@@ -1331,18 +1359,20 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         local_visibility = zero
         local_order = zero
         bilateral = zero
-        for rel, selectors, target in local_targets:
+        for (rel, selectors, target), context in zip(local_targets, local_scene_layers):
             if not len(target[0]):
                 continue
             (alpha, depth), other = local_samples(allmat, rel, selectors, target)
             valid = target[-1]
-            loss, _ = visible_owner_residual(alpha, depth, [other], valid, scale)
+            layers = [other, *(fixed if fixed is not None else sample_entity(allmat[eid], eid, *target, selector=selector)
+                               for eid, selector, fixed in context)]
+            loss, nearest = visible_owner_residual(alpha, depth, layers, valid, scale)
             local_visibility = local_visibility + loss
             endpoints = {rel['subject'], rel['object']}
-            if endpoints.intersection(corridor_specs):
+            if endpoints.intersection(corridor_specs) or full_scene_occlusion and rel.get('require_overlap'):
                 owner_hit = torch.isfinite(depth)
                 other_hit = torch.isfinite(other[1])
-                broken = ~owner_hit | (other_hit & (depth > other[1]))
+                broken = ~owner_hit | (depth > nearest + scale * 1e-6)
                 if rel.get('require_overlap'):
                     broken = broken | ~other_hit
                 ray_error = (broken & valid).sum(-1)/valid.sum(-1).clamp_min(1)
@@ -1354,6 +1384,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
             local_scale = min((float(states[eid]['section'].mean()) for eid in
                                (rel['subject'], rel['object']) if states[eid].get('spline')), default=scale)
             local_order = local_order + ordinal_residual(depth, other[1], valid, local_scale)
+            if context:
+                local_order = local_order + ordinal_residual(depth, nearest, valid, local_scale)
         if local_targets:
             local_visibility = local_visibility / len(local_targets)
             local_order = local_order / len(local_targets)
@@ -1589,7 +1621,8 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         violation = track_violation + ray_violation
         # Use evidence that directly establishes the route before comparing
         # approximations to the initial track of other body regions.
-        decisive_error = max((float(item) for item in witnesses), default=0.)
+        errors = [float(item) for item in witnesses]
+        decisive_error = sum(errors) if full_scene_occlusion else max(errors, default=0.)
         collision = float(pieces['corridor'].detach())
         key = (violation > 0, decisive_error > 0, decisive_error,
                collision > 1e-8, violation + collision, value)
@@ -1747,16 +1780,17 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
                                  rays=target[-1].sum(-1).tolist())
                             for front, back, target in clipped_targets],
         corridors=corridor_report, source_preservation=dict(
-            status=('preserved' if not best_key[0] else 'regression') if corridor_specs else 'not_applicable',
+            status=('preserved' if not best_key[0] else 'regression') if source_baseline else 'not_applicable',
             track_entity_order=[eid for eid in sorted(corridor_specs) if len(states[eid]['track_frames'])],
             local_relation_order=[dict(subject=rel['subject'], object=rel['object'], frames=target[0].tolist())
                                   for rel,_,target in local_targets if len(target[0]) and
-                                  {rel['subject'],rel['object']}.intersection(corridor_specs)],
+                                  ({rel['subject'], rel['object']}.intersection(corridor_specs)
+                                   or full_scene_occlusion and rel.get('require_overlap'))],
             baseline=[item.tolist() for item in source_baseline], candidate=best_source),
         weights=dict(whole_part_relative_projection=25, source_visibility=2, ownership_regression=4,
                      ray_depth_order=10, local_source_visibility=2, local_ray_depth_order=10, passage=8, bilateral_overlap=8, swept_clearance=6, section_fit=4, foreground=40, above=10, support=10, minimum_change=.1, temporal=.2, world_acceleration=.02, corridor=24),
         scope='Agent relations remain hypotheses; fixed visible source pixels; part-relative projection prior preserves small/distant objects; no contact/ownership event inferred from omitted arms',
-        metrics_role='advisory_only', automatic_acceptance=False))
+        full_scene_occlusion=full_scene_occlusion, metrics_role='advisory_only', automatic_acceptance=False))
     return p/'scene.json'
 
 

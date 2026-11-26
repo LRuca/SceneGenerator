@@ -290,21 +290,37 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
                     candidates['shared_before_retiming'] = fitted_scene
                 from scene_baseline.terminal_sweep import refine as refine_terminal
                 from scene_baseline.visibility_transition import refine as refine_visibility
-                finalized = {}
-                for name, candidate in candidates.items():
+                def finalize_route(name, candidate):
                     stage = out/'route_candidate_reviews'/name
                     candidate = refine_terminal(candidate, common, spatial, stage/'terminal_sweep')
                     if refine_boundaries:
                         visibility = stage/'visibility'
                         refine_visibility(candidate, spatial, visibility, scan_masks=True, groups=common)
                         candidate = visibility/'scene.json'
-                    finalized[name] = candidate
+                    return candidate
+
+                finalized = {name: finalize_route(name, candidate) for name, candidate in candidates.items()}
                 from tools.scene_data.action_constraints import rebuild_ledger
                 rebuild_ledger(spatial, common)
                 selected_route, scores = compare_candidates(finalized, common, spatial, finite_report=finite_report)
-                write(out/'route_selection.json', dict(selected=selected_route, candidates=scores))
+                selected_scene = finalized[selected_route]
+                audit = json.loads((selected_scene.parent/'selection_events.json').read_text(encoding='utf-8'))
+                from scene_baseline.local_occlusion_refinement import eligible_entities, select as select_local
+                scene, _, _ = load_scene(selected_scene)
+                local_scene_applied = False
+                if eligible_entities(scene, audit['events']):
+                    trial = refine(structural, local_variant, out/'recipe.json', run_dir/'rgb.mp4',
+                                   out/'scene_occlusion_fit', steps=FIT_STEPS, source_crops=crops,
+                                   full_scene_occlusion=True)
+                    refined_trial = finalize_route('scene_occlusion', trial)
+                    restored = select_local(selected_scene, audit, refined_trial, common, spatial,
+                                            out/'scene_occlusion_selection', finite_report=finite_report)
+                    if restored != selected_scene:
+                        selected_scene, local_scene_applied = restored, True
+                write(out/'route_selection.json', dict(selected=selected_route, candidates=scores,
+                    scoped_scene_occlusion=local_scene_applied, selected_scene=ref(selected_scene)))
                 pre_interaction_dir.mkdir()
-                copyfile(finalized[selected_route], pre_interaction_dir/'scene.json')
+                copyfile(selected_scene, pre_interaction_dir/'scene.json')
                 if refine_boundaries:
                     selected_visibility = finalized[selected_route].parent
                 retiming_report = None
@@ -325,8 +341,8 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         if selected_visibility:
             from shutil import copyfile
             visible_dir.mkdir(exist_ok=True)
-            for name in ('scene.json', 'visibility_report.json'):
-                copyfile(selected_visibility/name, visible_dir/name)
+            copyfile(fit_dir/'scene.json', visible_dir/'scene.json')
+            copyfile(selected_visibility/'visibility_report.json', visible_dir/'visibility_report.json')
         else:
             if interaction_hypotheses:
                 from scene_baseline.terminal_sweep import refine as refine_terminal
