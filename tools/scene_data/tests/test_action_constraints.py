@@ -92,6 +92,21 @@ class ActionConstraintTests(unittest.TestCase):
         self.assertNotIn("action_ids", wrong)
         self.assertEqual(spatial["action_ledger"][0]["coverage"]["depth_order"]["status"], "evidence_insufficient")
 
+    def test_order_does_not_use_earlier_station_from_an_overlapping_phase(self):
+        action = dict(named_action(["order"]), frames=[3, 6])
+        locations = [dict(landmark=name, frames=window, witness_frame=t)
+                     for name, window, t in [("earlier", [1,4], 2), ("front", [3,5], 4), ("rear", [4,6], 5)]]
+        gate = dict(subject="actor", object="barrier", object_part="edge", axis="x", crossings=locations)
+        phase = dict(frames=[1, 6], relations=[], passage_events=[gate])
+        ledger = build_ledger([action], [phase], [], {}, {})
+        samples = [dict(location=loc, hits=[dict(frame=t, side_matches=True)] if t is not None else [])
+                   for loc, t in zip(locations, (None, 4., 5.))]
+        audit = dict(kind="passage", event=gate, crossings=samples, gate_position=1.)
+        checked = verify_actions(ledger, [audit], {})[0]["coverage"]["order"]
+        self.assertEqual((checked["status"], checked["checks"]), ("verified", 1))
+        samples[2]["hits"] = [dict(frame=2.9, side_matches=True)]
+        self.assertEqual(verify_actions(ledger, [audit], {})[0]["status"], "failed")
+
     def test_an_unregistered_predicate_does_not_drop_the_action(self):
         action = named_action(["novel_relation"])
         normalized = normalize_actions([action],{"actor"},{"barrier"},[1,4])

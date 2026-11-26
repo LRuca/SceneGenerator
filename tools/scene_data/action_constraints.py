@@ -74,6 +74,15 @@ def relation_witnesses(action, relation, frames):
     return [t for t in relation.get("evidence_frames", ()) if first <= t <= last]
 
 
+def order_witness_in_action(location, action):
+    first, last = action["frames"][0], action["frames"][-1]
+    witness = location.get("witness_frame")
+    if witness is not None:
+        return first <= witness <= last
+    window = location.get("frames")
+    return bool(window and window[0] <= last and window[-1] >= first)
+
+
 def build_ledger(actions, phases, spatial, finite, missing):
     """Bind existing constraints and proposed finite geometry to an action ID."""
     result = []
@@ -101,6 +110,10 @@ def build_ledger(actions, phases, spatial, finite, missing):
                 tags = ["depth_order"] if all(c.get("side_only") for c in event["crossings"]) else [
                     "finite_crossing", "clearance", "order"]
                 for kind in tags:
+                    if kind == "order" and not any(
+                            order_witness_in_action(loc, action) for loc in event["crossings"]
+                            if not loc.get("side_only")):
+                        continue
                     if covers(action, event["subject"], event["object"], phase["frames"], kind):
                         if identifier not in event.get("action_ids", []):
                             event.setdefault("action_ids", []).append(identifier)
@@ -226,8 +239,14 @@ def verify_actions(ledger, events, finite_report):
                                            any(frame.get("crossing_sample") for frame in row["frames"])))
                 elif row["kind"] == "passage" and kind in event.get("action_predicates", ()):
                     crossings = [c for c in row["crossings"] if not c["location"].get("side_only")]
+                    if kind == "order":
+                        if not covers(action, event.get("subject"), event.get("object"), action["frames"], kind):
+                            continue
+                        crossings = [c for c in crossings if order_witness_in_action(c["location"], action)]
                     hits = [[h for h in c["hits"] if h.get("side_matches") is not False
-                             and h.get("within_span") is not False] for c in crossings]
+                             and h.get("within_span") is not False
+                             and (kind != "order" or action["frames"][0] <= h["frame"] <= action["frames"][-1])]
+                            for c in crossings]
                     if kind == "finite_crossing":
                         checks.extend(bool(h) for h in hits)
                     elif kind == "clearance":
