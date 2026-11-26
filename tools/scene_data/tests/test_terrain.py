@@ -159,6 +159,21 @@ class SupportBoundaryTest(unittest.TestCase):
         masks[1, 46:57, :] = True
         self.assertEqual(fit_boundaries([first, second], arrays, masks), [])
 
+    def test_repeated_id_keeps_separately_witnessed_visible_fragments(self):
+        from scene_baseline.support_boundary import fit_boundaries
+
+        shape = (4, 80, 170)
+        K = np.repeat(np.array([[[100., 0., 85.], [0., 100., 40.], [0., 0., 1.]]]), 4, axis=0)
+        arrays = dict(depth=np.full(shape, 4.), K=K, c2w=np.repeat(np.eye(4)[None], 4, axis=0))
+        rows = [dict(id='ledge', frame=t, support_side='right', evidence='Visible landing edge.',
+                     points=[[x, .6] for x in xs]) for t, xs in enumerate(
+                         ((.08, .17, .26, .35), (.08, .17, .26, .35),
+                          (.61, .71, .81, .91), (.61, .71, .81, .91)))]
+        tracks = fit_boundaries(rows, arrays, np.zeros(shape, bool))
+        self.assertEqual(len(tracks), 2)
+        self.assertEqual([{r['frame'], *r['heldout_frames']} for r in sorted(tracks, key=lambda r: r['frame'])],
+                         [{0, 1}, {2, 3}])
+
     def test_terrain_retains_a_witnessed_fold(self):
         x, y = np.meshgrid(np.linspace(-1., 1., 81), np.linspace(-1., 1., 81))
         cloud = np.c_[x.ravel(), y.ravel(), np.maximum(0., x.ravel())]

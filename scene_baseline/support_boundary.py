@@ -32,6 +32,13 @@ def observations(rows, frames):
     return accepted
 
 
+def supported_runs(valid):
+    indices = np.flatnonzero(valid)
+    for run in np.split(indices, np.flatnonzero(np.diff(indices) > 1) + 1):
+        if len(run) >= 7:
+            yield run
+
+
 def visible_fragments(row, arrays, excluded):
     from .structure_refinement import lift
 
@@ -60,12 +67,8 @@ def visible_fragments(row, arrays, excluded):
         valid &= ~blocked[y, x]
     values = depth[y, x]
     valid &= np.isfinite(values) & (values > 0.)
-    indices = np.flatnonzero(valid)
-    runs = np.split(indices, np.flatnonzero(np.diff(indices) > 1) + 1)
     result = []
-    for run in runs:
-        if len(run) < 7:
-            continue
+    for run in supported_runs(valid):
         uv = pixels[run]
         normals = inward[run]
         world = lift(uv, values[run], arrays, frame)
@@ -123,16 +126,26 @@ def fit_boundaries(rows, arrays, masks):
             if not witnesses:
                 continue
             supported = np.any(list(witnesses.values()), axis=0)
-            indices = np.flatnonzero(supported)
-            for run in np.split(indices, np.flatnonzero(np.diff(indices) > 1) + 1):
-                checked = [frame for frame, good in witnesses.items() if good[run].sum() >= 7]
-                if len(run) < 7 or not checked:
+            for run in supported_runs(supported):
+                checked = {frame: good[run] for frame, good in witnesses.items() if good[run].sum() >= 7}
+                if not checked:
                     continue
                 world = sample['world'][run]
                 span = float(np.linalg.norm(np.diff(world, axis=0), axis=1).sum())
-                candidates.append((span, len(checked), sample, run, sorted(checked)))
-        if candidates:
-            _, _, sample, run, checked = max(candidates, key=lambda item: item[:2])
-            boundaries.append(dict(id=name, frame=sample['frame'], heldout_frames=checked,
-                                   points=sample['world'][run], inward=sample['inward'][run]))
+                candidates.append((span, len(checked), sample['frame'], world, sample['inward'][run], checked))
+        accepted = []
+        # One physical boundary can enter and leave view several times. Retain
+        # supported uncovered fragments after removing duplicate world sections.
+        for _, _, frame, world, inward, witnesses in sorted(candidates, key=lambda item: item[:2], reverse=True):
+            new = np.ones(len(world), bool)
+            if accepted:
+                nearest = cKDTree(np.concatenate(accepted)).query(world)[0]
+                new = nearest > 2 * np.linalg.norm(inward, axis=1)
+            for run in supported_runs(new):
+                checked = sorted(t for t, good in witnesses.items() if good[run].sum() >= 7)
+                if not checked:
+                    continue
+                accepted.append(world[run])
+                boundaries.append(dict(id=name, frame=frame, heldout_frames=checked,
+                                       points=world[run], inward=inward[run]))
     return boundaries
