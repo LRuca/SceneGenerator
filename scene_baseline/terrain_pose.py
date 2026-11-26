@@ -11,6 +11,7 @@ from scipy.optimize import least_squares
 from .contact_geometry import contact_cost, sampled_patch
 from .event_review import surface_contact_check
 from .geometry import render_parts, scene_parts
+from .image_track import review_track
 from .terrain import contact_triangles, has_independent_rigid_pose, surface_contact, validate_mesh
 
 
@@ -45,6 +46,7 @@ def rigid_source_points(actor, spec):
 def refine_terrain_poses(scene, bundle, groups, spatial, masks):
     """Keep the protected pose unless source evidence and final contact checks support a change."""
     entities = {e['id']: e for e in scene['entities']}
+    tracks = [(e['id'], track) for e in spatial.get('entities', ()) for track in e.get('image_tracks', ())]
     specs = {e['id']: e.get('rigid_pose') for e in spatial.get('entities', ())}
     samples = defaultdict(lambda: defaultdict(list))
     surfaces = {}
@@ -71,11 +73,11 @@ def refine_terrain_poses(scene, bundle, groups, spatial, masks):
                     if actor['renderable'][t] and support['renderable'][t]:
                         samples[actor['id']][t].append((part, np.asarray(anchors), surfaces[key], row['uv'],
                                                         rel.get('contact_patch')))
-    return [_refine_actor(scene, entities[eid], bundle, by_frame, specs[eid], masks[eid])
+    return [_refine_actor(scene, entities[eid], bundle, by_frame, specs[eid], masks[eid], tracks)
             for eid, by_frame in samples.items()]
 
 
-def _refine_actor(scene, actor, bundle, contacts, spec, mask):
+def _refine_actor(scene, actor, bundle, contacts, spec, mask, tracks):
     from .interaction_refinement import CONTACT_IMAGE_TOLERANCE
 
     source_points = rigid_source_points(actor, spec)
@@ -156,42 +158,68 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask):
 
     active = np.any([np.linalg.norm(window, axis=1) > 1e-9 for window in windows.values()], axis=0)
     frames = np.flatnonzero(active)
-    width = min(160, w)
+    tracks = [(eid, track) for eid, track in tracks if any(active[row['frame']] for row in track['samples'])]
+    audit_frames = {row['frame'] for _, track in tracks for row in track['samples']}
+    # Review action samples at the same raster size as the final event audit.
+    width = 160 if tracks else min(160, w)
     height = max(1, round(h * width / w))
     sx, sy = width / w, height / h
     raster = np.array([[sx, 0, (sx - 1) / 2], [0, sy, (sy - 1) / 2], [0, 0, 1]])
-    occupancy = {}
-    for t in frames:
+    raster_inputs = {}
+    observed_masks = {}
+    entity_labels = {e['id']: i for i, e in enumerate(scene['entities'])}
+    actor_label = entity_labels[actor['id']]
+    for t in sorted(set(frames) | audit_frames):
         parts = scene_parts(scene, t)
-        owned = [part for part in parts if part['entity_id'] == actor['id']]
-        others = [part for part in parts if part['entity_id'] != actor['id']]
+        owned = [i for i, part in enumerate(parts) if part['entity_id'] == actor['id']]
+        others = [i for i, part in enumerate(parts) if part['entity_id'] != actor['id']]
         K = raster @ intrinsics[t]
-        background = render_parts(others, K, camera[t], height, width)[0]
-        observed = cv2.resize(mask[t].astype(np.uint8), (width, height),
-                              interpolation=cv2.INTER_AREA) > 0
-        occupancy[t] = (owned, background, observed, K)
+        background, indices = render_parts([parts[i] for i in others], K, camera[t], height, width)
+        background_order = np.asarray([*others, len(parts)])[indices]
+        background_labels = np.asarray([entity_labels[p['entity_id']] for p in parts] + [-1])[background_order]
+        raster_inputs[t] = ([parts[i] for i in owned], owned, background, background_order, background_labels, K)
+        if active[t]:
+            observed = cv2.resize(mask[t].astype(np.uint8), (width, height), interpolation=cv2.INTER_AREA) > 0
+            if observed.any():
+                observed_masks[t] = observed
 
     @lru_cache(maxsize=256)
-    def frame_iou(t, shift):
-        parts, background, observed, K = occupancy[t]
+    def visible_labels(t, shift):
+        parts, owned, background, background_order, background_labels, K = raster_inputs[t]
         moved = []
         for part in parts:
             matrix = np.array(part['canonical_to_world'])
             matrix[:3, 3] += shift
             moved.append(dict(part, canonical_to_world=matrix))
-        depth = render_parts(moved, K, camera[t], height, width)[0]
-        visible = depth < background
+        depth, indices = render_parts(moved, K, camera[t], height, width)
+        order = np.asarray([*owned, -1])[indices]
+        visible = (depth < background) | ((indices >= 0) & (depth == background) & (order < background_order))
+        return np.where(visible, actor_label, background_labels)
+
+    def frame_iou(t, shift):
+        observed = observed_masks[t]
+        visible = visible_labels(t, shift) == actor_label
         return np.count_nonzero(observed & visible) / np.count_nonzero(observed | visible)
 
-    mask_frames = [t for t in occupancy if occupancy[t][2].any()]
-
     def occupancy_iou(delta):
-        return np.asarray([frame_iou(t, tuple(delta[t])) for t in mask_frames])
+        return np.asarray([frame_iou(t, tuple(delta[t])) for t in observed_masks])
+
+    def projection_checks(delta):
+        passed = set()
+        for eid, track in tracks:
+            samples = {row['frame']: visible_labels(row['frame'], tuple(delta[row['frame']])) == entity_labels[eid]
+                       for row in track['samples']}
+            positions, changes = review_track(track, samples, np.array([width, height]))
+            key = (eid, track['action_ids'][0])
+            passed.update((*key, row['frame']) for row in positions if row['matches'])
+            passed.update((*key, *row['frames']) for row in changes if row['matches'])
+        return passed
 
     baseline = np.zeros_like(corrected)
     first = contact_results(baseline)
     initial_iou = occupancy_iou(baseline)
     baseline_matches = np.array([row['matches'] for row in first])
+    baseline_projection = projection_checks(baseline)
     keys = sorted(set(frames) & source_points.keys())
     initial_landmarks = np.array([np.linalg.norm(landmark_error(t, baseline[t])) for t in keys])
     def assess(delta):
@@ -202,15 +230,20 @@ def _refine_actor(scene, actor, bundle, contacts, spec, mask):
         mean_iou = float(difference.mean()) if len(difference) else 0.
         landmarks = np.array([np.linalg.norm(landmark_error(t, delta[t])) for t in keys])
         worst_landmark = float((landmarks - initial_landmarks).max(initial=0.))
+        projected = projection_checks(delta)
+        lost_projection = sorted(baseline_projection - projected)
         checked = set(np.flatnonzero(np.linalg.norm(delta, axis=1) > 1e-9)) & contacts.keys()
-        preserved = bool(checked <= set(mask_frames) and not np.any(baseline_matches & ~matches)
+        preserved = bool(checked <= observed_masks.keys() and not np.any(baseline_matches & ~matches)
                          and mean_iou >= -.01 and worst_iou >= -.04
-                         and worst_landmark <= max(2., .004 * min(image_wh)))
+                         and worst_landmark <= max(2., .004 * min(image_wh)) and not lost_projection)
         return dict(matching_contacts=int(matches.sum()), mean_iou_delta=mean_iou,
-                    worst_iou_delta=worst_iou, worst_landmark_delta_px=worst_landmark, preserved=preserved)
+                    worst_iou_delta=worst_iou, worst_landmark_delta_px=worst_landmark,
+                    matching_projection_checks=len(projected), lost_projection_checks=lost_projection,
+                    preserved=preserved)
 
     def rank(report):
-        return report['matching_contacts'], report['mean_iou_delta'], -report['worst_landmark_delta_px']
+        return (report['matching_contacts'], report['matching_projection_checks'], report['mean_iou_delta'],
+                -report['worst_landmark_delta_px'])
 
     fractions = (1., .5, .25)
     trials = []
