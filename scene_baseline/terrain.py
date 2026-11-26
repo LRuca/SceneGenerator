@@ -3,7 +3,7 @@ import numpy as np
 from scipy.spatial import Delaunay, cKDTree
 
 
-def fit_mesh(points, up, right, *, detail=None, boundaries=()):
+def fit_mesh(points, up, right, *, detail=None, boundaries=(), report=None):
     """Fuse visible samples in a gravity-aligned frame into a coarse height mesh."""
     if len(points) < 3:
         raise ValueError('Terrain needs at least three finite depth samples')
@@ -117,6 +117,8 @@ def fit_mesh(points, up, right, *, detail=None, boundaries=()):
     if not len(faces):
         raise ValueError('Terrain samples do not establish a connected surface patch')
     used, remapped = np.unique(faces, return_inverse=True)
+    if report is not None:
+        report['boundary_vertices'] = np.flatnonzero(fixed[used]).tolist()
     pose = np.eye(4)
     pose[:3, :3], pose[:3, 3] = basis, origin
     return pose, vertices[used], remapped.reshape(-1, 3)
@@ -132,6 +134,10 @@ def validate_mesh(part):
     triangle = vertices[faces, :2]
     if np.any(np.linalg.det(triangle[:, 1:] - triangle[:, :1]) <= 1e-12):
         raise ValueError('Terrain faces must be nondegenerate and face up')
+    boundary = part.get('boundary_vertices', [])
+    if (not isinstance(boundary, list) or any(type(i) is not int or not 0 <= i < len(vertices) for i in boundary)
+            or boundary != sorted(set(boundary))):
+        raise ValueError('Terrain boundary vertices must be unique mesh indices')
     return vertices, faces
 
 
@@ -162,7 +168,8 @@ def surface_contact(local, triangles):
     return gap, overflow
 
 
-def fit_support_heights(vertices, faces, anchors, weights, typical_step=None, *, smooth_radius=None):
+def fit_support_heights(vertices, faces, anchors, weights, typical_step=None, *, smooth_radius=None,
+                        boundary_vertices=()):
     """Fit contact heights with a displacement field on the existing footprint."""
     from scipy.optimize import least_squares
     from scipy.sparse import coo_matrix, eye, vstack
@@ -184,8 +191,11 @@ def fit_support_heights(vertices, faces, anchors, weights, typical_step=None, *,
         typical_step = np.median(np.linalg.norm(vertices[edges[:, 0], :2]-vertices[edges[:, 1], :2], axis=-1))
     tolerance = typical_step if smooth_radius is None else smooth_radius
     accepted = inside & (np.abs(gap) <= tolerance * 1.5)
-    report = dict(contacts=len(anchors), within_footprint=int(inside.sum()), used=int(accepted.sum()))
-    if not accepted.any():
+    report = dict(contacts=len(anchors), within_footprint=int(inside.sum()), used=int(accepted.sum()),
+                  preserved_boundary_vertices=len(boundary_vertices))
+    free = np.ones(len(vertices), bool)
+    free[list(boundary_vertices)] = False
+    if not accepted.any() or not free.any():
         return vertices.copy(), report
     contacts = coo_matrix((barycentric[accepted].ravel(),
                           (np.repeat(np.arange(accepted.sum()), 3), faces[facet[accepted]].ravel())),
@@ -197,9 +207,11 @@ def fit_support_heights(vertices, faces, anchors, weights, typical_step=None, *,
                            shape=(len(edges), len(vertices)))
         system = vstack([contacts.multiply(contact_weight[:, None]), ridge, eye(len(vertices))*.24], format='csr')
         target = np.r_[gap[accepted]*contact_weight, np.zeros(len(edges)+len(vertices))]
-        delta = least_squares(lambda v: system@v-target, np.zeros(len(vertices)), jac=lambda _: system.copy(),
-                              loss='soft_l1', f_scale=typical_step*.18,
-                              bounds=(-.6*typical_step,.6*typical_step), max_nfev=25).x
+        system = system[:, free]
+        delta = np.zeros(len(vertices))
+        delta[free] = least_squares(lambda v: system@v-target, np.zeros(free.sum()), jac=lambda _: system.copy(),
+                                    loss='soft_l1', f_scale=typical_step*.18,
+                                    bounds=(-.6*typical_step, .6*typical_step), max_nfev=25).x
     else:
         # Bound displacement independently of tessellation. A compact basis gives
         # nearby contacts a shared adjustment and limits its effect on other areas.
@@ -208,6 +220,7 @@ def fit_support_heights(vertices, faces, anchors, weights, typical_step=None, *,
         fraction = np.clip(distance/smooth_radius, 0., 1.)
         field = (1-fraction)**4 * (1+4*fraction)
         field /= np.maximum(1., field.sum(axis=1, keepdims=True))
+        field[~free] = 0.
         projected = (contacts @ field)*contact_weight[:, None]
         damping = np.eye(len(centers))*.10
         system = np.concatenate([projected, damping])
@@ -299,7 +312,8 @@ def refine_support_surfaces(scene_path, groups, out, *, spatial=None):
             anchors = np.concatenate(samples)
             vertices, faces = validate_mesh(part)
             fitted, stats = fit_support_heights(vertices, faces, anchors, np.ones(len(anchors)),
-                                               smooth_radius=part.get('support_radius'))
+                                               smooth_radius=part.get('support_radius'),
+                                               boundary_vertices=part.get('boundary_vertices', ()))
             part['vertices'] = fitted.tolist()
             report.append(dict(entity=entity['id'], part=part['id'], **stats))
     pose_trials = []

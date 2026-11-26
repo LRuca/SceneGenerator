@@ -165,9 +165,19 @@ class SupportBoundaryTest(unittest.TestCase):
         samples = np.linspace(-.8, .8, 17)
         boundary = dict(points=np.c_[np.zeros(len(samples)), samples, np.zeros(len(samples))],
                         inward=np.broadcast_to([-1., 0., 0.], (len(samples), 3)))
+        report = {}
         pose, vertices, faces = fit_mesh(cloud, np.array([0., 0., 1.]), np.array([1., 0., 0.]),
-                                         boundaries=[boundary])
-        validate_mesh(dict(vertices=vertices, faces=faces))
+                                         boundaries=[boundary], report=report)
+        indices = report['boundary_vertices']
+        self.assertGreaterEqual(len(indices), 10)
+        validate_mesh(dict(vertices=vertices, faces=faces, boundary_vertices=indices))
+        from scene_baseline.terrain import fit_support_heights
+        contacts = (np.array([[.2, .08, .27], [.3, .11, .37]]) - pose[:3, 3]) @ pose[:3, :3]
+        for radius in (None, .25):
+            adjusted, stats = fit_support_heights(vertices, faces, contacts, np.ones(len(contacts)),
+                                                  smooth_radius=radius, boundary_vertices=indices)
+            np.testing.assert_array_equal(adjusted[indices], vertices[indices])
+            self.assertGreater(stats['max_height_adjustment'], 0.)
         world = vertices @ pose[:3, :3].T + pose[:3, 3]
         crease = world[np.isclose(world[:, 0], 0.) & np.isclose(world[:, 2], 0.)]
         self.assertGreaterEqual(len(crease), 10)

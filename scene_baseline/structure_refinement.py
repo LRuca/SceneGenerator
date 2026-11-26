@@ -467,7 +467,9 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
         from .terrain import fit_mesh
         cloud = np.concatenate(points)
         detailed = np.concatenate(detail) if detail else None
-        pose, vertices, faces = fit_mesh(cloud, up, a['c2w'][0, :3, 0], detail=detailed, boundaries=boundaries)
+        mesh_report = {}
+        pose, vertices, faces = fit_mesh(cloud, up, a['c2w'][0, :3, 0], detail=detailed,
+                                         boundaries=boundaries, report=mesh_report)
         entity = dict(id=spec['id'], label=spec.get('label', role), motion='static',
             parts=[dict(id='surface', kind='terrain', role=role, canonical_to_entity=np.eye(4).tolist(),
                         vertices=vertices.tolist(), faces=faces.tolist())],
@@ -476,6 +478,8 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
             semantic_style=dict(role=spec.get('semantic_role', 'background'), material=spec.get('material', 'neutral')),
             initialization=dict(representation='layout_terrain', structure_hypotheses=binding,
                                 evidence=spec['evidence'], role=role))
+        if mesh_report['boundary_vertices']:
+            entity['parts'][0]['boundary_vertices'] = mesh_report['boundary_vertices']
         if detail:
             span = np.percentile(vertices[:, :2], 97, axis=0) - np.percentile(vertices[:, :2], 3, axis=0)
             entity['parts'][0]['support_radius'] = float(np.linalg.norm(span) / 15)
@@ -484,7 +488,8 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
         return entity, up, dict(entity=spec['id'], role=role, surface_model='terrain',
                                regions=samples, vertices=len(vertices), triangles=len(faces),
                                height_span=float(np.ptp(vertices[:, 2])), model_selection=selection,
-                               source_boundaries=boundary_report)
+                               source_boundaries=boundary_report,
+                               boundary_vertices=len(mesh_report['boundary_vertices']))
     center, normal, report = fit_plane(np.concatenate(points), normal_hint=up if role == 'ground' else None,
                                       vertical_to=up if role == 'wall' else None,
                                       fixed_normal=vertical if role == 'ground' else None)
