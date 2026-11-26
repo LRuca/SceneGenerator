@@ -183,6 +183,9 @@ def model(recipe,out,run_dir,revision_parent=None,spatial_hypotheses=None,intera
         else:
             groups, passage_phases, has_corridor = [], [], False
             interaction_hypotheses = None
+    if structure_hypotheses and interaction_hypotheses:
+        from scene_baseline.static_occlusion_refinement import refine as refine_static_occlusion
+        structural = refine_static_occlusion(structural, structure.get('shapes', []), groups, out/'static_occlusion')
     local_variant = None
     tracks = spatial.get('repeated_member_tracks', {})
     member_specs = [spec for spec in structure.get('shapes', []) if spec.get('member_evidence') or spec.get('member_inventory')] if structure_hypotheses else []

@@ -920,7 +920,8 @@ def feedback(scene_path, report_path, out):
         draw=ImageDraw.Draw(image)
         for item in report['assemblies']:
             entity=entities[item['entity']];root=np.asarray(entity['entity_to_world'])[0]
-            local=np.asarray(item['corner_local'])*item['world_size']
+            size = entity['initialization'].get('visibility_refit_size', item['world_size'])
+            local = np.asarray(item['corner_local']) * size
             uv=project(local@root[:3,:3].T+root[:3,3],a,t)
             gate=np.asarray(item['corner_frames'])==t
             for point in uv:

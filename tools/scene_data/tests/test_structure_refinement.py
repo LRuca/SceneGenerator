@@ -21,6 +21,32 @@ def cameras(moving=False):
 
 
 class StructureTests(unittest.TestCase):
+    def test_static_volume_depth_refit_preserves_independent_visibility(self):
+        from scene_baseline.geometry import box_matrix
+        from scene_baseline.static_occlusion_refinement import Evidence, fit_box
+
+        matrix = box_matrix([0., 0., 3.], [1.2, 1.2, .5])
+        directions = np.array([[.02, .02, 1], [.04, .05, 1], [-.04, -.04, 1]])
+        indices = np.arange(len(directions))
+        samples = [Evidence(t, np.zeros(3), directions, np.full(len(indices), 4.),
+                            dict(source_visible=indices, structure_back=indices)) for t in range(6)]
+        points = np.array([[-.5, -.5, -.5], [.5, .5, -.5]])
+        K = np.array([[100., 0, 60, 0], [0,100.,45,0], [0,0,1.,0]])
+        wh = np.array([120,90])
+        uv = np.c_[points @ matrix[:3,:3].T + matrix[:3,3], np.ones(2)] @ K.T
+        uv = (uv[:,:2]/uv[:,2:] + .5) / wh
+        corners = [(t, points, uv, K, wh) for t in range(6)]
+        fixed, report = fit_box(matrix, samples, corners, np.zeros(3), wh)
+        self.assertEqual(report['status'], 'accepted')
+        self.assertGreater(report['held_out']['order_gain'], .9)
+        self.assertGreater(fixed[2, 3], matrix[2, 3])
+
+        for t in report['held_out_occlusion_frames']:
+            samples[t].depth[:] = 8.
+        fixed, report = fit_box(matrix, samples, corners, np.zeros(3), wh)
+        self.assertIsNone(fixed)
+        self.assertEqual(report['status'], 'held_out_evidence_rejected')
+
     def test_ground_model_checks_held_out_depth_and_preserves_detail(self):
         x, z = np.meshgrid(np.linspace(-1, 1, 20), np.linspace(2, 4, 20))
         x, z = x.ravel(), z.ravel()
