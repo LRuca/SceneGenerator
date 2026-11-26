@@ -18,6 +18,41 @@ class DispatchTests(unittest.TestCase):
         self.mask = np.zeros((8, 80, 100), bool)
         self.mask[:, 17:62, 9:91] = True
 
+    def test_image_track_compiles_to_verified_motion_only_when_replayed(self):
+        from scene_baseline.image_track import review_track, validate_tracks
+        from tools.scene_data.action_constraints import build_ledger, refill_needed, verify_actions
+
+        action = dict(id="approach", subject="actor", reference=None, frames=[0,6],
+                      predicates=["projection"], required=True)
+        other = dict(action, id="cross_in_front", reference="wall", predicate_references={"projection": "wall"})
+        offered = dict(action="approach", entity="actor", frames=[0,2,4,6],
+                       measures=["position", "extent"], evidence="The silhouette moves right and grows.")
+        self.dispatch.doc["image_tracks"] = [dict(offered, action="cross_in_front"), offered]
+        mask = np.zeros_like(self.mask)
+        for t in range(8):
+            mask[t,22-t:48+t,20+3*t:46+5*t] = True
+        spatial = [dict(id="actor")]
+        visibility = {"actor":[dict(state="visible") for _ in range(8)]}
+        visibility["actor"][4]["state"] = "partially_visible"
+        self.dispatch.image_tracks([action, other], spatial, {"actor":mask}, visibility)
+        self.assertEqual(len(spatial[0]["image_tracks"]), 1)
+        track, = spatial[0]["image_tracks"]
+        validate_tracks([track], len(mask), np.ones(8, dtype=bool))
+        self.assertEqual([sample["frame"] for sample in track["samples"]], [0,2,6])
+        ledger = build_ledger([action, other], [], spatial, {}, {})
+        self.assertEqual(ledger[0]["coverage"]["projection"]["status"], "compiled")
+        self.assertFalse(refill_needed(ledger))
+        dims = np.array([100,80])
+        sequence = {t:mask[t] for t in (0,2,6)}
+        samples, changes = review_track(track, sequence, dims)
+        event = dict(kind="image_track", event=track, frames=samples, changes=changes)
+        verdict = verify_actions(ledger, [event], {})
+        self.assertEqual(verdict[0]["status"], "verified")
+        self.assertEqual(verdict[1]["status"], "incomplete")
+        samples, changes = review_track(track, dict.fromkeys(sequence, mask[0]), dims)
+        verdict = verify_actions(ledger, [dict(event, frames=samples, changes=changes)], {})
+        self.assertEqual(verdict[0]["status"], "failed")
+
     def test_action_dispatch_can_supply_an_opening_missing_from_plan(self):
         from tools.scene_data.compile_hypotheses import opening_phases
 

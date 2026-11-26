@@ -77,6 +77,9 @@ def validate(document, geometry, shape, entity_ids):
             if entity['kind'] != 'box':
                 raise ValueError('Rigid pose requires box occupancy')
             validate_pose(entity['rigid_pose'], spatial_visibility(entity, n))
+        if entity.get('image_tracks'):
+            from .image_track import validate_tracks
+            validate_tracks(entity['image_tracks'], n, spatial_visibility(entity, n))
         if entity.get('continuous_crop_spans'):
             from .continuous_crop import validate_crop
             shown = spatial_visibility(entity, n)

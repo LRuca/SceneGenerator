@@ -90,6 +90,11 @@ def build_ledger(actions, phases, spatial, finite, missing):
                             event.setdefault("action_predicates", []).append(kind)
                         record(kind, "passage", dict(frames=phase["frames"], member=event["object_part"]))
         for entity in spatial:
+            for track in entity.get("image_tracks", ()):
+                if identifier in track["action_ids"] and covers(
+                        action, entity["id"], None, track["frames"], "projection"):
+                    record("projection", "image_track", dict(frames=[s["frame"] for s in track["samples"]],
+                                                               measures=track["measures"]))
             for crop in entity.get("continuous_crop_spans", []):
                 if covers(action, entity["id"], None, crop["frames"], "projection"):
                     if identifier not in crop.get("action_ids", []):
@@ -178,7 +183,10 @@ def verify_actions(ledger, events, finite_report):
                                   for sample in row["frames"] if "matches" in sample)
             for row in rows_for_action:
                 event = row["event"]
-                if kind == "depth_order" and row["kind"] in ("occludes", "in_front_of"):
+                if kind == "projection" and row["kind"] == "image_track":
+                    checks.extend(f["matches"] for f in row["frames"])
+                    checks.extend(f["matches"] for f in row["changes"])
+                elif kind == "depth_order" and row["kind"] in ("occludes", "in_front_of"):
                     for f in row["frames"]:
                         overlap = f.get("source_region_overlap", f.get("projected_overlap", 0))
                         front = f.get("source_region_subject_in_front", f.get("subject_in_front", 0))
@@ -233,9 +241,9 @@ def verify_actions(ledger, events, finite_report):
 
 
 def refill_predicates(action):
-    return {kind for kind in ("finite_crossing", "contact")
+    return {kind for kind in ("finite_crossing", "contact", "projection")
             if action["coverage"].get(kind, {}).get("status") == "evidence_insufficient"
-            and reference_for(action, kind)}
+            and (reference_for(action, kind) is None if kind == "projection" else reference_for(action, kind))}
 
 
 def refill_needed(actions):

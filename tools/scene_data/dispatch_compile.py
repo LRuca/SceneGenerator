@@ -360,6 +360,45 @@ class Dispatch:
                 candidates[0]["observed_ends"] = dict(top=marks[0].tolist(), bottom=marks[1].tolist(),
                                                         evidence=evidence(row))
 
+    def image_tracks(self, actions, spatial, masks, visibility):
+        """Resolve positive visible projection samples from the selected source mask."""
+        from tools.scene_data.action_constraints import reference_for
+        from scene_baseline.image_track import observed_box
+
+        by_action = {a["id"]: a for a in actions if "projection" in a["predicates"]}
+        by_entity = {row["id"]: row for row in spatial}
+        accepted = set()
+        for row in rows(self.doc.get("image_tracks"), 12):
+            identifier = row.get("action")
+            action = by_action.get(identifier) if isinstance(identifier, str) else None
+            frames = row.get("frames")
+            measures = row.get("measures")
+            if (action is None or identifier in accepted or reference_for(action, "projection") is not None
+                    or row.get("entity") != action["subject"] or not evidence(row)
+                    or not isinstance(frames, list) or not all(type(t) is int and t in self.frames for t in frames)
+                    or not isinstance(measures, list) or not measures
+                    or not all(m in ("position", "extent") for m in measures)):
+                continue
+            eid = action["subject"]
+            if eid not in by_entity or eid not in masks:
+                continue
+            first, last = action["frames"][0], action["frames"][-1]
+            visible = visibility[eid]
+            samples = []
+            for t in sorted(set(frames)):
+                if first <= t <= last and visible[t]["state"] == "visible":
+                    box = observed_box(masks[eid][t])
+                    if box is not None:
+                        samples.append(dict(frame=t, box=(box / self.wh).ravel().tolist()))
+            slack = max(2, round(.25 * (last - first)))
+            if len(samples) < 3 or samples[0]["frame"] > first + slack or samples[-1]["frame"] < last - slack:
+                continue
+            by_entity[eid].setdefault("image_tracks", []).append(dict(action_ids=[identifier],
+                frames=[samples[0]["frame"], samples[-1]["frame"]], measures=sorted(set(measures)),
+                evidence=evidence(row), samples=samples))
+            accepted.add(identifier)
+        self.report["image_track_actions"] = sorted(accepted)
+
     def support_phases(self, humans, surfaces, masks):
         phases = []
         for row in self.doc.get("supports", []):

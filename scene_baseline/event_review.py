@@ -331,6 +331,12 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
                 rows.append(row)
     for spec in spatial.get('entities', []):
         eid = spec['id']
+        if spec.get('image_tracks'):
+            from .image_track import review_track
+            for track in spec['image_tracks']:
+                masks = {row['frame']: visible(row['frame'])[eid] for row in track['samples']}
+                samples, changes = review_track(track, masks, np.array([width, height]))
+                rows.append(dict(kind='image_track', entity=eid, event=track, frames=samples, changes=changes))
         for crop in spec.get('continuous_crop_spans', []):
             side = crop['side']
             dimension = shape[::-1][EDGES[side][0]]

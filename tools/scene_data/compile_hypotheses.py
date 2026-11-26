@@ -1438,6 +1438,8 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
                 frames[key["frame"]]["state"] = "partially_visible"
         if item["kind"] == "two_hinge_human":
             mark_human_occlusions(item, frames, h, w)
+    actions = plan.get("actions", [])
+    dispatch.image_tracks(actions, spatial, active_masks, observations)
     spatial_doc = dict(schema="scene_baseline.spatial_hypotheses.v1", source_video_sha256=sha256(video),
                        entities=spatial, source_observations=observations, repeated_member_tracks=strips, **common)
     from scene_baseline.temporal_occupancy import validate as validate_spatial
@@ -1463,7 +1465,6 @@ def compile_run(run, annotations_path, plan_path, recipe_path, out, inherit_path
     human_supports = dispatch.support_phases(
         {item["id"] for item in spatial if item["kind"] == "two_hinge_human"}, set(surfaces), active_masks)
     terrains.update(rel["object"] for phase in human_supports for rel in phase["relations"])
-    actions = plan.get("actions", [])
     part_supports = dispatch.part_support_phases(actions, contact_subjects, contact_targets, active_masks, shape_regions)
     terrains.update(rel["object"] for phase in part_supports for rel in phase["relations"] if rel["object"] not in active_masks)
     report["part_support_count"] = sum(len(rel["evidence_frames"]) for phase in part_supports for rel in phase["relations"])
