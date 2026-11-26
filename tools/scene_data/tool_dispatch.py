@@ -203,13 +203,25 @@ def frame_budget(n, focus, pose_frames):
 
 
 def scope_action_refill(proposals, actions):
-    from tools.scene_data.action_constraints import refill_predicates
+    from tools.scene_data.action_constraints import reference_for, refill_predicates
 
     missing = {action['id']: refill_predicates(action) for action in actions}
     predicates = dict(image_tracks='projection', facing_tracks='projection', part_supports='contact',
                       finite_observations='finite_crossing', opening_observations='finite_crossing')
+    depth_gaps = [(action['subject'], reference_for(action, 'depth_order'), action['frames'])
+                  for action in actions if 'depth_order' in missing[action['id']]]
+
+    def matches_depth_gap(row):
+        front, back, frame = (row.get(key) for key in ('front', 'back', 'frame'))
+        return type(frame) is int and any(
+            frames[0] <= frame <= frames[-1] and ((front, back) == (subject, reference)
+                or (back, front) == (subject, reference)) for subject, reference, frames in depth_gaps)
+
     scoped = {}
     for name, options in proposals.items():
+        if name == 'occlusions':
+            scoped[name] = [row for row in options if matches_depth_gap(row)]
+            continue
         kind = predicates.get(name)
         scoped[name] = [row for row in options if kind and isinstance(row.get('action'), str)
                         and kind in missing.get(row['action'], ())]
@@ -342,8 +354,9 @@ def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=
         instruction += """
 For action_evidence_gaps, return only directly witnessed evidence for the named missing predicates.
 Use image_tracks or facing_tracks for projection, part_supports for contact,
-and finite_observations or opening_observations for finite_crossing.
-Use the listed action IDs and leave all other arrays empty."""
+finite_observations or opening_observations for finite_crossing, and occlusions for depth_order.
+For depth_order, use the action subject and its named depth_order reference in the source-supported order.
+Use the listed action IDs where the row has an action field. Leave all other arrays empty."""
     if requested_splines:
         instruction += """
 For spline_refill, return only missing source samples for the listed frames,

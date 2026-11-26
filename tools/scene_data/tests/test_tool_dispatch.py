@@ -115,9 +115,13 @@ class DispatchTests(unittest.TestCase):
         approach = dict(base, id="approach", predicates=["projection"])
         turn = dict(base, id="turn", predicates=["projection"])
         support = dict(base, id="land", reference="road", predicates=["contact"])
+        depth = dict(base, id="pass_in_front", reference="road", frames=[2, 6], predicates=["depth_order"],
+                     predicate_references={"depth_order": "railing"})
         track = dict(action_ids=["approach"], frames=[0, 6], samples=[dict(frame=t) for t in (0, 3, 6)], measures=["position"])
-        ledger = build_ledger([approach, turn, support], [], [dict(id="actor", image_tracks=[track])], {}, {})
+        ledger = build_ledger([approach, turn, support, depth], [], [dict(id="actor", image_tracks=[track])], {}, {})
+        patch = dict(front="railing", back="actor", frame=4)
         candidates = dict(
+            occlusions=[dict(patch, frame=0), dict(patch, front="road"), patch],
             axes=[dict(entity="actor", frame=4)],
             image_tracks=[dict(action="approach"), dict(action=[])],
             facing_tracks=[dict(action="turn"), dict(action="approach")],
@@ -125,7 +129,7 @@ class DispatchTests(unittest.TestCase):
             finite_observations=[dict(action="land")],
         )
         self.assertEqual(scope_action_refill(candidates, ledger), dict(
-            axes=[], image_tracks=[], facing_tracks=[dict(action="turn")],
+            occlusions=[patch], axes=[], image_tracks=[], facing_tracks=[dict(action="turn")],
             part_supports=[dict(action="land")], finite_observations=[]))
 
     def test_action_refill_binds_a_visible_contact_to_two_existing_parts(self):

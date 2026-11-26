@@ -289,7 +289,7 @@ def verify_actions(ledger, events, finite_report):
 
 
 def refill_predicates(action):
-    return {kind for kind in ("finite_crossing", "contact", "projection")
+    return {kind for kind in ("finite_crossing", "contact", "projection", "depth_order")
             if action["coverage"].get(kind, {}).get("status") == "evidence_insufficient"
             and (reference_for(action, kind) is None if kind == "projection" else reference_for(action, kind))}
 

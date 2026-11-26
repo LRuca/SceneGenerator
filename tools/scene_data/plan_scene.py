@@ -101,7 +101,10 @@ reference object. Use several supplied frames covering the action. Use finite_cr
 when movement must go from one side of a bounded opening, obstacle or reference span
 to the other; use clearance if the body must clear a solid. Use order when several
 visible parts follow one another through the same crossing. Use projection for
-frame-boundary or visible-footprint requirements, contact for actual visible contact.
+a visible change in apparent position, footprint, or facing, as well as entering or leaving
+the image or a crop that matters to the action. Use depth_order when one named object
+visibly overlaps and lies in front of another. Use contact for actual visible contact.
+An action can need multiple conditions, such as contact and a visible change of facing.
 Only list conditions that are central to this action and supported in the source.
 Use predicate_references if a condition uses a different reference, such as a
 landing surface for contact and a barrier for finite_crossing.
