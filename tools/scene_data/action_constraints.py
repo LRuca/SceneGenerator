@@ -50,9 +50,36 @@ def covers(action, subject, reference, frames, kind):
             and min(frames) <= action["frames"][-1] and max(frames) >= action["frames"][0])
 
 
+RELATION_PREDICATES = {
+    "occludes": "depth_order", "in_front_of": "depth_order",
+    "supported_by": "contact", "traverses": "finite_crossing",
+}
+
+
+def relation_witnesses(action, relation, frames):
+    """Match the subject, reference and witnessed frames after geometry rebinding."""
+    relation_type = relation["kind"]
+    predicate = RELATION_PREDICATES.get(relation_type)
+    if predicate is None or (relation.get("basis") != "observed" and relation_type != "traverses"):
+        return []
+    pair = relation["subject"], relation.get("reference_structure", relation["object"])
+    pairs = [pair, pair[::-1]] if relation_type == "occludes" else [pair]
+    if not frames or not any(covers(action, a, b, frames, predicate) for a, b in pairs):
+        return []
+    if relation_type == "traverses":
+        return frames
+    first, last = action["frames"][0], action["frames"][-1]
+    return [t for t in relation.get("evidence_frames", ()) if first <= t <= last]
+
+
 def build_ledger(actions, phases, spatial, finite, missing):
     """Bind existing constraints and proposed finite geometry to an action ID."""
     result = []
+    # Repopulate generated tags after the underlying relations have been rebound.
+    for phase in phases:
+        for relation in phase["relations"]:
+            if relation["kind"] in RELATION_PREDICATES:
+                relation.pop("action_ids", None)
     for action in actions:
         items, observed = {}, {}
         identifier = action["id"]
@@ -63,21 +90,10 @@ def build_ledger(actions, phases, spatial, finite, missing):
 
         for phase in phases:
             for rel in phase["relations"]:
-                kind = {"occludes": "depth_order", "traverses": "finite_crossing",
-                        "supported_by": "contact", "in_front_of": "depth_order"}.get(rel["kind"])
-                if (rel.get("basis") != "observed" and rel["kind"] != "traverses") or kind is None:
-                    continue
-                pairs = [(rel["subject"], rel.get("reference_structure",rel["object"]))]
-                if rel["kind"] == "occludes":
-                    pairs.append(pairs[0][::-1])
-                frames = phase["frames"]
-                if kind == "contact":
-                    frames = [t for t in rel.get("evidence_frames", ())
-                              if action["frames"][0] <= t <= action["frames"][-1]]
-                if frames and any(covers(action, a, b, frames, kind) for a, b in pairs):
-                    if identifier not in rel.get("action_ids", []):
-                        rel.setdefault("action_ids", []).append(identifier)
-                    record(kind, "relation", dict(frames=frames, kind=rel["kind"]))
+                frames = relation_witnesses(action, rel, phase["frames"])
+                if frames:
+                    rel.setdefault("action_ids", []).append(identifier)
+                    record(RELATION_PREDICATES[rel["kind"]], "relation", dict(frames=frames, kind=rel["kind"]))
             for event in phase.get("passage_events", []):
                 # An unbracketed side observation is evidence of order at a frame.
                 tags = ["depth_order"] if all(c.get("side_only") for c in event["crossings"]) else [
@@ -186,20 +202,26 @@ def verify_actions(ledger, events, finite_report):
                 if kind == "projection" and row["kind"] == "image_track":
                     checks.extend(f["matches"] for f in row["frames"])
                     checks.extend(f["matches"] for f in row["changes"])
-                elif kind == "depth_order" and row["kind"] in ("occludes", "in_front_of"):
-                    for f in row["frames"]:
-                        overlap = f.get("source_region_overlap", f.get("projected_overlap", 0))
-                        front = f.get("source_region_subject_in_front", f.get("subject_in_front", 0))
-                        checks.append(overlap > 0 and front * 2 >= overlap)
-                elif kind == "contact" and row["kind"] == "supported_by":
-                    checks.extend(f["matches"] for f in row["frames"]
-                                  if action["frames"][0] <= f["frame"] <= action["frames"][-1])
-                elif kind == "finite_crossing" and row["kind"] == "traverses":
-                    distances = [frame["signed_distance"] for frame in row["frames"]]
-                    checks.append(bool(distances and distances[0] < 0 < distances[-1] and
-                                       all(frame.get("within_opening") is True for frame in row["frames"]
-                                           if frame.get("crossing_sample")) and
-                                       any(frame.get("crossing_sample") for frame in row["frames"])))
+                elif RELATION_PREDICATES.get(row["kind"]) == kind and "relation" in item["constraints"]:
+                    frames = [f["frame"] for f in row["frames"]]
+                    relevant = relation_witnesses(action, event, frames)
+                    if not relevant:
+                        continue
+                    if kind == "depth_order":
+                        for f in row["frames"]:
+                            if f["frame"] not in relevant:
+                                continue
+                            overlap = f.get("source_region_overlap", f.get("projected_overlap", 0))
+                            front = f.get("source_region_subject_in_front", f.get("subject_in_front", 0))
+                            checks.append(overlap > 0 and front * 2 >= overlap)
+                    elif kind == "contact":
+                        checks.extend(f["matches"] for f in row["frames"] if f["frame"] in relevant)
+                    else:
+                        distances = [frame["signed_distance"] for frame in row["frames"]]
+                        checks.append(bool(distances and distances[0] < 0 < distances[-1] and
+                                           all(frame.get("within_opening") is True for frame in row["frames"]
+                                               if frame.get("crossing_sample")) and
+                                           any(frame.get("crossing_sample") for frame in row["frames"])))
                 elif row["kind"] == "passage" and kind in event.get("action_predicates", ()):
                     crossings = [c for c in row["crossings"] if not c["location"].get("side_only")]
                     hits = [[h for h in c["hits"] if h.get("side_matches") is not False

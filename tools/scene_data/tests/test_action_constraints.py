@@ -72,6 +72,26 @@ class ActionConstraintTests(unittest.TestCase):
         self.assertEqual(coverage["depth_order"]["reason"], "no_visible_overlap")
         self.assertEqual(new["action_ids"], ["motion"])
 
+    def test_rebinding_drops_stale_depth_order_tags_and_limits_witness_frames(self):
+        action = dict(named_action(["depth_order"]), frames=[3, 5])
+        relation = dict(kind="occludes", basis="observed", subject="barrier", object="actor",
+                        evidence_frames=[2, 4, 6])
+        phase = dict(frames=[1, 6], relations=[relation])
+        ledger = build_ledger([action], [phase], [], {}, {})
+        self.assertEqual(ledger[0]["coverage"]["depth_order"]["source"][0]["frames"], [4])
+        report = dict(kind="occludes", event=relation, frames=[dict(frame=t, source_region_overlap=8,
+                      source_region_subject_in_front=8 if t == 4 else 0) for t in [2, 4, 6]])
+        checked = verify_actions(ledger, [report], {})[0]["coverage"]["depth_order"]
+        self.assertEqual((checked["status"], checked["checks"]), ("verified", 1))
+
+        wrong = dict(relation, object="different_actor")
+        stale_report = dict(report, event=wrong)
+        self.assertEqual(verify_actions(ledger, [stale_report], {})[0]["status"], "incomplete")
+        spatial = dict(action_ledger=ledger, entities=[])
+        rebuild_ledger(spatial, [dict(phases=[dict(phase, relations=[wrong])])])
+        self.assertNotIn("action_ids", wrong)
+        self.assertEqual(spatial["action_ledger"][0]["coverage"]["depth_order"]["status"], "evidence_insufficient")
+
     def test_an_unregistered_predicate_does_not_drop_the_action(self):
         action = named_action(["novel_relation"])
         normalized = normalize_actions([action],{"actor"},{"barrier"},[1,4])
