@@ -174,7 +174,7 @@ def try_route_markup(auto, r, model):
                 auto.run(f"{step}_render", [*command, "publish", "--model", model, "--input",
                                             feedback, "--out", candidate])
                 return candidate, dict(status="adopted", attempts=passes)
-            if not selected["trials"]:
+            if not selected["trials"] and not selected["rejected_marks"]:
                 break
         return model, dict(status=passes[-1]["status"], attempts=passes)
     except RuntimeError as exc:

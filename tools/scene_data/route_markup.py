@@ -198,6 +198,7 @@ def query(model, out, feedback=None):
             {k: trial[k] for k in ('scope', 'lost_checks', 'gained_checks', 'new_or_worse_penetrations',
                                   'penetration_conflicts', 'rejected_geometry', 'accepted') if k in trial}
             for trial in previous['trials'][:8]]
+        instructions['invalid_point_indices'] = previous['rejected_marks']
         instructions['prior_points'] = [dict(point, witness=witnesses[point['evidence_id']])
                                          for point in previous['accepted_marks']]
     write_json(out/'request.json', request)
@@ -394,7 +395,7 @@ def publish(model, report_path, out):
     if phases:
         export(final, phases, out/'passage_final', path)
         write_json(out/'route_acceptance.json', dict(scene=reference(final), **assessment(audit['events'])))
-    subjects, obstacles, focus, detailed = review_focus(spatial.get('source_observations', {}), (),
+    subjects, obstacles, focus, detailed = review_focus(spatial.get('source_observations', {}), {},
                                                         groups, audit['events'])
     modeled, _, _ = load_scene(final)
     known = {e['id'] for e in modeled['entities']}
