@@ -202,6 +202,20 @@ def frame_budget(n, focus, pose_frames):
     return sorted(list(dict.fromkeys(focus + adjacent[:4] + overview + pose_frames))[:MAX_VIEWS])
 
 
+def scope_action_refill(proposals, actions):
+    from tools.scene_data.action_constraints import refill_predicates
+
+    missing = {action['id']: refill_predicates(action) for action in actions}
+    predicates = dict(image_tracks='projection', facing_tracks='projection', part_supports='contact',
+                      finite_observations='finite_crossing', opening_observations='finite_crossing')
+    scoped = {}
+    for name, options in proposals.items():
+        kind = predicates.get(name)
+        scoped[name] = [row for row in options if kind and isinstance(row.get('action'), str)
+                        and kind in missing.get(row['action'], ())]
+    return scoped
+
+
 def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=None, previous_dispatch=None, spline_refill=None):
     geometry = reference(run / "geometry/manifest.json")
     manifest, bundle = load_bundle(geometry["path"])
@@ -325,7 +339,11 @@ def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=
     write_json(out / "request.json", record)
     instruction = PROMPT
     if coverage:
-        instruction += "\nLook for the listed missing evidence in these source views. Leave ambiguous rows empty."
+        instruction += """
+For action_evidence_gaps, return only directly witnessed evidence for the named missing predicates.
+Use image_tracks or facing_tracks for projection, part_supports for contact,
+and finite_observations or opening_observations for finite_crossing.
+Use the listed action IDs and leave all other arrays empty."""
     if requested_splines:
         instruction += """
 For spline_refill, return only missing source samples for the listed frames,
@@ -338,6 +356,8 @@ entity ID. Leave all other arrays empty."""
     proposals = {key: list_of_dicts(reply.get(key), limit) for key, limit in
                  (("representations", 8), ("occlusions", 32), ("axes", 32), ("wall_regions", 24), ("supports", 24), ("part_supports", 32), ("image_tracks", 12), ("facing_tracks", 12),
                   ("member_ends", 32), ("finite_observations", 12), ("opening_observations", 12))}
+    if action_refill:
+        proposals = scope_action_refill(proposals, coverage)
     if requested_splines:
         from tools.scene_data.spline_refill import merge_samples
         proposals = {name: list(previous.get(name, [])) if name != "representations" else

@@ -107,6 +107,27 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(self.dispatch.opening_proposals(dict(plan, passages=[stale]),
                                                        {"wall","other"}, {"actor"}), openings)
 
+    def test_action_refill_only_updates_the_requested_predicate(self):
+        from tools.scene_data.action_constraints import build_ledger
+        from tools.scene_data.tool_dispatch import scope_action_refill
+
+        base = dict(subject="actor", reference=None, frames=[0, 6], required=True)
+        approach = dict(base, id="approach", predicates=["projection"])
+        turn = dict(base, id="turn", predicates=["projection"])
+        support = dict(base, id="land", reference="road", predicates=["contact"])
+        track = dict(action_ids=["approach"], frames=[0, 6], samples=[dict(frame=t) for t in (0, 3, 6)], measures=["position"])
+        ledger = build_ledger([approach, turn, support], [], [dict(id="actor", image_tracks=[track])], {}, {})
+        candidates = dict(
+            axes=[dict(entity="actor", frame=4)],
+            image_tracks=[dict(action="approach"), dict(action=[])],
+            facing_tracks=[dict(action="turn"), dict(action="approach")],
+            part_supports=[dict(action="land"), dict(action="turn")],
+            finite_observations=[dict(action="land")],
+        )
+        self.assertEqual(scope_action_refill(candidates, ledger), dict(
+            axes=[], image_tracks=[], facing_tracks=[dict(action="turn")],
+            part_supports=[dict(action="land")], finite_observations=[]))
+
     def test_action_refill_binds_a_visible_contact_to_two_existing_parts(self):
         from tools.scene_data.action_constraints import build_ledger, refill_needed
 
