@@ -313,7 +313,10 @@ def review(scene_path, groups, spatial, out, width=160, measure_occupancy=False)
                     if index >= 0:
                         entity = parts(t)[index]['entity_id']
                         blockers[entity] = blockers.get(entity, 0) + int(count)
-                result.update(source_region_overlap=int((overlap & region).sum()),
+                result.update(source_region_pixels=int(region.sum()),
+                              source_region_subject_projection=int((np.isfinite(z) & region).sum()),
+                              source_region_object_projection=int((np.isfinite(z_other) & region).sum()),
+                              source_region_overlap=int((overlap & region).sum()),
                               source_region_subject_in_front=int(pair_front.sum()),
                               source_region_subject_visible=int(shown.sum()),
                               source_region_occluders=blockers)

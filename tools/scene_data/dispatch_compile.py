@@ -143,13 +143,18 @@ class Dispatch:
             segment = self.points(t, sample.get("section_segment"), 2, 2)
             if segment is not None and span[0] <= .5 <= span[1] and self.near_mask(segment, mask[t]):
                 delta = (segment[1] - segment[0]) * self.wh
-                along = (pts[-1] - pts[0]) * self.wh
                 thickness = np.linalg.norm(delta)
-                center = segment.mean(0)
+                steps = np.diff(pts, axis=0) * self.wh
+                relative = (segment.mean(0) - pts[:-1]) * self.wh
+                mix = ((relative * steps).sum(1) / (steps**2).sum(1).clip(1e-8)).clip(0., 1.)
+                distances = np.linalg.norm(relative - mix[:, None]*steps, axis=1)
+                nearest = distances.argmin()
+                along = steps[nearest]
                 if (2 < thickness < .35*self.wh[0]
                         and abs(delta @ along) <= .5*thickness*np.linalg.norm(along)
-                        and np.linalg.norm((center - pts) * self.wh, axis=1).min() <= thickness*.75):
+                        and distances[nearest] <= thickness*.5):
                     keys[t]["section_width"] = float(thickness/self.wh[0])
+                    keys[t]["section_segment"] = segment.tolist()
             seen = sample.get("tracks")
             if isinstance(seen, dict):
                 track_points = {}
@@ -188,6 +193,12 @@ class Dispatch:
         if complete == [review]:
             review = min((key for key in ordered if key != review),
                          key=lambda key: (key in (ordered[0], ordered[-1]), abs(key["frame"] - review["frame"])))
+        measured = [key for key in ordered if "section_width" in key]
+        if len(measured) >= 3:
+            # Reserve an independent section observation even when the usual
+            # axis holdout does not include a measurable cross-section.
+            options = [key for key in measured if complete != [key]]
+            review = min(options, key=lambda key: abs(key["frame"] - review["frame"]))
         plane = "ground" if row.get("plane") == "ground" else "view"
         coherent = [key for key in ordered if key != review and np.diff(key["visible_span"])[0] >= .55
                     and key["frame"] in tracks and len(tracks[key["frame"]]["landmarks"]) >= 2]

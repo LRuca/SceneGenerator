@@ -43,7 +43,9 @@ when the available images do not support a bounded correction."""
 
 ROUTE_PROMPT = """Describe one complete timed support-plane route through the offered source interval.
 Use the source storyboard as evidence for travel direction and visits. The common top canvas
-shows the current proxy track and modeled obstacle footprints for reference. Propose the
+shows the current proxy track and modeled obstacle footprints for reference.
+Separate synchronized panels show the whole body's occupied width and axis at sampled
+frames. Use them to keep the approximate occupied body clear of the obstacles. Propose the
 track of the moving proxy's center (middle of its body axis for a deformable proxy).
 Use 3 to 32 waypoints with absolute normalized [x,y] coordinates on the standalone top canvas.
 Cover the first and last offered frames. Add a waypoint at each material change of direction.
@@ -144,6 +146,46 @@ def route_canvas(scene, contract, out):
                 shift=shift.tolist(), image=reference(path))
 
 
+def route_occupancy(scene, contract, view, out):
+    eid = contract['entity']
+    first, last = contract['frames']
+    witnesses = [w.get('witness_frame', sum(w['frames'])//2)
+                 for g in contract['gates'] for w in g['witnesses']]
+    frames = sorted({first, last, *witnesses})
+    picks = np.linspace(0, len(frames)-1, min(6, len(frames))).round().astype(int)
+    width, height = view['size']
+    background = Image.open(verify(view['image'])).convert('RGB')
+    tile_w, tile_h = width // 2, height // 2
+    canvas = Image.new('RGB', (2*tile_w, ((len(picks)+1)//2)*tile_h), '#17232d')
+    basis = np.asarray(view['basis'])
+    for i, index in enumerate(picks):
+        t = frames[index]
+        tile = background.copy()
+        occupied = Image.new('RGBA', tile.size)
+        fill = ImageDraw.Draw(occupied)
+        for part in scene_parts(scene, t):
+            if part['entity_id'] != eid:
+                continue
+            vertices, faces, _ = part_mesh(part)
+            xy = vertices @ basis * view['scale'] + view['shift']
+            for face in faces:
+                fill.polygon([tuple(point) for point in xy[face]], fill=(198, 132, 232, 115))
+            if part['kind'] == 'cage' and len(xy) % 4 == 0:
+                centers = xy.reshape(-1, 4, 2).mean(1)
+                fill.line([tuple(p) for p in centers], fill=(250, 207, 255, 255), width=3)
+                for station, label in ((0, 'u=0'), (-1, 'u=1')):
+                    fill.text(tuple(centers[station] + [5, 4]), label, fill='white')
+        tile.paste(occupied, mask=occupied.getchannel('A'))
+        draw = ImageDraw.Draw(tile)
+        draw.rectangle((0, 0, width, 30), fill='#17232d')
+        draw.text((14, 7), f'Frame {t} | current whole-body footprint', fill='white')
+        canvas.paste(tile.resize((tile_w, tile_h), Image.Resampling.LANCZOS),
+                     ((i % 2)*tile_w, (i // 2)*tile_h))
+    path = out/'route_body_occupancy.jpg'
+    canvas.save(path, quality=94)
+    return reference(path)
+
+
 def draw_route(request, plan, out, actor=None):
     view = request['route_canvas']
     image = Image.open(verify(view['image'])).convert('RGB')
@@ -167,6 +209,7 @@ def query_route(scene, bundle, contract, request, out, feedback):
     request['route_contract'] = contract
     request['route_canvas'] = route_canvas(scene, contract, out)
     request['storyboard'] = source_storyboard(bundle, contract, out)
+    request['occupancy'] = route_occupancy(scene, contract, request['route_canvas'], out)
     instructions = dict(entity=contract['entity'], frames=contract['frames'],
                         gates=[{k: g[k] for k in ('id', 'obstacle', 'part', 'side', 'time_range', 'witnesses',
                                                 'evidence', 'boundary_side_allowed')} for g in contract['gates']],
@@ -182,7 +225,9 @@ def query_route(scene, bundle, contract, request, out, feedback):
              text_part('Source storyboard in chronological reading order'),
              image_part(verify(request['storyboard'])),
              text_part('Standalone common top canvas. Normalize points against this entire image.'),
-             image_part(verify(request['route_canvas']['image']))]
+             image_part(verify(request['route_canvas']['image'])),
+             text_part('Current body occupation samples. Use the standalone top canvas for waypoint coordinates.'),
+             image_part(verify(request['occupancy']))]
     try:
         raw, reply = chat_json(ROUTE_PROMPT, parts)
     except (VLMRequestError, ValueError) as exc:
@@ -296,6 +341,58 @@ def select_targets(scene, bundle, candidates, budget=6):
     return [target], evidence
 
 
+def route_input_checks(scene, bundle, events, entity_id):
+    """Keep source-pixel support for each fixture separate from moving-body fit."""
+    from scene_baseline.route_markup_fit import source_pixels
+
+    entities = {e['id']: e for e in scene['entities']}
+    actor = entities[entity_id]
+    by_member = defaultdict(list)
+    for row in events:
+        e = row['event']
+        if row['kind'] != 'occludes' or not e.get('enforce_local_order'):
+            continue
+        for moving, fixed in (('subject', 'object'), ('object', 'subject')):
+            fixture = e[fixed]
+            part = e.get(fixed + '_part')
+            if e[moving] != entity_id or entities[fixture]['motion'] != 'static' or not part:
+                continue
+            for frame in row['frames']:
+                pixels = frame.get('source_region_pixels', 0)
+                coverage = frame.get('source_region_' + fixed + '_projection')
+                if pixels and coverage is not None:
+                    by_member[fixture, part].append(dict(frame=frame['frame'], pixels=pixels, projected=coverage))
+    fixtures = []
+    for (fixture, part), samples in sorted(by_member.items()):
+        missed = sorted({s['frame'] for s in samples if not s['projected']})
+        conflict = len(missed) >= 2 and not any(s['projected'] for s in samples)
+        fixtures.append(dict(entity=fixture, part=part, frames=missed, samples=samples,
+                             status='projection_conflict' if conflict else 'observed_or_inconclusive'))
+    section = []
+    state = actor.get('deformation', {})
+    wh = np.asarray(bundle['depth'].shape[:0:-1])
+    for key, held_out in (('section_samples', False), ('section_holdout', True)):
+        for row in state.get(key, ()):
+            t = row['frame']
+            mesh = next((p for p in scene_parts(scene, t) if p['entity_id'] == entity_id and p['kind'] == 'cage'), None)
+            if mesh is None:
+                continue
+            rings = np.asarray(mesh['vertices']).reshape(-1, 4, 3)
+            station = row['station']*(len(rings)-1)
+            left = int(station)
+            points = rings[left] + (station-left)*(rings[min(left+1, len(rings)-1)]-rings[left])
+            projected = np.array([source_pixels(p, bundle, t) for p in points])
+            if np.any(projected < -999.):
+                continue
+            expected = row['width']*wh[1]
+            measured = float(np.ptp(projected @ row['normal']))
+            section.append(dict(frame=t, held_out=held_out, source_px=expected, projected_px=measured,
+                                error_fraction=abs(measured-expected)/max(expected, 1.)))
+    return dict(entity=entity_id, fixtures=fixtures, section=section,
+                section_status='with_holdout' if any(r['held_out'] for r in section) else
+                               'fit_samples_only' if section else 'unmeasured')
+
+
 def query(model, out, feedback=None):
     context_path, _, path, audit = review_inputs(model)
     scene, _, bundle = load_scene(path)
@@ -307,7 +404,16 @@ def query(model, out, feedback=None):
     request = dict(schema='scene_data.route_markup.v1', scene=reference(path), context=reference(context_path),
                    geometry=scene['geometry_manifest'])
     contracts = []
-    for entity in sorted({item['entity'] for item in failures}):
+    checks = [route_input_checks(scene, bundle, audit['events'], eid)
+              for eid in sorted({item['entity'] for item in failures})]
+    structure_gaps = [dict(actor=item['entity'], **row) for item in checks for row in item['fixtures']
+                      if row['status'] == 'projection_conflict']
+    write_json(out/'input_checks.json', dict(entities=checks, structure_gaps=structure_gaps))
+    blocked = {row['actor'] for row in structure_gaps}
+    for item in checks:
+        entity = item['entity']
+        if entity in blocked:
+            continue
         contract = route_contract(scene, bundle, audit['events'], entity,
                                   {x['event_index']: x for x in failures if x['entity'] == entity})
         if contract is not None:
@@ -316,8 +422,9 @@ def query(model, out, feedback=None):
         chosen = max(contracts, key=lambda contract: len(contract['gates']))
         query_route(scene, bundle, chosen, request, out, feedback)
         return
-    if not evidence:
-        write_json(out/'report.json', dict(status='no_supported_motion_targets'))
+    if not evidence or targets[0]['entity'] in blocked:
+        write_json(out/'report.json', dict(status='structure_evidence_gap' if structure_gaps else
+                                          'no_supported_motion_targets', structure_gaps=structure_gaps))
         return
     frames = targets[0]['frames']
     obstacles = {e['obstacle'] for e in evidence if e.get('obstacle')}

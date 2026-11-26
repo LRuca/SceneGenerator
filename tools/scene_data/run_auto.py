@@ -163,7 +163,9 @@ def try_route_markup(auto, r, model):
             auto.module(step, "route_markup", "query", "--model", model, "--out", request, *args)
             report = auto.count(step, request/"report.json")
             if report["status"] != "proposed":
-                passes.append(dict(status=report["status"], report=reference(request/"report.json")))
+                passes.append(dict(status=report["status"], report=reference(request/"report.json"),
+                                   **({"structure_gaps": report["structure_gaps"]}
+                                      if report.get("structure_gaps") else {})))
                 break
             auto.run(f"{step}_fit", [*command, "solve", "--model", model, "--input",
                                      verify(report["marks"]), "--out", trial])
@@ -297,9 +299,18 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
     structure = None
     member_inspection = None
     additional_inventory = False
-    if "structure" in report["written"] and any(
+    prior_structure_gap = None
+    if parent:
+        prior_decision = read_json(parent / "agent_decision.json")
+        failure = prior_decision.get("failure") or {}
+        if failure.get("stage") == "structure":
+            prior_structure_gap = failure
+        prior_route_query = out / f"route_markup_r{r-1}" / "report.json"
+        if r and prior_route_query.is_file() and read_json(prior_route_query).get("structure_gaps"):
+            prior_structure_gap = True
+    if "structure" in report["written"] and (prior_structure_gap or any(
             shape.get("depth_anchor", {}).get("mode") == "scale_only"
-            for shape in read_json(compiled / report["written"]["structure"])["shapes"]):
+            for shape in read_json(compiled / report["written"]["structure"])["shapes"])):
         inspection = out / f"member_inspection_r{r}"
         auto.module(f"member_inspection_r{r}", "inspect_members", "--source-run", run,
                     "--compiled", compiled, "--out", inspection)
@@ -338,6 +349,16 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
     auto.module(f"review_r{r}", "review_scene", "--out", model, "--event-checks", checks)
     review = auto.count(f"review_r{r}", model / "vlm_review" / "review.json")
     decision = read_json(model / "agent_decision.json")
+    failure = decision.get("failure")
+    revision = decision.get("revision")
+    gaps = [item for attempt in (route_markup or {}).get("attempts", ())
+            for item in attempt.get("structure_gaps", ())]
+    if review["decision"] == "revise" and gaps:
+        problem = max(gaps, key=lambda row: len(row["frames"]))
+        detail = (f"Static member {problem['entity']}/{problem['part']} misses the source occlusion region "
+                  f"at frames {problem['frames']}. Recheck member identity, its visible endpoints, and its projection.")
+        failure = dict(stage="structure", entity=problem["entity"], frames=problem["frames"], evidence=detail)
+        revision = detail + ("\n" + revision if revision else "")
     return dict(round=r, model=str(model), status=result.get("status"), decision=review["decision"],
                 downgrades=review["downgrades"], selected=selected, compiled=report["written"],
                 rigid_keys={e: v.get("rigid_keys") for e, v in report["entities"].items()},
@@ -348,7 +369,7 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
                 route_markup=route_markup,
                 support_inspection=support_inspection,
                 support_extension=support_extension, terrain_inspection=terrain_inspection, compile=str(compiled),
-                skipped=report["skipped"], revision=decision.get("revision"), failure=decision.get("failure"),
+                skipped=report["skipped"], revision=revision, failure=failure,
                 annotations=str(annotations_path), dispatch=reference(dispatch_path), event_checks=reference(checks),
                 control_prompt=decision.get("control_prompt"), analysis=decision.get("analysis"))
 

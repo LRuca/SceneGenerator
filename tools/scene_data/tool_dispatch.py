@@ -364,7 +364,11 @@ For spline_refill, return only missing source samples for the listed frames,
 reusing each entity's existing landmark IDs. For each requested frame, find
 the centers of named landmarks directly visible. Omit hidden points. Return these
 samples as rows with frame and tracks under spline representations with the same
-entity ID. Leave all other arrays empty."""
+entity ID. For section_frames also give section_segment with two points on opposite
+visible torso boundaries, transverse to the local mid-body axis. Use the body
+section itself and omit crop edges, foreground blockers, appendages, and estimates
+for unseen edges. A section-only reply can be merged into the original axis frame.
+Leave all other arrays empty."""
     raw, reply = chat_json(instruction, parts)
     write_json(out / "response.json", raw)
     proposals = {key: list_of_dicts(reply.get(key), limit) for key, limit in

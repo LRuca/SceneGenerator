@@ -12,12 +12,25 @@ from scene_baseline.continuous_route_markup import (
 from scene_baseline.finite_barrier import mesh_edges, sampled_penetration
 from scene_baseline.route_markup_fit import display_point, fit_entity, marks, plane_coordinates, time_weights
 from scene_baseline.storage import BASE, reference, write_json
-from tools.scene_data.route_markup import compare
+from tools.scene_data.route_markup import compare, route_input_checks
 from tools.scene_data.run_auto import try_route_markup
 from tools.scene_data.bind_scene_parts import resolve_conflicting_sides
 
 
 class RouteMarkupTests(unittest.TestCase):
+    def test_fixed_member_projection_is_distinct_from_actor_overlap(self):
+        scene = dict(entities=[dict(id='moving', motion='rigid'), dict(id='wall', motion='static')])
+        bundle = dict(depth=np.zeros((3, 90, 160)))
+        event = dict(subject='wall', object='moving', subject_part='edge', enforce_local_order=True)
+        rows = [dict(frame=t, source_region_pixels=20, source_region_subject_projection=0,
+                     source_region_overlap=0) for t in (0, 2)]
+        audit = [dict(kind='occludes', event=event, frames=rows)]
+        result = route_input_checks(scene, bundle, audit, 'moving')
+        self.assertEqual(result['fixtures'][0]['status'], 'projection_conflict')
+        rows[1]['source_region_subject_projection'] = 10
+        result = route_input_checks(scene, bundle, audit, 'moving')
+        self.assertEqual(result['fixtures'][0]['status'], 'observed_or_inconclusive')
+
     def setUp(self):
         self.n = 7
         self.up = np.array([0., 0., 1.])

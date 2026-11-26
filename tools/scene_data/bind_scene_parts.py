@@ -226,6 +226,9 @@ def shared_route(scene, events, diagnostics=None):
         if np.linalg.norm(forward) < 1e-6 or np.any(np.diff(centers[:, :3] @ forward) <= 1e-5):
             continue
         state = entities[subject]["deformation"]
+        if state.get("source_length_ratio", 1.) > 1.5:
+            diagnostics.append(dict(entity=subject, obstacle=obstacle, status="unstable_source_length"))
+            continue
         orientation = station_direction(entities[subject], forward)
         if orientation is None:
             diagnostics.append(dict(entity=subject, obstacle=obstacle, status="axis_direction_unknown"))

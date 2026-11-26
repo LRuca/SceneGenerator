@@ -99,8 +99,12 @@ def fit_entity(entity, spec, bundle, ground):
     observed = []
     sizes = []
     section_samples = []
-    for key in spec['keys']:
+    measured_sizes = []
+    section_holdout = []
+    held_out_sections = [key for key in spec.get('review_keys', ()) if 'section_width' in key]
+    for key in [*spec['keys'], *held_out_sections]:
         frame = key['frame']
+        held_out = frame not in frames
         camera = cameras[frame]
         origin = camera[:3, 3]
         normal = references[frame]
@@ -136,16 +140,37 @@ def fit_entity(entity, spec, bundle, ground):
         u = (samples-start)/(stop-start)
         # Continue only the missing ends along the last observed tangent.
         clipped = u.clip(0., 1.)
-        observed.append(curve(clipped) + (u-clipped)[:, None]*curve(clipped, 1))
+        if not held_out:
+            observed.append(curve(clipped) + (u-clipped)[:, None]*curve(clipped, 1))
         if 'section_width' in key:
-            station = int(np.clip(np.searchsorted(curve.x, (.5-start)/(stop-start)), 1, len(pixels)-2))
+            segment = key.get('section_segment')
+            fraction = (.5-start)/(stop-start)
+            station = int(np.clip(np.searchsorted(curve.x, fraction), 1, len(pixels)-2))
             delta = pixels[station+1] - pixels[station-1]
+            if segment is not None:
+                endpoints = np.asarray(segment) * [width, height] - .5
+                midpoint = endpoints.mean(0)
+                steps = np.diff(pixels, axis=0)
+                relative = midpoint - pixels[:-1]
+                blend = ((relative * steps).sum(1) / (steps**2).sum(1).clip(1e-8)).clip(0., 1.)
+                i = np.linalg.norm(relative - blend[:, None]*steps, axis=1).argmin()
+                fraction = (1.-blend[i])*curve.x[i] + blend[i]*curve.x[i+1]
+                delta = endpoints[1] - endpoints[0]
             perpendicular = np.array([-delta[1], delta[0]])
             norm = np.linalg.norm(perpendicular)
             if norm > 1e-8:
-                section_samples.append(dict(frame=frame, station=float(start+(stop-start)*curve.x[len(pixels)//2]),
+                if segment is not None:
+                    perpendicular, norm = delta, np.linalg.norm(delta)
+                else:
+                    fraction = curve.x[len(pixels)//2]
+                target = section_holdout if held_out else section_samples
+                target.append(dict(frame=frame, station=float(start+(stop-start)*fraction),
                                             width=key['section_width']*width/height,
                                             normal=(perpendicular/norm).tolist()))
+                if not held_out:
+                    measured_sizes.append(key['section_width'] * width * np.median(root_depth) / bundle['K'][frame,0,0])
+        if held_out:
+            continue
         sizes.append(key.get('section_width', spec['section_width']) * width
                      * np.median(root_depth) / bundle['K'][frame, 0, 0])
     observed = np.asarray(observed)
@@ -186,8 +211,10 @@ def fit_entity(entity, spec, bundle, ground):
     entity['motion'] = 'deformable'
     entity['deformation'] = dict(schema=SCHEMA, controls=local.tolist(),
                                  section_reference=normals.tolist(),
-                                 side=float(np.median(sizes)), state_source=source.tolist(),
+                                 side=float(np.median(measured_sizes if len(measured_sizes) >= 2 else sizes)), state_source=source.tolist(),
                                  fit_frames=frames.tolist(), section_samples=section_samples)
+    if section_holdout:
+        entity["deformation"]["section_holdout"] = section_holdout
     if 'section_ratio' in spec:
         side = entity['deformation'].pop('side')
         ratio = np.asarray(spec['section_ratio'])
@@ -209,6 +236,9 @@ def fit_entity(entity, spec, bundle, ground):
         else:
             raise ValueError('Fixed length requires complete or corroborated partial source traces')
         entity['deformation']['reference_length'] = float(np.median(lengths))
+        if len(lengths) >= 3:
+            lo, hi = np.quantile(lengths, [.2, .8])
+            entity['deformation']['source_length_ratio'] = float(hi / max(lo, 1e-8))
     if spec.get('landmarks'):
         entity['deformation']['landmarks'] = spec['landmarks']
     if spec.get('track_keys'):

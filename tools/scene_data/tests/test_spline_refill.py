@@ -28,3 +28,19 @@ class SplineRefillTests(unittest.TestCase):
         self.assertEqual(result["samples"][0], spec["samples"][0])
         self.assertEqual(result["samples"][1], dict(frame=2, tracks={"front": [.4,.5]}))
         self.assertEqual(result["refill_frames"], [2])
+
+    def test_section_only_refill_preserves_axis_and_rejects_unoffered_frame(self):
+        keys = [dict(frame=t, axis=[[0, 0], [1, 1]]) for t in (1, 3, 5)]
+        bend = dict(model="spline", keys=keys, landmarks={}, track_keys=[{"frame": 1}, {"frame": 5}])
+        spatial = dict(entities=[dict(id="moving", axis_bend=bend)])
+        relation = dict(kind="occludes", enforce_local_order=True, subject="moving", object="wall",
+                        source_regions=[dict(frame=3)])
+        request, = targets(spatial, dict(groups=[dict(phases=[dict(relations=[relation])])]))
+        self.assertEqual(request["section_frames"], [1, 3, 5])
+        section = [[.3, .2], [.3, .5]]
+        spec = dict(entity="moving", representation="spline", samples=keys)
+        response = dict(entity="moving", representation="spline",
+                        samples=[dict(frame=t, section_segment=section) for t in (3, 7)])
+        result, = merge_samples([spec], [response], [request])
+        self.assertEqual(result["samples"], [keys[0], dict(keys[1], section_segment=section), keys[2]])
+        self.assertEqual(result["refill_frames"], [])
