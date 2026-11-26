@@ -4,12 +4,17 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 import numpy as np
+import torch
 
-from scene_baseline.continuous_route_markup import evaluate_route, fit_route, parse_route
+from scene_baseline.continuous_route_markup import (
+    evaluate_route, fit_route, mesh_clearance_loss, mesh_occlusion_loss, parse_route,
+)
+from scene_baseline.finite_barrier import mesh_edges, sampled_penetration
 from scene_baseline.route_markup_fit import display_point, fit_entity, marks, plane_coordinates, time_weights
 from scene_baseline.storage import BASE, reference, write_json
 from tools.scene_data.route_markup import compare
 from tools.scene_data.run_auto import try_route_markup
+from tools.scene_data.bind_scene_parts import resolve_conflicting_sides
 
 
 class RouteMarkupTests(unittest.TestCase):
@@ -108,7 +113,7 @@ class RouteMarkupTests(unittest.TestCase):
         gates, visits = [], []
         for i, (frame, x, side, y) in enumerate(stops):
             key = f'g{i}'
-            gates.append(dict(id=key, side=side, near_sign=1, center=[x, 0., 0.], forward=[1., 0., 0.],
+            gates.append(dict(id=key, index=i, side=side, near_sign=1, center=[x, 0., 0.], forward=[1., 0., 0.],
                               lateral=[0., 1., 0.], radius=.07, time_range=[frame-1,frame+1],
                               witnesses=[dict(frames=[frame-1,frame+1], landmark='same')],
                               boundary_side_allowed=False, boundary_frames=[]))
@@ -124,14 +129,73 @@ class RouteMarkupTests(unittest.TestCase):
         actor, contract, plan = self.ordered_route()
         clean, conflicts = parse_route(dict(route=plan), contract)
         self.assertEqual(conflicts, [])
-        self.assertFalse(any(c['matches'] for c in evaluate_route(actor, contract, clean)))
         bundle = dict(self.bundle, c2w=np.repeat(np.eye(4)[None], self.n, axis=0),
                       K=np.repeat(np.array([[50.,0.,40.],[0.,50.,30.],[0.,0.,1.]])[None], self.n, axis=0))
         fitted = fit_route(actor, bundle, contract, clean, self.top, [], 1.)
-        checks = evaluate_route(fitted, contract, clean)
-        self.assertTrue(all(c['matches'] for c in checks), checks)
-        self.assertLess(checks[0]['crossing_frame'], checks[1]['crossing_frame'])
-        np.testing.assert_allclose(np.asarray(fitted['entity_to_world'])[:, 2, 3], 3.)
+        actual = np.asarray(fitted['entity_to_world'])[:, :3, 3]
+        self.assertGreater(actual[1, 1], .07)
+        self.assertLess(actual[4, 1], -.07)
+        np.testing.assert_allclose(actual[:, 2], 3.)
+
+    def test_visit_audit_uses_original_stations_even_if_center_does_not_cross(self):
+        _, contract, plan = self.ordered_route()
+        loc = dict(part='body', landmark='tail')
+        audits = [dict(crossings=[dict(location=loc, hits=[dict(frame=t, side_matches=True,
+                                                               clearance_radii=.1)])]) for t in (2., 4.)]
+        self.assertEqual([p['matches'] for p in evaluate_route(audits, contract, plan)], [True, True])
+        audits[1]['crossings'][0]['hits'][0]['frame'] = 1.
+        self.assertEqual([p['matches'] for p in evaluate_route(audits, contract, plan)], [True, False])
+        audits[1]['crossings'][0]['location'] = dict(loc, landmark='head')
+        self.assertEqual([p['matches'] for p in evaluate_route(audits, contract, plan)], [True, True])
+
+    def test_mesh_clearance_matches_sweep_for_three_solids_and_overhead_route(self):
+        vertices = np.array([[[-1., 0., 0.], [-.9, 0., 0.], [-1., 0., .1]],
+                             [[1., 0., 0.], [1.1, 0., 0.], [1., 0., .1]]])
+        faces = np.array([[0, 1, 2]])
+        for kind in ('box', 'sphere', 'cylinder'):
+            solids = [('fixed', 'member', kind, np.eye(4))]
+            measured = mesh_clearance_loss(vertices, mesh_edges(faces), solids)
+            self.assertGreater(measured[0, 0], 0.)
+            self.assertAlmostEqual(measured[0, 0], sampled_penetration(vertices, faces, kind))
+            above = vertices + [0., 1., 0.]
+            np.testing.assert_allclose(mesh_clearance_loss(above, mesh_edges(faces), solids), 0.)
+
+    def test_revisit_and_independent_landmarks_are_kept_on_opposite_sides(self):
+        def event(side, station, span):
+            return dict(subject='actor', object='fixture', object_part='part', axis='x', side=side,
+                        crossings=[dict(part='body', landmark=station, frames=span)])
+        visits = [event('near', 'head', [0, 2]), event('far', 'head', [4, 6]),
+                  event('far', 'tail', [0, 2])]
+        self.assertEqual(len(resolve_conflicting_sides([(None, v) for v in visits], [])), 3)
+        conflict = event('far', 'head', [0, 2])
+        diagnostics = []
+        resolved = resolve_conflicting_sides([(None, v) for v in [*visits, conflict]], diagnostics)
+        self.assertEqual([e['crossings'][0]['landmark'] for _, e in resolved], ['head', 'tail'])
+        self.assertEqual(diagnostics[0]['frames'], [0, 2])
+
+    def test_reprojection_target_requires_named_part_to_be_actual_first_hit(self):
+        faces = torch.tensor([[0, 1, 2]])
+        triangle = np.array([[[-1., -1., 2.], [1., -1., 2.], [0., 1., 2.]]])
+        blocker = triangle - [0., 0., 1.]
+        target = [(0, 'tip', None, True, np.zeros(3), np.array([[0., 0., 1.]]), np.array([3.]))]
+        good = mesh_occlusion_loss([('tip', triangle, faces)], target, 1.)
+        reversed_order = mesh_occlusion_loss([('tip', triangle, faces), ('root', blocker, faces)], target, 1.)
+        self.assertGreater(np.linalg.norm(reversed_order), np.linalg.norm(good) + .5)
+
+    def test_route_can_turn_back_when_the_sketch_and_observations_allow_it(self):
+        actor, contract, plan = self.ordered_route()
+        pose = np.asarray(actor['entity_to_world'])
+        pose[:, 0, 3] = [-.95, -.6, -.1, .4, .2, -.2, -.55]
+        actor['entity_to_world'] = pose.tolist()
+        plan['visits'] = []
+        plan['waypoints'] = [dict(frame=t, uv=((display_point(pose[t, :3, 3], self.top) + .5)
+                             / self.top['size']).tolist()) for t in (0, 3, 6)]
+        bundle = dict(self.bundle, c2w=np.repeat(np.eye(4)[None], self.n, axis=0),
+                      K=np.repeat(np.array([[50., 0., 40.], [0., 50., 30.], [0., 0., 1.]])[None], self.n, axis=0))
+        fitted = fit_route(actor, bundle, contract, plan, self.top, [], 1.)
+        x = np.asarray(fitted['entity_to_world'])[:, 0, 3]
+        self.assertGreater(x[3], x[0] + .5)
+        self.assertGreater(x[3], x[6] + .5)
 
     def test_illegal_gate_side_or_route_order_is_a_semantic_conflict(self):
         _, contract, plan = self.ordered_route()

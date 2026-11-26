@@ -4,13 +4,15 @@ from copy import deepcopy
 import numpy as np
 from scipy.interpolate import PchipInterpolator
 from scipy.optimize import least_squares
-from scipy.spatial import ConvexHull
+import torch
 
-from .finite_barrier import sampled_penetration
-from .geometry import part_mesh, scene_parts
+from .finite_barrier import mesh_edges, mesh_penetration, sampled_penetration
+from .geometry import part_mesh, rays, render_parts, scene_parts
 from .route_corridor import evaluate_sweep
 from .route_markup_fit import linear_sample, mode, plane_coordinates
-from .spline_box import section_dimensions
+from . import spline_joint
+from .spline_box import mesh_faces, section_dimensions
+from .structure_refinement import polygon_mask
 
 
 SOLIDS = {'box', 'cylinder', 'sphere'}
@@ -50,6 +52,8 @@ def route_contract(scene, bundle, events, entity_id, failed):
         last = max(c['frames'][1] for c in event['crossings'])
         camera = bundle['c2w'][first:last + 1, :3, 3].mean(0)
         projection = (camera - matrix[:3, 3]) @ lateral
+        if abs(projection) < 1e-8:
+            continue
         near = 1 if projection >= 0 else -1
         vertices = part_mesh(dict(kind=part['kind'], canonical_to_world=matrix))[0]
         radius = float(np.max(abs((vertices - matrix[:3, 3]) @ lateral)))
@@ -73,8 +77,7 @@ def route_contract(scene, bundle, events, entity_id, failed):
     first, last, gates = max(candidates, key=lambda item: (len(item[2]), item[1] - item[0]))
     for gate in gates:
         lo, hi = gate['frames']
-        width = max(2, hi - lo)
-        gate['time_range'] = [max(first, lo - width), min(last, hi + width)]
+        gate['time_range'] = [lo, hi]
         boundary = {t for t in (first, last) if lo <= t <= hi}
         boundary.update(c['witness_frame'] for c in gate['witnesses'] if c.get('side_only'))
         gate['boundary_frames'] = sorted(boundary)
@@ -149,6 +152,7 @@ def parse_route(reply, contract):
             for a in before:
                 for b in gate['witnesses']:
                     if (a.get('landmark') and a['landmark'] == b.get('landmark')
+                            and a.get('part') == b.get('part')
                             and a['frames'][0] > b['frames'][1]):
                         return None, [f'{previous["gate"]} and {gate_id} reverse the observed station order.']
         seen.add(gate_id)
@@ -156,9 +160,8 @@ def parse_route(reply, contract):
     return dict(entity=contract['entity'], waypoints=clean, visits=ordered), []
 
 
-def solid_parts(scene, contract, basis):
+def solid_parts(scene, contract):
     ids = {g['obstacle'] for g in contract['gates']}
-    normal = np.cross(basis[:, 0], basis[:, 1])
     solids = []
     for entity in scene['entities']:
         if entity['id'] not in ids:
@@ -168,10 +171,7 @@ def solid_parts(scene, contract, basis):
             if part['kind'] not in SOLIDS:
                 continue
             matrix = pose @ np.asarray(part['canonical_to_entity'])
-            vertices = part_mesh(dict(kind=part['kind'], canonical_to_world=matrix))[0]
-            footprint = ConvexHull(vertices @ basis).equations
-            low, high = (vertices @ normal).min(), (vertices @ normal).max()
-            solids.append((entity['id'], part['id'], part['kind'], np.linalg.inv(matrix), footprint, low, high))
+            solids.append((entity['id'], part['id'], part['kind'], np.linalg.inv(matrix)))
     return solids
 
 
@@ -194,50 +194,212 @@ def sign_for(gate):
     return gate['near_sign'] if gate['side'] == 'near' else -gate['near_sign']
 
 
-def evaluate_route(actor, contract, plan):
-    """Check each selected side at a forward crossing of the same reference track."""
-    start, end = contract['frames']
-    track = np.array([station_point(controls_at(actor, t), .5) for t in range(start, end + 1)])
+def evaluate_route(events, contract, plan):
+    """Verify the VLM visit order on the original source stations and windows."""
     gates = {g['id']: g for g in contract['gates']}
-    after = start - 1.
+    last_by_station = {}
     checks = []
     for visit in plan['visits']:
         gate = gates[visit['gate']]
-        lo, hi = gate['time_range']
-        rel = track - gate['center']
-        forward = rel @ gate['forward']
-        side = (rel @ gate['lateral']) * sign_for(gate)
-        margin = gate['radius']
-        if visit['relation'] == 'boundary_side':
-            candidates = [(float(t), side[t - start]) for t in gate['boundary_frames']
-                          if abs(forward[t - start]) <= max(margin * 2, 1e-6)]
-        else:
-            steps = np.flatnonzero((forward[:-1] <= 0) & (forward[1:] >= 0)
-                                    & (np.diff(forward) > 1e-8))
-            candidates = []
-            for i in steps:
-                mix = -forward[i] / (forward[i + 1] - forward[i])
-                t = start + i + mix
-                if lo <= t <= hi:
-                    candidates.append((t, (1 - mix) * side[i] + mix * side[i + 1]))
-        ordered = [(t, y) for t, y in candidates if t >= after]
-        valid = [(t, y) for t, y in ordered if y >= margin]
-        choice = min(valid, default=None)
-        if choice:
-            after = choice[0]
-        check = dict(gate=gate['id'], matches=choice is not None,
-                     crossing_frame=float(choice[0]) if choice else None)
-        if not choice:
-            if ordered:
-                check.update(reason='wrong_side_or_insufficient_center_clearance',
-                             best_side_margin=float(max(y for _, y in ordered) - margin))
-            elif candidates:
-                check['reason'] = 'crossing_order'
-            else:
-                check['reason'] = ('no_boundary_side_sample' if visit['relation'] == 'boundary_side'
-                                   else 'no_forward_crossing_in_window')
-        checks.append(check)
+        checked = events[gate['index']]['crossings']
+        selected = []
+        for item in checked:
+            loc = item['location']
+            station = (loc['part'], loc.get('landmark'), loc.get('station'), tuple(loc.get('anchor', ())))
+            if loc.get('side_only'):
+                if item.get('side_at_witness'):
+                    selected.append((station, float(loc['witness_frame'])))
+                continue
+            after = last_by_station.get(station, -np.inf)
+            hits = [h['frame'] for h in item['hits'] if h['frame'] >= after
+                    and h.get('side_matches') is not False and h.get('within_span') is not False
+                    and h.get('clearance_radii', 0.) >= -.05]
+            if hits:
+                selected.append((station, min(hits)))
+        if selected:
+            for station, frame in selected:
+                last_by_station[station] = max(frame, last_by_station.get(station, -np.inf))
+        checks.append(dict(gate=gate['id'], matches=bool(selected),
+                           witness_frames=[t for _, t in selected]))
     return checks
+
+
+def mesh_clearance_loss(vertices, edges, solids):
+    """Use the same finite 3D mesh-edge and vertex-sweep test as acceptance."""
+    start = np.arange(len(vertices))
+    intervals = np.stack((start, np.minimum(start + 1, len(vertices) - 1)), axis=-1)
+    samples = vertices[intervals]
+    depths = np.zeros((len(solids), len(intervals)))
+    for i, (_, _, kind, inverse) in enumerate(solids):
+        local = samples @ inverse[:3, :3].T + inverse[:3, 3]
+        active = ((local.min(axis=(1, 2)) <= .5) & (local.max(axis=(1, 2)) >= -.5)).all(-1)
+        if active.any():
+            depths[i, active] = mesh_penetration(torch.as_tensor(local[active]), edges, kind).numpy()
+    return depths
+
+
+def occlusion_targets(scene, actor, frames, bundle, events):
+    """Sample fixed source regions with the same camera and part names as final review."""
+    eid = actor['id']
+    if not events:
+        return []
+    entities = {e['id']: e for e in scene['entities']}
+    _, h, w = bundle['depth'].shape
+    width = 160
+    height = round(width * h / w)
+    resize = np.array([[width/w, 0, (width/w-1)/2], [0, height/h, (height/h-1)/2], [0, 0, 1]])
+    first, last = frames[0], frames[-1]
+    fixed = {}
+    targets = []
+    for event in events:
+        if event['subject'] == eid:
+            own, other = 'subject', 'object'
+        elif event['object'] == eid:
+            own, other = 'object', 'subject'
+        else:
+            continue
+        peer = event[other]
+        # The fixed side's named part must really have a renderable identity.
+        peer_name = event.get(other + '_part')
+        if event.get(other + '_landmark') or event.get(other + '_span'):
+            continue
+        own_name = event.get(own + '_part')
+        span = event.get(own + '_span')
+        landmark = event.get(own + '_landmark')
+        if landmark:
+            span = actor['deformation']['landmarks'][landmark]['span']
+        for source in event.get('source_regions', ()):
+            t = source['frame']
+            if not first <= t <= last:
+                continue
+            if t not in fixed:
+                scene_geometry = scene_parts(scene, t)
+                rest = [p for p in scene_geometry if p['entity_id'] != eid]
+                K = resize @ bundle['K'][t]
+                camera = bundle['c2w'][t]
+                origin, direction = rays(K, camera, height, width)
+                nearest = render_parts(rest, K, camera, height, width)[0].ravel()
+                fixed[t] = (rest, K, camera, origin, direction, nearest, {})
+            rest, K, camera, origin, direction, nearest, layer_depth = fixed[t]
+            layer = (peer, peer_name)
+            if layer not in layer_depth:
+                parts = [p for p in rest if p['entity_id'] == peer]
+                if peer_name:
+                    if any('component' in p for p in parts):
+                        parts = [p for p in parts if p.get('component') == peer_name]
+                    else:
+                        names = [p['id'] for p in entities[peer]['parts']]
+                        if peer_name not in names or len(names) != len(parts) or event.get(other + '_landmark'):
+                            parts = []
+                        else:
+                            j = names.index(peer_name)
+                            parts = parts[j:j + 1]
+                layer_depth[layer] = render_parts(parts, K, camera, height, width)[0].ravel()
+            depth = layer_depth[layer]
+            region = polygon_mask(source['polygon'], height, width).ravel()
+            pixels = np.flatnonzero(region & np.isfinite(depth))
+            if not len(pixels):
+                continue
+            pixels = pixels[np.linspace(0, len(pixels) - 1, min(12, len(pixels))).round().astype(int)]
+            if own == 'object':
+                pixels = pixels[depth[pixels] <= nearest[pixels] + 1e-8]
+                if not len(pixels):
+                    continue
+            fixed_depth = nearest if own == 'subject' else depth
+            targets.append((t - first, own_name, span, own == 'subject', origin, direction[pixels], fixed_depth[pixels]))
+    return targets
+
+
+def mesh_occlusion_loss(meshes, targets, scale):
+    terms = []
+    for i, selected, span, front, origin, rays_for_region, depth in targets:
+        best_alpha = torch.zeros(len(depth), dtype=torch.float64)
+        best_depth = torch.full_like(best_alpha, torch.inf)
+        other_depth = best_depth.clone()
+        for name, values, faces in meshes:
+            keep = torch.ones(len(faces), dtype=torch.bool)
+            if span and (selected is None or name == selected):
+                indices = faces // 4
+                lo, hi = indices.amin(1) / (values.shape[1]//4 - 1), indices.amax(1) / (values.shape[1]//4 - 1)
+                keep = ((hi > span[0]) & (lo < span[1])) | ((lo == hi) & (lo >= span[0]) & (lo <= span[1]))
+            elif selected is not None and selected != name:
+                keep[:] = False
+            for mask, chosen in ((keep, True), (~keep, False)):
+                if not mask.any():
+                    continue
+                alpha, camera_depth = spline_joint.ray_hits(
+                    torch.as_tensor(values[i:i+1]), faces[mask], torch.as_tensor(origin[None, None]),
+                    torch.as_tensor(rays_for_region[None]), scale * .025)
+                if chosen:
+                    best_alpha = torch.maximum(best_alpha, alpha[0])
+                    best_depth = torch.minimum(best_depth, camera_depth[0])
+                else:
+                    other_depth = torch.minimum(other_depth, camera_depth[0])
+        fixed = torch.as_tensor(depth)
+        if front:
+            delta = best_depth - torch.minimum(fixed, other_depth)
+        else:
+            delta = fixed - torch.minimum(best_depth, other_depth)
+        order = torch.where(delta.isfinite(), (delta / scale).clamp_min(0.), 0.)
+        terms.extend([((1 - best_alpha) / np.sqrt(len(depth))).numpy(),
+                      (order / np.sqrt(len(depth))).numpy()])
+    return np.concatenate(terms) if terms else np.empty(0)
+
+
+def geometry_evaluator(actor, scene, frames, solids, bundle, events, scale):
+    """Bind the visible mesh representation once for repeated solve evaluations."""
+    if scene is None:
+        return lambda value: np.empty(0)
+    targets = occlusion_targets(scene, actor, frames, bundle, events)
+    state = actor.get('deformation', {})
+    kind = mode(actor)
+    if kind == 'spline' and state.get('joint_sweep'):
+        poses = np.asarray(actor['entity_to_world'])[frames]
+        reference = np.asarray(state['section_reference'])[frames]
+        # Spline controls are solved in world space, but terminal offsets and
+        # section reference must follow the renderer's local convention.
+        sampling, derivative = spline_joint.sampling_basis(len(state['controls'][0]))
+        tensor = lambda x: torch.as_tensor(x, dtype=torch.float64)
+        sampling, derivative = tensor(sampling), tensor(derivative)
+        section = tensor(section_dimensions(state))
+        reference = tensor(reference)
+        terminal = None
+        if profile := state.get('terminal_profile'):
+            offsets = np.einsum('ti,tij->tj', np.asarray(profile['offsets'])[frames], poses[:, :3, :3])
+            terminal = (tensor(offsets), tensor(np.asarray(profile['taper'])[frames]),
+                        profile['station_sign'], profile.get('onset', .5))
+        faces = torch.as_tensor(mesh_faces(len(sampling)).copy())
+        edges = mesh_edges(faces)
+
+        def clearance(value):
+            controls = (value - poses[:, None, :3, 3]) @ poses[:, :3, :3]
+            mesh = spline_joint.swept_vertices(tensor(controls), reference, section, sampling, derivative,
+                                               terminal=terminal).numpy()
+            mesh = mesh @ poses[:, :3, :3].transpose(0, 2, 1) + poses[:, None, :3, 3]
+            name = actor['parts'][0]['id']
+            return np.r_[mesh_clearance_loss(mesh, edges, solids).ravel(),
+                         mesh_occlusion_loss([(name, mesh, faces)], targets, scale)]
+        return clearance
+    if kind in ('rigid', 'articulated'):
+        parts = [[p for p in scene_parts(scene, t) if p['entity_id'] == actor['id']] for t in frames]
+        keys = lambda row: [p.get('component', actor['parts'][i]['id'] if i < len(actor['parts']) else i)
+                            for i, p in enumerate(row)]
+        names = keys(parts[0])
+        if names and all(keys(row) == names for row in parts):
+            roots = np.asarray(actor['entity_to_world'])[frames, :3, 3]
+            geometry = [[part_mesh(p)[:2] for p in row] for row in parts]
+            meshes = [(name, np.asarray([v for v, _ in group]), torch.as_tensor(group[0][1].copy()))
+                      for name, group in zip(names, zip(*geometry))]
+            edges = [mesh_edges(faces) for _, _, faces in meshes]
+
+            def clearance(value):
+                delta = value[:, 0] - roots
+                moved = [(name, v + delta[:, None], faces) for name, v, faces in meshes]
+                collision = [mesh_clearance_loss(v, edge, solids).ravel() for (_, v, _), edge in zip(moved, edges)]
+                return np.concatenate([*collision, mesh_occlusion_loss(moved, targets, scale)])
+            return clearance
+    # These representations are only audited on their final exported mesh.
+    return lambda value: np.empty(0)
 
 
 def crossing_residual(forward, side, frames, hint, radius, margin):
@@ -252,17 +414,15 @@ def crossing_residual(forward, side, frames, hint, radius, margin):
     return [max(margin - at_crossing, 0.), max(forward[0], 0.), max(-forward[-1], 0.)]
 
 
-def fit_route(actor, bundle, contract, plan, view, solids, strength, *, sketch_seed=True):
+def fit_route(actor, bundle, contract, plan, view, solids, strength, *, sketch_seed=True, scene=None, events=()):
     """Fit continuous per-frame geometry with source reprojection and finite-side terms."""
     start, end = contract['frames']
     frames = np.arange(start, end + 1)
     state = actor.get('deformation', {})
     kind = mode(actor)
     basis = np.asarray(view['basis'])
-    normal = np.cross(basis[:, 0], basis[:, 1])
     base = np.array([controls_at(actor, t) for t in frames])
-    section_half = float(section_dimensions(state)[1]) / 2 if kind in ('spline', 'route') else 0.
-    scale = max(np.ptp(base @ basis, axis=(0, 1)).max() / 5, section_half, 1e-5)
+    scale = max(np.ptp(base @ basis, axis=(0, 1)).max() / 5, 1e-5)
     control_stations = np.linspace(0., 1., base.shape[1])
     bend_stations = [0., .5, 1.] if kind == 'spline' else [.5]
     shape_weights = np.stack([np.interp(control_stations, bend_stations, unit)
@@ -278,37 +438,54 @@ def fit_route(actor, bundle, contract, plan, view, solids, strength, *, sketch_s
     crossing_terms, side_terms = [], []
     for visit in plan['visits']:
         gate = gates[visit['gate']]
-        if visit['relation'] == 'pass':
-            lo, hi = gate['time_range']
-            crossing_terms.append((lo, hi, .5, gate, visit['frame'], 1.8))
-        else:
-            near = min(gate['boundary_frames'], key=lambda frame: abs(frame - visit['frame']))
-            side_terms.append((near - start, .5, gate, True))
         for witness in gate['witnesses']:
-            station = witness.get('station', state.get('landmarks', {}).get(witness.get('landmark'), {})
-                                  .get('station', .5))
+            landmark = state.get('landmarks', {}).get(witness.get('landmark'))
+            if kind in ('spline', 'route'):
+                station = witness.get('station') if landmark is None else landmark['station']
+                if station is None:
+                    continue
+            else:
+                # Translation acts on every part. Do not replace an offset
+                # part or canonical anchor with an invented entity-center observation.
+                if scene is None:
+                    continue
+                station = .5
             lo, hi = witness['frames']
+            if kind in ('rigid', 'articulated'):
+                offsets = []
+                for t in range(lo, hi + 1):
+                    parts = [p for p in scene_parts(scene, t) if p['entity_id'] == actor['id']]
+                    names = [p['id'] for p in actor['parts']]
+                    part = next((p for p in parts if p.get('component') == witness['part']), None)
+                    if part is None and len(parts) == len(names) and witness['part'] in names:
+                        part = parts[names.index(witness['part'])]
+                    if part is None or part['kind'] in ('cage', 'terrain'):
+                        break
+                    world = np.asarray(part['canonical_to_world']) @ [*witness.get('anchor', [0, 0, 0]), 1.]
+                    offsets.append(world[:3] - base[t - start, 0])
+                if len(offsets) != hi - lo + 1:
+                    continue
+                offsets = np.asarray(offsets)
+            else:
+                offsets = np.zeros((hi - lo + 1, 3))
             if witness.get('side_only'):
-                side_terms.append((witness['witness_frame'] - start, station, gate, False))
+                t = witness['witness_frame']
+                side_terms.append((t - start, station, gate, offsets[t - lo]))
             elif hi > lo:
-                crossing_terms.append((lo, hi, station, gate, witness.get('witness_frame', (lo + hi) / 2), 1.1))
+                crossing_terms.append((lo, hi, station, gate, offsets, witness.get('witness_frame', (lo + hi) / 2)))
 
     image_wh = np.asarray(bundle['depth'].shape[:0:-1])
     pixel_tolerance = max(4., .035 * min(image_wh))
     tracks = [(r['frame'] - start, u, np.asarray(p) * image_wh)
               for r in state.get('track_keys', ()) if start <= r['frame'] <= end
               for u, p in zip(r['stations'], r['points'])]
-    projected_base = []
-    for frame, control in zip(frames, base):
-        root = station_point(control, .5)
-        camera = bundle['c2w'][frame]
-        q = ((root - camera[:3, 3]) @ camera[:3, :3]) @ bundle['K'][frame].T
-        projected_base.append(q[:2] / max(q[2], 1e-6) + .5)
-    anchor_indices = np.r_[0, len(frames) - 1]
-    control_height = base @ normal
-    nearby = [(eq, (control_height >= low - section_half) & (control_height <= high + section_half))
-              for _, _, _, _, eq, low, high in solids]
     old_advance = np.linalg.norm(np.diff(base, axis=1), axis=-1)
+    geometry = geometry_evaluator(actor, scene, frames, solids, bundle, events, scale)
+    cadence = np.median(np.diff(time[frames]))
+    relative_dt = np.diff(time[frames]) / cadence
+    baseline_roots = np.array([station_point(c, .5) for c in base])
+    protected_edges = [i for i, t in ((0, start - 1), (-1, end + 1))
+                       if 0 <= t < len(time) and actor.get('exists', actor['renderable'])[t]]
 
     def shift(flat):
         delta = flat.reshape(len(key_frames), len(bend_stations), 2)
@@ -326,36 +503,33 @@ def fit_route(actor, bundle, contract, plan, view, solids, strength, *, sketch_s
         value = base + delta
         root = np.array([station_point(c, .5) for c in value])
         section_advance = np.linalg.norm(np.diff(value, axis=1), axis=-1)
+        velocity = np.diff(root, axis=0) / relative_dt[:, None]
+        shape = value - root[:, None]
+        shape_velocity = np.diff(shape, axis=0) / relative_dt[:, None, None]
         costs = [.24 * flat, (strength * (root @ basis - sketch) / scale).ravel(),
-                 (.85 * np.diff(delta, n=2, axis=0) / scale).ravel(),
-                 (.75 * (section_advance - old_advance) / scale).ravel(),
-                 (.5 * delta[anchor_indices] / scale).ravel()]
-        xy = value @ basis
-        mid = (xy[1:] + xy[:-1]) / 2
-        for eq, active in nearby:
-            for sample, mask in ((xy, active), (mid, active[1:] | active[:-1])):
-                signed = (sample @ eq[:, :2].T + eq[:, 2]).max(-1)
-                costs.append(1.5 * np.maximum(section_half - signed[mask], 0.) / scale)
-        for t, station, gate, boundary in side_terms:
-            relative = station_point(value[t], station) - gate['center']
+                 (.85 * np.diff(velocity, axis=0) / scale).ravel(),
+                 (.35 * np.diff(shape_velocity, axis=0) / scale).ravel(),
+                 (.5 * delta[protected_edges] / scale).ravel(),
+                 geometry(value)]
+        if state.get('reference_length'):
+            costs.append(.75 * (section_advance.sum(-1) - old_advance.sum(-1)) / scale)
+        for t, station, gate, offset in side_terms:
+            relative = station_point(value[t], station) + offset - gate['center']
             side = relative @ gate['lateral'] * sign_for(gate)
-            costs.append(np.array([2.5 * max(gate['radius'] + section_half - side, 0.) / scale]))
-            if boundary:
-                costs.append(np.array([max(abs(relative @ gate['forward']) - 2 * gate['radius'], 0.) / scale]))
-        for lo, hi, station, gate, hint, weight in crossing_terms:
+            costs.append(np.array([max(-side, 0.) / scale]))
+        for lo, hi, station, gate, offsets, hint in crossing_terms:
             points = np.array([station_point(control, station) for control in value[lo - start:hi - start + 1]])
-            relative = points - gate['center']
+            relative = points + offsets - gate['center']
             forward = relative @ gate['forward']
             side = (relative @ gate['lateral']) * sign_for(gate)
-            margin = gate['radius'] + section_half
-            penalty = crossing_residual(forward, side, np.arange(lo, hi + 1), hint, max(margin, 1e-6), margin)
-            costs.append(weight * np.asarray(penalty) / scale)
+            penalty = crossing_residual(forward, side, np.arange(lo, hi + 1), hint,
+                                        max(gate['radius'], 1e-6), gate['radius'])
+            costs.append(1.1 * np.asarray(penalty) / scale)
         costs.extend(.6 * (pixel(value, t, station) - p) / pixel_tolerance for t, station, p in tracks)
-        costs.extend(.3 * (pixel(value, t, .5) - projected_base[t]) / pixel_tolerance for t in range(len(frames)))
         return np.concatenate(costs)
 
     initial = np.zeros((len(key_frames), len(bend_stations), 2))
-    centers = np.array([station_point(base[t - start], .5) for t in key_frames]) @ basis
+    centers = baseline_roots[key_frames - start] @ basis
     if sketch_seed:
         initial[:] = ((sketch[key_frames - start] - centers) / scale)[:, None, :].clip(-2., 2.)
     fitted = least_squares(residual, initial.ravel(), bounds=(-2.5, 2.5), loss='soft_l1', max_nfev=28)
@@ -407,11 +581,10 @@ def neighboring_penetrations(scene, contract, solids, times):
             samples = [vertices]
             if i + 1 < len(meshes) and j < len(meshes[i + 1]) and meshes[i + 1][j][0].shape == vertices.shape:
                 if mode(actor) == 'route':
-                    from .spline_joint import mesh_at_time
-                    samples.append(mesh_at_time(actor, float((times[t] + times[t + 1]) / 2))[0])
+                    samples.append(spline_joint.mesh_at_time(actor, float((times[t] + times[t + 1]) / 2))[0])
                 samples.append(meshes[i + 1][j][0])
             samples = np.asarray(samples)
-            for obstacle, part, kind, inverse, _, _, _ in solids:
+            for obstacle, part, kind, inverse in solids:
                 local = samples @ inverse[:3, :3].T + inverse[:3, 3]
                 if np.any(np.min(local, axis=(0, 1)) > .5) or np.any(np.max(local, axis=(0, 1)) < -.5):
                     continue

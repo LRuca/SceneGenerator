@@ -127,7 +127,7 @@ class ConstraintFitTest(unittest.TestCase):
                  ground_normal=[0, 1, 0], reference_length=1., landmarks={"front": {"station": 0.}})),
             dict(id="row", motion="static", parts=parts, entity_to_world=[np.eye(4).tolist()])])
         events = [(None, dict(subject="moving", object="row", object_part=f"p{i}", axis="x", side=side,
-                              evidence="source", crossings=[dict(landmark="front", frames=[2*i, 2*i+2])]))
+                              evidence="source", crossings=[dict(part="body", landmark="front", frames=[2*i, 2*i+2])]))
                   for i, side in enumerate(("near", "far", "near"))]
         phases, used = shared_route(scene, events)
         self.assertEqual(len(used), 3)
@@ -138,19 +138,16 @@ class ConstraintFitTest(unittest.TestCase):
         observations = [dict(kind="occludes", subject="moving", object="row", object_part="p2",
                              subject_landmark="front", require_overlap=True, enforce_local_order=True,
                              source_regions=[dict(frame=frame)]) for frame in (5, 6)]
-        phases, used = shared_route(scene, events[:2], relations=observations)
-        route = phases[0]["passage_events"][0]
-        self.assertEqual(len(used), 2)
-        self.assertEqual(route["object_part"], "p1")
-        self.assertEqual(route["corridor"][-1]["object_part"], "p2")
-        self.assertEqual(route["corridor"][-1]["surface_frames"], [5, 6])
-        self.assertNotIn("crossings", route["corridor"][-1])
-        self.assertEqual(phases[0]["frames"], [0, 6])
+        from tools.scene_data.bind_scene_parts import bind_interactions
 
-        conflict = dict(observations[0], subject="row", object="moving", subject_part="p2",
-                        object_landmark="front")
-        phases, _ = shared_route(scene, events[:2], relations=[*observations, conflict])
-        self.assertEqual(len(phases[0]["passage_events"][0]["corridor"]), 2)
+        group = dict(phases=[dict(frames=[0, 7], relations=observations, passage_events=[e for _, e in events[:2]])])
+        bound, _ = bind_interactions(dict(groups=[group]), scene, {}, {}, bindings=({}, {}))
+        phases = [p for p in bound["groups"][0]["phases"] if p.get("passage_events")]
+        route = phases[0]["passage_events"][0]
+        self.assertEqual(route["object_part"], "p1")
+        self.assertEqual([g["object_part"] for g in route["corridor"]], ["p0", "p1"])
+        self.assertEqual(phases[0]["frames"], [0, 4])
+        self.assertEqual(bound["groups"][0]["phases"][0]["relations"], observations)
 
 
     def test_same_side_passage_can_share_a_route(self):

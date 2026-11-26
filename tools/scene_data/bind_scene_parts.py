@@ -93,7 +93,7 @@ def order_source_crossings(event, entities, up):
     """Order overlapping source windows using the observed travel direction."""
     crossings = event["crossings"]
     if (not event.get("source_candidate") or len(crossings) < 2
-            or event["side"] not in ("near", "far") or event["axis"][-1] == "y"):
+            or event["side"] not in ("near", "far")):
         return
     actor, obstacle = (entities[event[key]] for key in ("subject", "object"))
     state = actor.get("deformation", {})
@@ -168,40 +168,7 @@ def compatible_crossings(gates, stations, sign):
     return result, rejected
 
 
-def terminal_surface_gate(subject, obstacle, parts, root, forward, up, last, relations):
-    """Offer a route exit control from repeated, named local depth evidence."""
-    center = (root @ np.asarray(parts[last]["object_part"]["unused"])) if False else None
-    last_part = parts[last["object_part"]]
-    end = (root @ np.asarray(last_part["canonical_to_entity"]))[:3, 3] @ forward
-    following = []
-    for name, part in parts.items():
-        if part["kind"] != "cylinder":
-            continue
-        matrix = root @ np.asarray(part["canonical_to_entity"])
-        along = matrix[:3, 3] @ forward
-        if along > end + 1e-5 and abs(matrix[:3, 1] @ up) > .99*np.linalg.norm(matrix[:3, 1]):
-            following.append((along, name))
-    if not following:
-        return None
-    _, name = min(following)
-    frames = defaultdict(set)
-    for rel in relations:
-        if rel["kind"] != "occludes" or not rel.get("require_overlap") or not rel.get("enforce_local_order"):
-            continue
-        for actor, fixture, side in (("subject", "object", "near"), ("object", "subject", "far")):
-            if (rel[actor] == subject and rel[fixture] == obstacle and rel.get(actor+"_landmark")
-                    and rel.get(fixture+"_part") == name):
-                frames[side].update(row["frame"] for row in rel.get("source_regions", []))
-    if len(frames) != 1:
-        return None
-    side, witnesses = next(iter(frames.items()))
-    if len(witnesses) < 2 or max(witnesses) < min(c["frames"][0] for c in last["crossings"]):
-        return None
-    return dict(object_part=name, side=side, surface_frames=sorted(witnesses),
-                evidence="Repeated source-local surface depth bounds the terminal side of the route.")
-
-
-def shared_route(scene, events, diagnostics=None, *, relations=()):
+def shared_route(scene, events, diagnostics=None):
     """Assemble mutually compatible, source-supported crossings along one row."""
     entities = {e["id"]: e for e in scene["entities"]}
     eligible = defaultdict(list)
@@ -215,9 +182,12 @@ def shared_route(scene, events, diagnostics=None, *, relations=()):
         if (obstacle["motion"] == "static" and state.get("ground_normal")
                 and state.get("reference_length", 0) > 0 and len(shown) and np.all(np.diff(shown) == 1)):
             eligible[event["subject"], event["object"], event["axis"]].append((phase, event))
+    source_events = defaultdict(list)
+    for _, event in events:
+        source_events[event["subject"]].append(event)
     routed, consumed, selected_subjects = [], set(), set()
     for (subject, obstacle, axis), rows in sorted(eligible.items(), key=lambda item: -len(item[1])):
-        if subject in selected_subjects:
+        if subject in selected_subjects or len(rows) != len(source_events[subject]):
             continue
         parts = {p["id"]: p for p in entities[obstacle]["parts"]}
         valid = defaultdict(list)
@@ -230,9 +200,20 @@ def shared_route(scene, events, diagnostics=None, *, relations=()):
             upright = abs(world[:3, 1] @ up) > .99*np.linalg.norm(world[:3, 1])
             if part["kind"] == "cylinder" and upright and all(k.get("landmark") for k in event["crossings"]):
                 valid[event["object_part"]].append((phase, event))
-        agreed = {name: evidence for name, evidence in valid.items()
-                  if len({event["side"] for _, event in evidence}) == 1}
-        if len(agreed) < 2:
+        # A single graph of progress cannot represent a second visit to the
+        # same member. Preserve the individual events for the ordinary fitter.
+        agreed = {}
+        for name, evidence in valid.items():
+            if len({event["side"] for _, event in evidence}) != 1:
+                continue
+            stations = defaultdict(list)
+            for _, event in evidence:
+                for crossing in event["crossings"]:
+                    stations[crossing["landmark"]].append(crossing)
+            if any(len(crossings) > 1 for crossings in stations.values()):
+                continue
+            agreed[name] = evidence
+        if len(agreed) < 2 or sum(map(len, agreed.values())) != len(rows):
             continue
         j = "xyz".index(axis[-1])
         sign = -1 if axis.startswith("-") else 1
@@ -260,22 +241,18 @@ def shared_route(scene, events, diagnostics=None, *, relations=()):
         diagnostics.append(dict(entity=subject, obstacle=obstacle, station_sign=orientation,
                                 status="candidate" if len(corridor) >= 2 else "insufficient_consistent_gates",
                                 rejected=rejected))
-        if len(corridor) < 2:
+        if (len(corridor) < 2 or rejected
+                or sum(len(gate["crossings"]) for gate in corridor)
+                != sum(len(event["crossings"]) for rows in agreed.values() for _, event in rows)):
             continue
         anchor = corridor[-1]
         ordered_gates = [*corridor[:-1], {k: v for k, v in anchor.items() if k != "crossings"}]
-        exit_gate = terminal_surface_gate(subject, obstacle, parts, root, forward, up, anchor, relations)
-        if exit_gate:
-            ordered_gates.append(exit_gate)
-            diagnostics[-1]["terminal_surface"] = exit_gate
         event = dict(subject=subject, object=obstacle, axis=axis, object_part=anchor["object_part"],
                      side=anchor["side"], evidence=anchor["evidence"], crossings=anchor["crossings"],
                      station_sign=orientation, source_candidate=True,
                      action_ids=anchor["action_ids"],action_predicates=anchor["action_predicates"],
                      corridor=ordered_gates)
         windows = [row["frames"] for gate in corridor for row in gate["crossings"]]
-        if exit_gate:
-            windows.append([exit_gate['surface_frames'][0], exit_gate['surface_frames'][-1]])
         phase = dict(frames=[min(w[0] for w in windows), max(w[1] for w in windows)],
                      evidence="Named source crossings share the same ordered row of obstacles.", relations=[],
                      passage_events=[event])
@@ -283,6 +260,30 @@ def shared_route(scene, events, diagnostics=None, *, relations=()):
         consumed.update(id(event) for name in order for _, event in agreed[name])
         selected_subjects.add(subject)
     return routed, consumed
+
+
+def resolve_conflicting_sides(candidates, diagnostics):
+    observations = defaultdict(list)
+    for _, event in candidates:
+        if event["side"] not in ("near", "far"):
+            continue
+        for row in event["crossings"]:
+            key = (*[event[k] for k in ("subject", "object", "object_part", "axis")],
+                   row["part"], row.get("landmark"), row.get("station"), tuple(row.get("anchor", ())),
+                   tuple(row["frames"]), row.get("witness_frame"), bool(row.get("side_only")))
+            observations[key].append((event["side"], row))
+    unresolved = set()
+    for key, rows in observations.items():
+        if len({side for side, _ in rows}) < 2:
+            continue
+        strongest = max(row.get("witness_strength", 0) for _, row in rows)
+        winners = {side for side, row in rows if row.get("witness_strength", 0) == strongest}
+        unresolved.update(id(row) for side, row in rows if len(winners) != 1 or side not in winners)
+        diagnostics.append(dict(entity=key[0], obstacle=key[1], part=key[2],
+                                status="conflicting_source_sides", frames=list(key[-3])))
+    for _, event in candidates:
+        event["crossings"] = [row for row in event["crossings"] if id(row) not in unresolved]
+    return [(phase, event) for phase, event in candidates if event["crossings"]]
 
 
 def bind_interactions(document, scene, arrays, tracks, *, use_shared_route=True, bindings=None):
@@ -317,26 +318,10 @@ def bind_interactions(document, scene, arrays, tracks, *, use_shared_route=True,
                 order_source_crossings(event, entities, up)
                 candidates.append((phase, event))
             phase.pop("passage_events", None)
-        source_choices = defaultdict(list)
-        for phase, event in candidates:
-            key = tuple(event[k] for k in ("subject", "object", "object_part", "axis"))
-            source_choices[key].append((phase, event))
-        accepted = []
-        for key, choices in source_choices.items():
-            if len({e["side"] for _, e in choices}) < 2:
-                accepted.extend(choices)
-                continue
-            strengths = [max(c.get("witness_strength", 0) for c in e["crossings"]) for _, e in choices]
-            preferred = [choice for choice, strength in zip(choices, strengths) if strength == max(strengths)]
-            if len({e["side"] for _, e in preferred}) == 1:
-                accepted.extend(preferred)
-            route_diagnostics.append(dict(entity=key[0], obstacle=key[1], part=key[2], status="conflicting_source_sides",
-                                          choices=[e["side"] for _, e in choices],
-                                          frames=sorted({c.get("witness_frame", c["frames"][0])
-                                                         for _, e in choices for c in e["crossings"]})))
-        candidates = accepted
-        relations = [relation for phase in group["phases"] for relation in phase["relations"]]
-        routes, consumed = (shared_route(scene, candidates, route_diagnostics, relations=relations)
+        # Keep independent windows and body stations even on the same member.
+        # An identical witness with mutually exclusive sides stays unresolved.
+        candidates = resolve_conflicting_sides(candidates, route_diagnostics)
+        routes, consumed = (shared_route(scene, candidates, route_diagnostics)
                             if use_shared_route else ([], set()))
         for phase, event in candidates:
             if id(event) not in consumed:

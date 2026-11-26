@@ -51,9 +51,10 @@ Report all source-bound gate IDs exactly once, in order of travel, with a propos
 and the source-supported near/far side. Near/far are camera-relative as specified for each gate,
 not screen left/right. A gate marked boundary_side_allowed may be a boundary_side if the
 same track is already passing it as the clip opens or has not finished as the clip ends.
-All other visits use pass. Gate landmarks and witness frames may differ from the center's
-visit time. Use a reasonable center visit frame in the offered time range. The solver will
-adjust metric coordinates and timing while preserving order and side. Do not encode exact
+All other visits use pass. Each side is evidence for the named station and its source window.
+Give a representative witness frame in that window. The center sketch guides initialization.
+The solver checks the original named station, even when it differs from the center.
+Do not encode exact
 clearance, borrow an obstacle's position as a waypoint, or add visits to unsupported members.
 Use the additional named occlusions to guide the sketch before, between and after those visits.
 For these members, retain the visible ordering without inferring a timed crossing from an occlusion.
@@ -464,21 +465,25 @@ def solve_route(scene, path, context, request, doc, bundle, out):
     result['proposal'] = reference(out/'route_proposal.jpg')
     entity = contract['entity']
     index, actor = next((i, e) for i, e in enumerate(scene['entities']) if e['id'] == entity)
-    solids = solid_parts(scene, contract, np.asarray(view['basis']))
+    solids = solid_parts(scene, contract)
     times = bundle['times_s']
     baseline_collision = neighboring_penetrations(scene, contract, solids, times)
     groups, spatial, finite = context['groups'], context['spatial'], context['finite_report'] or {}
     baseline_file = out/'baseline_events.json'
     review(path, groups, spatial, baseline_file, measure_occupancy=True)
     baseline = read_json(baseline_file)
-    baseline_passes = evaluate_route(actor, contract, outcome)
+    baseline_passes = evaluate_route(baseline['events'], contract, outcome)
     result['baseline_visits'] = baseline_passes
     already_passed = {row['gate'] for row in baseline_passes if row['matches']}
     chosen = None
-    for i, (strength, sketch_seed) in enumerate(((.35, False), (.85, True))):
+    relations = [row['event'] for row in baseline['events'] if row['kind'] == 'occludes'
+                 and row['event'].get('enforce_local_order')]
+    for i, sketch_seed in enumerate((False, True)):
+        strength = .35
         trial = new_run(out/f'route_{i}')
         try:
-            updated = fit_route(actor, bundle, contract, outcome, view, solids, strength, sketch_seed=sketch_seed)
+            updated = fit_route(actor, bundle, contract, outcome, view, solids, strength,
+                                sketch_seed=sketch_seed, scene=scene, events=relations)
             candidate = deepcopy(scene)
             candidate['entities'][index] = updated
             validate_scene(candidate, len(times))
@@ -490,9 +495,10 @@ def solve_route(scene, path, context, request, doc, bundle, out):
         write_json(target, candidate)
         events = trial/'events.json'
         review(target, groups, spatial, events, measure_occupancy=True)
-        passes = evaluate_route(updated, contract, outcome)
+        candidate_audit = read_json(events)
+        passes = evaluate_route(candidate_audit['events'], contract, outcome)
         gained_visits = [row['gate'] for row in passes if row['matches'] and row['gate'] not in already_passed]
-        measured = compare(baseline, read_json(events), spatial, finite, {entity},
+        measured = compare(baseline, candidate_audit, spatial, finite, {entity},
                            additional_gain=bool(gained_visits))
         collision = neighboring_penetrations(candidate, contract, solids, times)
         new_penetrations = [dict(obstacle=o, part=p, frame=t, depth=v)
