@@ -52,6 +52,25 @@ class TerminalSweepTests(unittest.TestCase):
             torch.testing.assert_close(tip.mean(0), baseline[trailing].mean(0) + controls.new_tensor([0., .15, 0.]))
             self.assertAlmostEqual(float((tip[0]-tip[1]).norm()), .10)
 
+    def test_narrow_deformation_preserves_a_late_body_station(self):
+        from scene_baseline.spline_joint import mesh_for_scene
+        from scene_baseline.terminal_sweep import witnessed_crossings
+
+        pose = np.eye(4)
+        entity = dict(entity_to_world=[pose], deformation=dict(
+            controls=[[[0.,0.,0.],[.5,0.,0.],[1.,0.,0.]]], section_reference=[[0.,1.,0.]], side=.2))
+        before, _ = mesh_for_scene(entity, 0)
+        entity["deformation"]["terminal_profile"] = dict(
+            offsets=[[0.,0.,.2]], taper=[.6], station_sign=-1, onset=.75)
+        after, _ = mesh_for_scene(entity, 0)
+        np.testing.assert_allclose(after[:96], before[:96])
+        self.assertGreater(np.linalg.norm(after[-4:] - before[-4:]), .1)
+
+        events = [dict(kind="passage", event={}, crossings=[dict(
+            location=dict(witness_strength=2), hits=[dict(side_matches=True, clearance_radii=-.4)])])]
+        self.assertEqual(witnessed_crossings(events), {(0,0)})
+        self.assertEqual(observed_success(events), set())
+
     def test_fringe_target_and_temporal_selection(self):
         mask = np.zeros((50, 70), bool)
         mask[25:40, :18] = True

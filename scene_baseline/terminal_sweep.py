@@ -54,7 +54,7 @@ def proposals(end, target, depth, frame, bundle, shape, length):
     return rows
 
 
-def make_meshes(points, state, offsets, taper, reference, sign):
+def make_meshes(points, state, offsets, taper, reference, sign, onset):
     basis, derivative = sampling_basis(len(points))
     offsets, taper, basis, derivative = [torch.as_tensor(v, dtype=torch.float64)
                                           for v in (offsets, taper, basis, derivative)]
@@ -62,7 +62,7 @@ def make_meshes(points, state, offsets, taper, reference, sign):
     up = poses.new_tensor(reference).expand(len(poses), 3)
     section = poses.new_tensor(section_dimensions(state))
     vertices = swept_vertices(poses, up, section, basis, derivative,
-                              terminal=(offsets, taper, sign))
+                              terminal=(offsets, taper, sign, onset))
     return vertices.numpy(), mesh_faces(len(basis))
 
 
@@ -164,7 +164,7 @@ def local_exit_direction(entity, bundle, spans):
     return 1 if sum(votes) > 0 else -1
 
 
-def fit_profile(scene, entity, bundle, spans, masks, groups):
+def fit_profile(scene, entity, bundle, spans, masks, groups, *, onset=.5):
     state = entity['deformation']
     route = state.get('route')
     length = route['length'] if route else state['reference_length']
@@ -193,7 +193,7 @@ def fit_profile(scene, entity, bundle, spans, masks, groups):
                     and edge_coordinates(uv[endpoint], edge) > edge_coordinates(uv[leading], edge)):
                 options = proposals(end, target, depth[endpoint], t, bundle, masks[t].shape, length)
             delta, widths = np.asarray([v[0] for v in options]), np.asarray([v[1] for v in options])
-            meshes, faces = make_meshes(points, state, delta, widths, reference, sign)
+            meshes, faces = make_meshes(points, state, delta, widths, reference, sign, onset)
             penetration = collision_cost(meshes, faces, solids)
             allowed = penetration <= penetration[0]+.015
             occluders = [part for part in scene_parts(scene, t) if part['entity_id'] != entity['id']]
@@ -216,7 +216,7 @@ def fit_profile(scene, entity, bundle, spans, masks, groups):
                                  unchanged_matches=bool(matches[0]), selected_matches=bool(matches[j])))
     if np.all(taper == 1.):
         return None, evidence
-    return dict(offsets=offsets.tolist(), taper=taper.tolist(), station_sign=sign), evidence
+    return dict(offsets=offsets.tolist(), taper=taper.tolist(), station_sign=sign, onset=onset), evidence
 
 
 def observed_success(events):
@@ -236,6 +236,17 @@ def observed_success(events):
                              if f.get('source_region_overlap', 0) and f['source_region_subject_in_front']*2 >
                              f['source_region_overlap'])
     return successes
+
+
+def witnessed_crossings(events):
+    """Keep observed crossing order independent of separate clearance failures."""
+    return {(i, j) for i, row in enumerate(events) if row['kind'] == 'passage'
+            for j, crossing in enumerate(row['crossings'])
+            if (crossing['location'].get('witness_strength', 0) >= 2
+                or 'order' in row['event'].get('action_predicates', ()))
+            and not crossing['location'].get('side_only')
+            and any(hit.get('side_matches') is not False and hit.get('within_span') is not False
+                    for hit in crossing['hits'])}
 
 
 def protected_frames(events, losses):
@@ -272,17 +283,21 @@ def refine(scene_path, groups, spatial, out):
         return scene_path
     _, _, _, _, masks, ids = load_observations(*(verify(scene[k]) for k in
                                                 ('geometry_manifest', 'hypothesis', 'masks_manifest')))
-    trial = deepcopy(scene)
-    diagnostics = {}
-    for entity in trial['entities']:
-        eid = entity['id']
-        if eid not in supported or eid not in ids:
-            continue
-        profile, rows = fit_profile(scene, entity, bundle, crops[eid], masks[ids.index(eid)], groups)
-        diagnostics[eid] = rows
-        if profile is not None:
-            state = entity['deformation']
-            state.get('route', state)['terminal_profile'] = profile
+    def model(onset):
+        trial = deepcopy(scene)
+        diagnostics = {}
+        for entity in trial['entities']:
+            eid = entity['id']
+            if eid not in supported or eid not in ids:
+                continue
+            profile, rows = fit_profile(scene, entity, bundle, crops[eid], masks[ids.index(eid)], groups, onset=onset)
+            diagnostics[eid] = rows
+            if profile is not None:
+                state = entity['deformation']
+                state.get('route', state)['terminal_profile'] = profile
+        return trial, diagnostics
+
+    trial, diagnostics = model(.5)
     folder = new_run(out)
     report = dict(input_scene=reference(scene_path), entities=diagnostics, applied=False)
     if trial == scene:
@@ -295,16 +310,20 @@ def refine(scene_path, groups, spatial, out):
     review(scene_path, groups, spatial, before, measure_occupancy=True)
     baseline = read_json(before)
     old = observed_success(baseline['events'])
+    ordered_before = witnessed_crossings(baseline['events'])
 
     def evaluate(path, label):
         audit = folder/f'{label}.json'
         review(path, groups, spatial, audit, measure_occupancy=True)
         updated = read_json(audit)
         new = observed_success(updated['events'])
-        return old-new, new-old, updated['source_occupancy_iou']
+        missing_order = ordered_before - witnessed_crossings(updated['events'])
+        return (old - new) | missing_order, new - old, updated['source_occupancy_iou'], missing_order
 
-    losses, gains, occupancy = evaluate(candidate, 'after')
+    losses, gains, occupancy, missing_order = evaluate(candidate, 'after')
+    recover_order = bool(missing_order)
     report['full_profile_lost_checks'] = sorted(losses)
+    report['full_profile_lost_crossings'] = sorted(missing_order)
     if losses:
         protected = protected_frames(baseline['events'], losses)
         report['restored_frames'] = {eid: sorted(frames) for eid, frames in protected.items()}
@@ -324,7 +343,22 @@ def refine(scene_path, groups, spatial, out):
             candidate = folder/'scoped_scene.json'
             validate_scene(trial, len(bundle['times_s']))
             write_json(candidate, trial)
-            losses, gains, occupancy = evaluate(candidate, 'scoped_after')
+            losses, gains, occupancy, _ = evaluate(candidate, 'scoped_after')
+
+    if recover_order:
+        narrow, narrow_diagnostics = model(.75)
+        if narrow != scene:
+            trial_path = folder/'narrow_scene.json'
+            validate_scene(narrow, len(bundle['times_s']))
+            write_json(trial_path, narrow)
+            rejected, gained, visible, wrong = evaluate(trial_path, 'narrow_after')
+            report['narrow_profile'] = dict(lost_checks=sorted(rejected), added_checks=sorted(gained),
+                                            lost_crossings=sorted(wrong), source_occupancy_iou=visible)
+            if not rejected and (losses or (len(gained), sum(visible.values())) >
+                                 (len(gains), sum(occupancy.values()))):
+                candidate, losses, gains, occupancy = trial_path, rejected, gained, visible
+                report['entities'] = narrow_diagnostics
+                report['selected_onset'] = .75
 
     original = baseline['source_occupancy_iou']
     improved = any(occupancy.get(eid, 0.) > original.get(eid, 0.) + .002 for eid in supported)

@@ -63,7 +63,9 @@ def validate(state, n):
 def validate_terminal_profile(profile, n, length):
     offsets = np.asarray(profile['offsets'], float)
     taper = np.asarray(profile['taper'], float)
-    if (offsets.shape != (n, 3) or not np.isfinite(offsets).all()
+    onset = profile.get('onset', .5)
+    if (not isinstance(onset, (float, int)) or not .5 <= onset <= .9
+            or offsets.shape != (n, 3) or not np.isfinite(offsets).all()
             or np.any(np.linalg.norm(offsets, axis=1) > length + 1e-6)
             or taper.shape != (n,) or not np.isfinite(taper).all()
             or np.any((taper <= 0) | (taper > 1))):

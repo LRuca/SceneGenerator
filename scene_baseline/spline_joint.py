@@ -17,13 +17,15 @@ def swept_vertices(controls, reference, section, basis, derivative, terminal=Non
     centers = basis @ controls
     velocity = derivative @ controls
     if terminal is not None:
-        offset, taper, direction = terminal
+        offset, taper, direction = terminal[:3]
+        onset = terminal[3] if len(terminal) == 4 else .5
         station = torch.linspace(0., 1., len(basis), device=basis.device, dtype=basis.dtype)
-        # The trailing half can flex. At its junction, displacement and slope are zero.
-        u = ((station if direction < 0 else 1.-station)*2.-1.).clamp_min(0.)
+        # Displacement and slope are zero at the junction with the rest of the sweep.
+        progress = station if direction < 0 else 1. - station
+        u = ((progress - onset) / (1. - onset)).clamp_min(0.)
         weight = u.square()
         centers = centers + weight[None, :, None]*offset[:, None]
-        velocity = velocity - 4.*direction*u[None, :, None]*offset[:, None]
+        velocity = velocity - (2. * direction / (1. - onset)) * u[None, :, None]*offset[:, None]
         factor = 1.-weight[None] * (1.-taper[:, None])
     else:
         factor = 1.
@@ -88,7 +90,8 @@ def mesh_for_scene(entity, frame):
     if profile:
         offset = np.asarray(profile['offsets'][frame]) @ pose[:3, :3]
         terminal = (torch.as_tensor(offset[None], dtype=torch.float64),
-                    torch.tensor([profile['taper'][frame]], dtype=torch.float64), profile['station_sign'])
+                    torch.tensor([profile['taper'][frame]], dtype=torch.float64), profile['station_sign'],
+                    profile.get('onset', .5))
     vertices = swept_vertices(*(torch.as_tensor(value, dtype=torch.float64) for value in (
         points[None], [state['section_reference'][frame]], section_dimensions(state), basis, derivative)),
         terminal=terminal)
@@ -108,7 +111,8 @@ def mesh_at_time(entity, time):
         times = state['route']['times_s']
         offset = [np.interp(time, times, values) for values in np.asarray(profile['offsets']).T]
         taper = np.interp(time, times, profile['taper'])
-        terminal = points.new_tensor([offset]), points.new_tensor([taper]), state['route'].get('station_sign', 1)
+        terminal = (points.new_tensor([offset]), points.new_tensor([taper]),
+                    state['route'].get('station_sign', 1), profile.get('onset', .5))
     vertices = swept_vertices(*(torch.as_tensor(value,dtype=torch.float64) for value in
         (points[None], [state['ground_normal']], section_dimensions(state), basis, derivative)), terminal=terminal)
     return vertices[0].numpy(), mesh_faces(len(basis))
