@@ -1127,8 +1127,6 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         if states[obstacle]['kinds'][index] not in ('box','cylinder','sphere'):
             raise ValueError('Passage obstacle part must have a volumetric primitive')
         radius = .5*(part[:3,:3].T @ lateral).norm().detach()
-        if state.get('spline'):
-            radius = radius + .5*state['section'][0 if event['side'] == 'above' else 1]
         span_axis = None
         if event.get('finite_span'):
             span_axis = part[:3,0] / (.5*part[:3,0].square().sum().clamp_min(1e-10))
@@ -1162,6 +1160,12 @@ def refine(scene_path, interaction_path, recipe_path, source_video, out, steps=1
         side_losses = []
         for event, origin, direction, lateral, radius, sign, near_sign, locations, span_axis in route_events:
             matrix = geometry[event['subject']]
+            if states[event['subject']].get('spline'):
+                # The solver also fits the section size. Clearance must include
+                # the current mesh width, including any shared scale adjustment.
+                ring = matrix[0, 0, :4]
+                edge = ring[0] - ring[1] if event['side'] == 'above' else ring[1] - ring[2]
+                radius = radius + .5*edge.norm()
             crossings = []
             estimates = []
             for (part, station, anchor, first, last), item in zip(locations,event['crossings']):
