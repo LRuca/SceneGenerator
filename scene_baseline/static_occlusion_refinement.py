@@ -215,19 +215,33 @@ def fit_box(matrix, samples, corners, anchor, image_wh):
             product((.85, 1.15, 1.35, 1.55, 1.8, 2.05), (.6, .8, 1., 1.15), (.55, .8, 1., 1.15)))
     bounds = np.asarray([[.8, .55, .55, .5, -.35, -.35], [2.1, 1.25, 1.25, 1.2, .35, .35]])
     random = qmc.scale(qmc.Sobol(d=6, scramble=True, seed=17).random_base2(8), *bounds)
-    best = None
-    for values in (*grid, *random):
+    def assess(values):
         candidate = shape(values)
         report = measures(baseline, visibility_score(candidate, train), baseline_corners[0],
                           projection_errors(candidate, training_corners))
         if not preserved(report) or report['order_gain'] < .15:
-            continue
+            return None
         perturbation = np.linalg.norm(np.asarray(values) - [1., 1., 1., 1., 0., 0.])
         corner_gain = np.clip(report['visible_corner_mean_gain_px'] / max(image_wh), -.10, .10)
-        rank = (report['order_gain'] + report['visibility_gain'] + corner_gain - .045 * perturbation,
-                -perturbation)
-        if best is None or rank > best[0]:
-            best = rank, values, candidate, report
+        # Favor slack on witnessed image boundaries. A candidate right at
+        # the tolerance can displace a clipped structure in other views.
+        boundary_regret = max(0., report['boundary_p90_regression_px']) / tolerance
+        rank = (report['order_gain'] + report['visibility_gain'] + corner_gain
+                - .16 * boundary_regret - .045 * perturbation, -perturbation)
+        return rank, np.asarray(values), candidate, report
+
+    best = None
+    for values in (*grid, *random):
+        trial = assess(values)
+        if trial and (best is None or trial[0] > best[0]):
+            best = trial
+    if best:
+        for step in (.12, .06, .03):
+            for direction in np.r_[np.eye(len(bounds[0])), -np.eye(len(bounds[0]))]:
+                values = np.clip(best[1] + direction * step, *bounds)
+                trial = assess(values)
+                if trial and trial[0] > best[0]:
+                    best = trial
     report = dict(status='no_source_preserving_candidate', training_frames=sorted({row.frame for row in train}),
                   held_out_occlusion_frames=sorted({row.frame for row in held if 'structure_back' in row.regions}),
                   held_out_visible_corner_frames=[t for t in visible_corner_frames if t in holdout])
