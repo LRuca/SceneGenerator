@@ -188,6 +188,9 @@ def try_route_markup(auto, r, model):
 
 def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, parent=None, reuse_annotations=None):
     out = auto.out
+    structure_focus = out / f"route_markup_r{r-1}" / "report.json" if r else None
+    if not (structure_focus and structure_focus.is_file() and read_json(structure_focus).get("structure_gaps")):
+        structure_focus = None
     annotations_path = reuse_annotations or out / f"annotate_r{r}" / "annotations.json"
     if reuse_annotations is None:
         args = ["--source-run", observe_run, "--out", annotations_path.parent, "--plan", plan_dir / "plan.json", "--live"]
@@ -199,6 +202,8 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
         annotations = read_json(annotations_path)
     dispatch_dir = out / f"dispatch_r{r}"
     parent_option = ["--parent", parent] if parent else []
+    if structure_focus:
+        parent_option += ["--structure-focus", structure_focus]
     auto.module(f"dispatch_r{r}", "tool_dispatch", "--source-run", observe_run, "--plan", plan_dir / "plan.json",
                 "--annotations", annotations_path, "--out", dispatch_dir, *parent_option)
     dispatch_path = dispatch_dir / "dispatch.json"
@@ -305,15 +310,15 @@ def attempt(auto, r, plan_dir, observe_run, plan, metadata, feedback=None, paren
         failure = prior_decision.get("failure") or {}
         if failure.get("stage") == "structure":
             prior_structure_gap = failure
-        prior_route_query = out / f"route_markup_r{r-1}" / "report.json"
-        if r and prior_route_query.is_file() and read_json(prior_route_query).get("structure_gaps"):
+        if structure_focus:
             prior_structure_gap = True
     if "structure" in report["written"] and (prior_structure_gap or any(
             shape.get("depth_anchor", {}).get("mode") == "scale_only"
             for shape in read_json(compiled / report["written"]["structure"])["shapes"])):
         inspection = out / f"member_inspection_r{r}"
         auto.module(f"member_inspection_r{r}", "inspect_members", "--source-run", run,
-                    "--compiled", compiled, "--out", inspection)
+                    "--compiled", compiled, "--out", inspection,
+                    *(["--focus", structure_focus] if structure_focus else []))
         member_report = auto.count(f"member_inspection_r{r}", inspection / "report.json")
         member_inspection = member_report["status"]
         additional_inventory = any(member_report.get("additional_inventory_views", {}).values())

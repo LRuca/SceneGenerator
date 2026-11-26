@@ -198,7 +198,7 @@ def foreground(selection, shape):
     return occupied
 
 
-def inspect(run, compiled, out, *, previous=None):
+def inspect(run, compiled, out, *, previous=None, focus=None):
     out = new_run(out)
     report = dict(status="no_repeated_structure", usage={}, targets={}, accepted={})
     structure_path = previous or compiled/"structure_hypotheses.json"
@@ -245,6 +245,11 @@ def inspect(run, compiled, out, *, previous=None):
                                 interaction_frames[eid].update(relation.get("evidence_frames", ()))
     from tools.scene_data.member_inventory import collect, inventory_frames
 
+    focus_frames = defaultdict(set)
+    if focus:
+        for row in read_json(focus).get("structure_gaps", ()):
+            if row["entity"] in tracks:
+                focus_frames[row["entity"]].update(t for t in row["frames"] if type(t) is int and 0 <= t < n)
     report["status"] = "no_missing_members"
     for spec in structure["shapes"]:
         eid = spec["entity"]
@@ -257,7 +262,9 @@ def inspect(run, compiled, out, *, previous=None):
         report.setdefault("additional_inventory_views", {})[eid] = sorted(set(focused) - set(overview))
         if previous and focused == overview:
             continue
-        frames = focused if previous else overview
+        repair = sorted(focus_frames[eid])
+        picks = np.linspace(0, len(repair)-1, min(3, len(repair))).round().astype(int)
+        frames = sorted(set(repair[i] for i in picks) | set(focused if previous else overview))
         report.setdefault("inventory_views", {})[eid] = frames
         try:
             inventory, inventory_usage = collect(spec, tracks[eid], image, occupied, out, frames=frames)
@@ -348,8 +355,9 @@ def main():
     for option in ("source-run", "compiled", "out"):
         parser.add_argument("--"+option, required=True, type=Path)
     parser.add_argument("--previous", type=Path, help="Test additional interaction views on a prior structure")
+    parser.add_argument("--focus", type=Path, help="Source-frame projection gaps from the preceding round")
     args = parser.parse_args()
-    inspect(args.source_run, args.compiled, args.out, previous=args.previous)
+    inspect(args.source_run, args.compiled, args.out, previous=args.previous, focus=args.focus)
 
 
 if __name__ == "__main__":

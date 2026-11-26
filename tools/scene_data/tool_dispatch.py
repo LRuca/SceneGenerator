@@ -229,7 +229,8 @@ def scope_action_refill(proposals, actions):
     return scoped
 
 
-def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=None, previous_dispatch=None, spline_refill=None):
+def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=None, previous_dispatch=None,
+           spline_refill=None, structure_focus=None):
     geometry = reference(run / "geometry/manifest.json")
     manifest, bundle = load_bundle(geometry["path"])
     rgb = np.load(verify(manifest["source_rgb"]), mmap_mode="r")
@@ -265,6 +266,14 @@ def choose(run, plan_path, annotations_path, out, parent=None, *, action_refill=
         decision = read_json(parent / "agent_decision.json")
         failure = normalize_failure(decision.get("failure"), n, {e["id"] for e in entities}
                                     | {e["id"] for e in plan.get("structures", ())})
+        known = {e["id"] for e in plan.get("structures", ())}
+        if structure_focus:
+            gaps = [row for row in read_json(structure_focus).get("structure_gaps", ()) if row["entity"] in known]
+            if gaps:
+                gap = max(gaps, key=lambda row: len(row["frames"]))
+                detail = f"The fitted {gap['part']} does not project into the observed region in these frames."
+                failure = normalize_failure(dict(stage="structure", entity=gap["entity"],
+                                                 frames=gap["frames"], evidence=detail), n, known) or failure
         prior = diagnostics(parent)[:8]
         binding = packet["evidence"].get("part_binding")
         if binding:
@@ -410,13 +419,15 @@ def main():
     parser.add_argument("--action-refill", type=Path)
     parser.add_argument("--previous-dispatch", type=Path)
     parser.add_argument("--spline-refill", type=Path)
+    parser.add_argument("--structure-focus", type=Path)
     args = parser.parse_args()
     out = new_run(args.out)
     result = choose(inside(args.source_run), inside(args.plan), inside(args.annotations), out,
                     inside(args.parent) if args.parent else None,
                     action_refill=inside(args.action_refill) if args.action_refill else None,
                     previous_dispatch=inside(args.previous_dispatch) if args.previous_dispatch else None,
-                    spline_refill=inside(args.spline_refill) if args.spline_refill else None)
+                    spline_refill=inside(args.spline_refill) if args.spline_refill else None,
+                    structure_focus=inside(args.structure_focus) if args.structure_focus else None)
     write_json(out / "dispatch.json", result)
 
 
