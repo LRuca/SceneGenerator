@@ -63,6 +63,12 @@ def validate(doc, geometry, source_video, shape, entity_ids):
             raise ValueError('Physical components and openings require a solid layout')
         if plane.get('detail_regions') and surface_model not in ('terrain', 'auto_ground'):
             raise ValueError('Local surface detail requires terrain')
+        if plane.get('support_boundaries'):
+            from .support_boundary import observations as boundary_observations
+            marks = plane['support_boundaries']
+            if (surface_model not in ('terrain', 'auto_ground')
+                    or len(boundary_observations(marks, range(n))) != len(marks)):
+                raise ValueError('Support boundary needs valid source polylines on terrain')
         for region in [*plane['regions'], *plane.get('detail_regions', [])]:
             polygon = np.asarray(region['polygon'], float)
             if type(region['frame']) is not int or not 0 <= region['frame'] < n or polygon.ndim != 2 or polygon.shape[1] != 2 or len(polygon) < 3 or not np.isfinite(polygon).all():
@@ -450,14 +456,18 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
     role = spec['role']
     model = spec.get('surface_model', 'plane')
     selection = None
+    boundaries = []
+    if spec.get('support_boundaries'):
+        from .support_boundary import fit_boundaries
+        boundaries = fit_boundaries(spec['support_boundaries'], a, excluded)
     if model == 'auto_ground':
-        selection = ground_model(points, detail, up, max(float(np.median(a['depth'])), 1e-8))
+        selection = ground_model(points, detail or boundaries, up, max(float(np.median(a['depth'])), 1e-8))
         model = selection['model']
     if model == 'terrain':
         from .terrain import fit_mesh
         cloud = np.concatenate(points)
         detailed = np.concatenate(detail) if detail else None
-        pose, vertices, faces = fit_mesh(cloud, up, a['c2w'][0, :3, 0], detail=detailed)
+        pose, vertices, faces = fit_mesh(cloud, up, a['c2w'][0, :3, 0], detail=detailed, boundaries=boundaries)
         entity = dict(id=spec['id'], label=spec.get('label', role), motion='static',
             parts=[dict(id='surface', kind='terrain', role=role, canonical_to_entity=np.eye(4).tolist(),
                         vertices=vertices.tolist(), faces=faces.tolist())],
@@ -469,9 +479,12 @@ def layout_surface(spec, a, excluded, up, binding, vertical=None):
         if detail:
             span = np.percentile(vertices[:, :2], 97, axis=0) - np.percentile(vertices[:, :2], 3, axis=0)
             entity['parts'][0]['support_radius'] = float(np.linalg.norm(span) / 15)
+        boundary_report = [dict(id=row['id'], source_frame=row['frame'], heldout_frames=row['heldout_frames'],
+                                trace_samples=len(row['points'])) for row in boundaries]
         return entity, up, dict(entity=spec['id'], role=role, surface_model='terrain',
                                regions=samples, vertices=len(vertices), triangles=len(faces),
-                               height_span=float(np.ptp(vertices[:, 2])), model_selection=selection)
+                               height_span=float(np.ptp(vertices[:, 2])), model_selection=selection,
+                               source_boundaries=boundary_report)
     center, normal, report = fit_plane(np.concatenate(points), normal_hint=up if role == 'ground' else None,
                                       vertical_to=up if role == 'wall' else None,
                                       fixed_normal=vertical if role == 'ground' else None)

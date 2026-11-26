@@ -137,6 +137,43 @@ class SourceContactTest(unittest.TestCase):
         self.assertAlmostEqual(result["source_contact_error_px"], 20.)
 
 
+class SupportBoundaryTest(unittest.TestCase):
+    def test_reprojection_requires_a_visible_shared_edge_and_consistent_inside(self):
+        from scene_baseline.support_boundary import fit_boundaries
+
+        shape = (3, 80, 120)
+        depth = np.full(shape, 4.)
+        K = np.repeat(np.array([[[100., 0., 60.], [0., 100., 40.], [0., 0., 1.]]]), 3, axis=0)
+        camera = np.repeat(np.eye(4)[None], 3, axis=0)
+        camera[1, 0, 3] = .12
+        arrays = dict(depth=depth, K=K, c2w=camera)
+        first = dict(id='ledge', frame=0, support_side='right', evidence='Visible landing edge.',
+                     points=[[x, .6] for x in (.2, .4, .6, .8)])
+        second = dict(first, frame=1, support_side='left',
+                      points=[[x-.025, y] for x, y in reversed(first['points'])])
+        conflicting = dict(first, frame=2, points=[[x, .7] for x, _ in first['points']])
+        masks = np.zeros(shape, bool)
+        track, = fit_boundaries([first, second, conflicting], arrays, masks)
+        self.assertEqual({track['frame'], *track['heldout_frames']}, {0, 1})
+        self.assertEqual(fit_boundaries([first, dict(second, support_side='right')], arrays, masks), [])
+        masks[1, 46:57, :] = True
+        self.assertEqual(fit_boundaries([first, second], arrays, masks), [])
+
+    def test_terrain_retains_a_witnessed_fold(self):
+        x, y = np.meshgrid(np.linspace(-1., 1., 81), np.linspace(-1., 1., 81))
+        cloud = np.c_[x.ravel(), y.ravel(), np.maximum(0., x.ravel())]
+        samples = np.linspace(-.8, .8, 17)
+        boundary = dict(points=np.c_[np.zeros(len(samples)), samples, np.zeros(len(samples))],
+                        inward=np.broadcast_to([-1., 0., 0.], (len(samples), 3)))
+        pose, vertices, faces = fit_mesh(cloud, np.array([0., 0., 1.]), np.array([1., 0., 0.]),
+                                         boundaries=[boundary])
+        validate_mesh(dict(vertices=vertices, faces=faces))
+        world = vertices @ pose[:3, :3].T + pose[:3, 3]
+        crease = world[np.isclose(world[:, 0], 0.) & np.isclose(world[:, 2], 0.)]
+        self.assertGreaterEqual(len(crease), 10)
+        self.assertAlmostEqual(np.ptp(crease[:, 1]), 1.6)
+
+
 class TerrainPoseTest(unittest.TestCase):
     def run_candidate(self, consistent, protect_track=False):
         from copy import deepcopy

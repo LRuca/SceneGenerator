@@ -14,7 +14,9 @@ from tools.scene_data.vlm_client import VLMRequestError, chat_json, image_part, 
 
 PROMPT = """Inspect these original frames of one scene and the described physical support surface.
 Return JSON {"regions":[{"frame":0,"patch":"same_physical_patch_in_other_views",
-"polygon":[[x,y],...],"evidence":"visible slope and the feature linking it to the support"}]}.
+"polygon":[[x,y],...],"evidence":"visible slope and the feature linking it to the support"}],
+"boundaries":[{"id":"same_physical_boundary_in_other_views","frame":0,"points":[[x,y],...],
+"support_side":"left"|"right","evidence":"visible physical features distinguishing both sides"}]}.
 Look for raised banks, ramps, slopes and depressions physically contiguous with the
 described surface. Include sloped shoulders even if nobody crosses them. Select
 the visible surface between consistent features such as a crest and toe. Outline
@@ -22,7 +24,14 @@ the actual pixels of the surface, without sky, walls, moving subjects or shadows
 on other surfaces. Trace distinct patches separately. Do not include only the
 level floor or a narrow actor trail. Match the same physical patch across at
 least two provided views wherever possible. Omit uncertain, invisible or unrelated
-regions. Coordinates are normalized to the exact image displayed. Use the supplied frame IDs."""
+regions. In boundaries trace real transitions that separate the named support
+surface from an adjoining surface or structure, such as a curb foot, shoulder
+edge, ramp toe or ledge. Follow curved segments with 4–12 ordered points. Use a
+consistent ID for the same physical segment in different views. Left and right
+are determined looking along the points from first to last. Keep only visible
+segments, break them around occlusion, and omit lines due to shadows, image
+borders, actor outlines or paint within a continuous support. Coordinates are
+normalized to the exact image displayed. Use the supplied frame IDs."""
 
 
 SUPPORT_PROMPT = """Outline the named physical support surface in these original video frames.
@@ -244,6 +253,8 @@ def support_refill(run, compiled, out, plan, annotations, *, extend=False):
 
 
 def inspect(run, compiled, out, structure):
+    from scene_baseline.support_boundary import observations as boundary_observations
+
     folder = new_run(out)
     spec = read_json(structure)
     geometry = run/"geometry/manifest.json"
@@ -253,15 +264,21 @@ def inspect(run, compiled, out, structure):
     n = len(excluded)
     report = dict(status="unchanged", source=reference(run/"rgb.mp4"), surfaces={})
     for surface in spec["layout"]:
-        if surface.get("surface_model") not in ("terrain","auto_ground") or surface.get("detail_regions"):
+        if surface.get("surface_model") not in ("terrain", "auto_ground"):
             continue
-        support = support_evidence(surface,arrays,excluded)
+        needs_regions = not surface.get("detail_regions")
+        needs_boundaries = not surface.get("support_boundaries")
+        if not needs_regions and not needs_boundaries:
+            continue
+        support = support_evidence(surface, arrays, excluded)
         name = surface["id"]
-        if not support or (support[-1]["model"] == "plane" and surface["surface_model"] != "terrain"):
-            report["surfaces"][name] = dict(status="insufficient_or_planar_source_support")
+        if not support:
+            report["surfaces"][name] = dict(status="insufficient_source_support")
             continue
         frames = sorted(set(np.linspace(0,n-1,min(n,9)).round().astype(int).tolist()))
-        parts = [text_part(dict(surface=name,evidence=surface["evidence"],frames=frames)),
+        parts = [text_part(dict(surface=name, evidence=surface["evidence"], frames=frames,
+                                requested=[kind for kind, needed in (("regions", needs_regions),
+                                           ("boundaries", needs_boundaries)) if needed])),
                  *source_views(arrays, frames)]
         try:
             raw, response = chat_json(PROMPT,parts)
@@ -270,11 +287,16 @@ def inspect(run, compiled, out, structure):
             continue
         write_json(folder/f"{name}_response.json",raw)
         rows = response.get("regions")
-        regions = validated_regions(rows if isinstance(rows,list) else [],set(frames),arrays,excluded,support)
-        report["surfaces"][name] = dict(status="supplemented" if regions else "no_verified_patches",
-                                        frames=frames, accepted=regions, usage=usage(raw), source_model=support[-1])
+        regions = validated_regions(rows, set(frames), arrays, excluded, support) if needs_regions and isinstance(rows, list) else []
+        boundaries = boundary_observations(response.get("boundaries"), frames) if needs_boundaries else []
+        report["surfaces"][name] = dict(status="supplemented" if regions or boundaries else "no_source_candidates",
+                                        frames=frames, accepted=regions, boundary_observations=boundaries,
+                                        usage=usage(raw), source_model=support[-1])
         if regions:
             surface["detail_regions"] = regions
+        if boundaries:
+            surface["support_boundaries"] = boundaries
+        if regions or boundaries:
             report["status"] = "supplemented"
     if report["status"] == "supplemented":
         write_json(folder/"structure_hypotheses.json",spec)

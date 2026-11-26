@@ -3,7 +3,7 @@ import numpy as np
 from scipy.spatial import Delaunay, cKDTree
 
 
-def fit_mesh(points, up, right, *, detail=None):
+def fit_mesh(points, up, right, *, detail=None, boundaries=()):
     """Fuse visible samples in a gravity-aligned frame into a coarse height mesh."""
     if len(points) < 3:
         raise ValueError('Terrain needs at least three finite depth samples')
@@ -19,6 +19,28 @@ def fit_mesh(points, up, right, *, detail=None):
                           - np.percentile(horizontal, 3, axis=0))/15
     if step <= 1e-8:
         raise ValueError('Terrain samples need a finite footprint')
+    fine = step / 3
+    boundary_points, boundary_normals = [], []
+    for boundary in boundaries:
+        line = (boundary['points'] - origin) @ basis
+        normal = boundary['inward'] @ basis[:, :2]
+        distance = np.r_[0., np.linalg.norm(np.diff(line[:, :2], axis=0), axis=1).cumsum()]
+        if distance[-1] < fine:
+            continue
+        sample = np.linspace(0., distance[-1], max(3, round(distance[-1] / (fine / 2)) + 1))
+        boundary_points.extend(np.column_stack([np.interp(sample, distance, axis) for axis in line.T]))
+        boundary_normals.extend(np.column_stack([np.interp(sample, distance, axis) for axis in normal.T]))
+    if boundary_points:
+        boundary_points = np.asarray(boundary_points)
+        boundary_normals = np.asarray(boundary_normals)
+        ref = cKDTree(horizontal)
+        distances, nearest = ref.query(boundary_points[:, :2], k=min(len(horizontal), 8))
+        nearby_z = np.median(local[nearest, 2], axis=1)
+        norm = np.linalg.norm(boundary_normals, axis=1)
+        valid = (distances[:, 0] <= fine) & (abs(nearby_z - boundary_points[:, 2]) <= fine) & (norm > 1e-8)
+        boundary_points = boundary_points[valid]
+        boundary_normals = boundary_normals[valid] / norm[valid, None]
+    boundary_tree = cKDTree(boundary_points[:, :2]) if len(boundary_points) else None
     cells = np.floor(horizontal/step).astype(int)
     occupied, ids = np.unique(cells, axis=0, return_inverse=True)
     vertices = []
@@ -35,24 +57,37 @@ def fit_mesh(points, up, right, *, detail=None):
             coordinate = samples[:, :2] @ direction
             edge = samples[coordinate >= np.quantile(coordinate, .88)]
             vertices.append(np.median(edge, axis=0))
-    if detail_tree is not None:
-        fine = step/3
-        fine_cells = np.floor(horizontal/fine).astype(int)
-        near_detail = detail_tree.query(horizontal)[0] <= fine
-        cells = fine_cells[near_detail]
+    if detail_tree is not None or boundary_tree is not None:
+        near_detail = np.zeros(len(horizontal), bool)
+        if detail_tree is not None:
+            near_detail |= detail_tree.query(horizontal)[0] <= fine
+        if boundary_tree is not None:
+            near_detail |= boundary_tree.query(horizontal)[0] <= fine * 2
+        cells = np.floor(horizontal[near_detail] / fine).astype(int)
         samples = local[near_detail]
         _, inverse = np.unique(cells, axis=0, return_inverse=True)
         order = np.argsort(inverse)
         for group in np.split(order, np.flatnonzero(np.diff(inverse[order])) + 1):
             if len(group):
                 vertices.append(np.median(samples[group], axis=0))
-    vertices = np.unique(np.array(vertices), axis=0)
+    # Keep the witnessed crease samples as mesh vertices.
+    vertices = np.unique(np.asarray(vertices), axis=0)
+    fixed = np.zeros(len(vertices), bool)
+    if boundary_tree is not None:
+        keep = boundary_tree.query(vertices[:, :2])[0] > fine / 10
+        vertices = np.vstack([vertices[keep], boundary_points])
+        fixed = np.arange(len(vertices)) >= keep.sum()
     # Estimate local slope from the pooled cloud, downweighting height outliers.
     tree = cKDTree(horizontal)
     for i, point in enumerate(vertices):
+        if fixed[i]:
+            continue
         bandwidth = step
         if detail_tree is not None and detail_tree.query(point[:2])[0] < step/2:
-            bandwidth /= 3
+            bandwidth = fine
+        edge_distance, edge = boundary_tree.query(point[:2]) if boundary_tree is not None else (np.inf, None)
+        if edge_distance < fine * 2:
+            bandwidth = fine
         nearby = tree.query_ball_point(point[:2], bandwidth*1.55)
         if len(nearby) < 8:
             continue
@@ -60,6 +95,13 @@ def fit_mesh(points, up, right, *, detail=None):
         design = np.c_[np.ones(len(delta)), delta/bandwidth]
         heights = local[nearby, 2]
         weights = np.exp(-np.square(delta/bandwidth).sum(axis=1))
+        if edge_distance < fine * 2:
+            normal = boundary_normals[edge]
+            offset = (point[:2] - boundary_points[edge, :2]) @ normal
+            if abs(offset) > fine / 10:
+                opposite = (offset + delta @ normal) * offset < 0
+                if np.count_nonzero(~opposite) >= 8:
+                    weights[opposite] *= .15
         for _ in range(3):
             root = np.sqrt(weights)
             coeff = np.linalg.lstsq(design*root[:, None], heights*root, rcond=None)[0]
