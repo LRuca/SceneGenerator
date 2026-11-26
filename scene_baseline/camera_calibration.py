@@ -428,6 +428,52 @@ def guard_local_poses(bundle, candidate, coverage, tracks, *, rotation_only=Fals
     return (K, output), report
 
 
+def long_track_candidate(a, excluded, seed, reference_tracks, reference_score, depth_layers):
+    from .camera_flow import flow_tracks, rotation_residual_layers
+
+    train, held = flow_tracks(a['rgb'], excluded)
+    report = dict(training_tracks=len(train), held_out_tracks=len(held))
+    if len(train) < 60 or len(held) < 60:
+        return None, dict(report, reason='insufficient_long_background_tracks')
+    deviations, large = rotation_residual_layers(seed, held)
+    report['high_parallax_tracks'] = len(large)
+    report['high_parallax_median_px'] = float(np.median(deviations[large]))
+    if report['high_parallax_median_px'] < max(3., .006 * min(excluded.shape[1:])):
+        return None, dict(report, reason='insufficient_residual_motion')
+    flow_layers = heldout_depth_layers(a, held)
+    flow_layers['high_parallax'] = large
+    coverage = np.bincount(np.concatenate([t for t, _ in train]), minlength=len(excluded))
+    frames = np.flatnonzero(coverage >= 8)
+    if len(frames) < .8 * len(excluded):
+        return None, dict(report, reason='insufficient_long_track_frame_coverage')
+    partial = {key: a[key][frames] for key in ('K', 'c2w', 'depth', 'times_s')}
+    reindex = np.full(len(excluded), -1)
+    reindex[frames] = np.arange(len(frames))
+    reduced = [(reindex[t[coverage[t] >= 8]], uv[coverage[t] >= 8]) for t, uv in train
+               if (coverage[t] >= 8).sum() >= 6]
+    fit = translation_candidate(partial, tuple(value[frames] for value in seed), reduced, iterations=40)
+    if fit is None:
+        return None, dict(report, reason='no_scale_verified_long_track_translation')
+    refined = expand_calibration(a, frames, fit[:2])
+    refined, local = guard_local_poses(a, refined, coverage, held)
+    original = evaluate(a, seed, held, rotation_only=True, depth_layers=flow_layers)
+    proposed = evaluate(a, refined, held, depth_layers=flow_layers)
+    reference = evaluate(a, refined, reference_tracks, depth_layers=depth_layers)
+    report.update(rotation=original, translation=proposed, descriptor_holdout=reference,
+                  local_validation=local, **fit[2])
+    if camera_rejection(original, proposed, .1):
+        return None, dict(report, reason='long_track_holdout_did_not_improve')
+    for name in ('near', 'high_parallax'):
+        if name in flow_layers and proposed['depth_layers'][name]['p90_px'] >= original['depth_layers'][name]['p90_px'] * .9:
+            return None, dict(report, reason='near_or_high_parallax_tail_did_not_improve')
+    for before, after in [(reference_score, reference), *[
+            (reference_score['depth_layers'][key], reference['depth_layers'][key]) for key in depth_layers]]:
+        if any(after[q] > before[q] + max(.5, .15 * before[q]) for q in ('p50_px', 'p90_px')):
+            return None, dict(report, reason='descriptor_holdout_regressed')
+    return refined, report
+
+
+
 def calibrate(a, excluded):
     started = time.monotonic()
     n = len(a['depth'])
@@ -500,6 +546,15 @@ def calibrate(a, excluded):
             diagnostics.update(selected='translation', **full[2])
     elif 'translation_backend' not in diagnostics:
         rejected['translation'] = 'no_scale_verified_translation'
+    if diagnostics['selected'] == 'rotation' and 'translation_backend' not in diagnostics:
+        long_pose, long_report = long_track_candidate(a, excluded, selection, test, current, depth_layers)
+        diagnostics['long_tracks'] = long_report
+        if long_pose is not None:
+            selection = long_pose
+            scores['translation_long_tracks'] = long_report['descriptor_holdout']
+            diagnostics['selected'] = 'translation_long_tracks'
+        else:
+            rejected['translation_long_tracks'] = long_report['reason']
     diagnostics['rejected_candidates'] = rejected
     return selection, dict(diagnostics, validation=scores, seconds=time.monotonic()-started)
 

@@ -31,6 +31,27 @@ class CameraTests(unittest.TestCase):
         report=image_stationarity(x,np.ones(x.shape[:3],bool))
         self.assertFalse(report['passed']);self.assertIn('source_static_region_moves',report['issues'])
 
+    def test_long_flow_tracks_stop_at_dynamic_masks_and_hold_out_distinct_features(self):
+        from scene_baseline.camera_flow import flow_tracks, rotation_residual_layers
+
+        rgb = self.texture()
+        frames = np.stack([cv2.warpAffine(rgb, np.float32([[1, 0, t], [0, 1, 0]]), (160,128))
+                           for t in range(12)])
+        moving = np.zeros(frames.shape[:3], bool)
+        moving[5:, :, 50:110] = True
+        train, held = flow_tracks(frames, moving)
+        self.assertGreater(len(train), 20)
+        self.assertGreater(len(held), 20)
+        self.assertTrue({tuple(q[0]) for _, q in train}.isdisjoint(tuple(q[0]) for _, q in held))
+        for t, q in train + held:
+            later = q[t >= 5, 0]
+            self.assertFalse(((later >= 50) & (later < 110)).any())
+        seed = (np.repeat(np.eye(3)[None], len(frames), axis=0),
+                np.repeat(np.eye(4)[None], len(frames), axis=0))
+        deviations, largest = rotation_residual_layers(seed, held)
+        self.assertGreater(np.median(deviations[largest]), 4.)
+        self.assertLess(np.max(deviations), 6.)
+
     def test_textureless_or_concentrated_anchors_are_unknown(self):
         x=np.zeros((9,128,160,3),np.float32)
         self.assertIn('insufficient_static_texture',image_stationarity(x,np.ones(x.shape[:3],bool))['issues'])
